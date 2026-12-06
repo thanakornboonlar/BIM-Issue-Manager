@@ -12,13 +12,14 @@ import type { BimIssueModel } from "@/lib/types";
 import { issueMediaSource } from "@/lib/issue-media-client";
 import { IssueMediaImage } from "@/components/ui/IssueMediaImage";
 import {
-  ArrowDown, ArrowUp,
+  ArrowDown, ArrowUp, Box, FileText, List, SlidersHorizontal,
   Check, ChevronDown, ChevronLeft,
   ChevronRight, ChevronUp, RotateCcw, X, Clock, Eye, Layers, MapPin, Pencil, Plus, Target, User, UserPlus, Users, AlertTriangle, Camera, Lock, ShieldCheck,
   PanelLeftClose, PanelLeftOpen, PanelRightOpen, Send, Trash2, Unlock
 } from "lucide-react";
 import { getPriorityTheme, getStatusBadgeClass, ISSUE_STATUS_THEME } from "@/lib/status-theme";
 import { isLongPlainDescription, parseClashDescription } from "@/lib/issue-description";
+import { toggleStatusFilter } from "@/lib/issue-status-filter";
 import { CompactStatusFilter } from "@/components/ui/CompactStatusFilter";
 import { IssueCardContextMenu } from "@/components/ui/IssueCardContextMenu";
 import { OutlinedSelect } from "@/components/ui/OutlinedSelect";
@@ -31,11 +32,15 @@ import {
   toggleIssueSort
 } from "@/lib/issue-sort";
 import {
+  DEFAULT_MOBILE_WORKSPACE_TAB,
   DEFAULT_WORKSPACE_SIDEBAR_PREFS,
   loadWorkspaceSidebarPrefs,
+  MOBILE_WORKSPACE_TABS,
   resolveEffectiveRightSidebarOpen,
   resolveWorkspaceGridColumns,
-  saveWorkspaceSidebarPrefs
+  resolveWorkspacePanelDisplay,
+  saveWorkspaceSidebarPrefs,
+  type MobileWorkspaceTab,
 } from "@/lib/workspace-sidebar-layout";
 import {
   ALL_ISSUE_STATUSES,
@@ -53,28 +58,31 @@ import { ElementRefsCard } from "@/components/ElementRefsCard";
 
 import { usePortal } from "@/components/portal/PortalProvider";
 import { useBuildingWorkspace } from "./BuildingWorkspaceProvider";
-import TrackAViewport from "@/components/TrackAViewport";
+import TrackAViewport, { type ViewportCommandAction } from "@/components/TrackAViewport";
 
-function WorkspaceSidebar({ side, open, hidden, rail, children }: {
+const DESKTOP_WORKSPACE_QUERY = "(min-width: 1024px)";
+
+function WorkspaceSidebar({ side, open, isDesktop, display, rail, children }: {
   side: "left" | "right";
   open: boolean;
-  hidden: boolean;
+  isDesktop: boolean;
+  display: string;
   rail: ReactNode;
   children: ReactNode;
 }) {
   const desktopRail = side === "left" ? "lg:left-0" : "lg:right-0";
   const desktopPanel = side === "left" ? "lg:left-0 lg:w-[270px]" : "lg:right-0 lg:w-[410px]";
-  const panelTranslation = open ? "transform-none" : side === "left" ? "-translate-x-full" : "translate-x-full";
+  const panelTranslation = open ? "lg:transform-none" : side === "left" ? "lg:-translate-x-full" : "lg:translate-x-full";
   return (
-    <div className={hidden ? "hidden" : "relative min-h-0 min-w-0 overflow-hidden lg:h-full"}>
+    <div className={`${display} relative min-h-0 min-w-0 flex-col overflow-hidden lg:h-full`}>
       <div inert={open}
-        className={`grid motion-safe:transition-[grid-template-rows,opacity] motion-safe:duration-200 motion-safe:ease-in-out lg:absolute lg:inset-y-0 lg:w-9 ${desktopRail} ${open ? "grid-rows-[0fr] opacity-0 lg:grid-rows-[1fr]" : "grid-rows-[1fr] opacity-100"}`}>
+        className={`hidden motion-safe:transition-[grid-template-rows,opacity] motion-safe:duration-200 motion-safe:ease-in-out lg:absolute lg:inset-y-0 lg:grid lg:w-9 lg:grid-rows-[1fr] ${desktopRail} ${open ? "opacity-0" : "opacity-100"}`}>
         <div className="min-h-0 overflow-hidden">{rail}</div>
       </div>
-      <div inert={!open}
-        className={`grid motion-safe:transition-[grid-template-rows] motion-safe:duration-200 motion-safe:ease-in-out lg:absolute lg:inset-y-0 lg:grid-rows-[1fr] ${desktopPanel} ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+      <div inert={isDesktop && !open}
+        className={`grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] lg:absolute lg:inset-y-0 lg:grid-rows-[1fr] ${desktopPanel}`}>
         <div className="min-h-0 overflow-hidden">
-          <div className={`motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-in-out lg:h-full ${panelTranslation}`}>
+          <div className={`h-full motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-in-out ${panelTranslation}`}>
             {children}
           </div>
         </div>
@@ -145,7 +153,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     quickViewCounts,
     statusCounts,
     floorFilterOptions,
-    hasActiveIssueFilters,
+    activeIssueFilterCount,
     handleResetIssueFilters,
     visibleIssues,
     selectedIssue,
@@ -169,6 +177,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     handleRemoveModel,
     handlePublishModelToCloudR2,
   } = useBuildingWorkspace();
+  const hasActiveIssueFilters = activeIssueFilterCount > 0;
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const deleteDialogTitle = useId();
   const deleteDialogDescription = useId();
@@ -293,9 +302,23 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(DEFAULT_WORKSPACE_SIDEBAR_PREFS.leftOpen);
   const [rightSidebarLocked, setRightSidebarLocked] = useState(DEFAULT_WORKSPACE_SIDEBAR_PREFS.rightLocked);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(Boolean(urlIssueParam));
+  const [mobileTab, setMobileTab] = useState<MobileWorkspaceTab>(DEFAULT_MOBILE_WORKSPACE_TAB);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== "undefined" && window.matchMedia(DESKTOP_WORKSPACE_QUERY).matches,
+  );
+  useEffect(() => {
+    const media = window.matchMedia(DESKTOP_WORKSPACE_QUERY);
+    const update = () => setIsDesktop(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
   const sidebarId = useId();
   const issueListId = `${sidebarId}-issue-list`;
   const issueDetailId = `${sidebarId}-issue-detail`;
+  const modelPanelId = `${sidebarId}-model`;
+  const advancedFiltersId = `${sidebarId}-filters`;
   const leftExpandRef = useRef<HTMLButtonElement>(null);
   const leftCollapseRef = useRef<HTMLButtonElement>(null);
   const rightExpandRef = useRef<HTMLButtonElement>(null);
@@ -375,6 +398,30 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
       : null;
   if (!activeProject || !activeBuilding) return null;
   const reviewing=clashOpen && canCreate;
+  const hasClashTest = Boolean(testId);
+  const panelDisplay = (panel: MobileWorkspaceTab) => resolveWorkspacePanelDisplay(panel, mobileTab, reviewing, hasClashTest);
+  const mobileTabInfo = {
+    list: { icon: List, label: isTH ? "ประเด็น" : "Issues", panelId: issueListId },
+    "3d": { icon: Box, label: isTH ? "โมเดล 3D" : "3D Model", panelId: modelPanelId },
+    detail: { icon: FileText, label: isTH ? "รายละเอียด" : "Detail", panelId: issueDetailId },
+  };
+  const openMobileTab = (tab: MobileWorkspaceTab) => {
+    setMobileTab(tab);
+    requestAnimationFrame(() => document.getElementById(`${sidebarId}-tab-${tab}`)?.focus({ preventScroll: true }));
+  };
+  const showIssueInViewport = (issueId: string, action: ViewportCommandAction) => {
+    if (!isDesktop) openMobileTab("3d");
+    dispatchViewportCommand(issueId, action);
+  };
+  const quickViews = [
+    ["all", isTH ? "ทั้งหมด" : "All", quickViewCounts.all, null],
+    ["my_issues", isTH ? "งานของฉัน" : "My Issues", quickViewCounts.myIssues, Target],
+    ["watching", isTH ? "ติดตาม" : "Watching", quickViewCounts.watching, Eye],
+    ["overdue", isTH ? "เลยกำหนด" : "Overdue", quickViewCounts.overdue, AlertTriangle],
+  ] as const;
+  const mobileQuickFilters = [
+    quickViews[0], quickViews[1], ["open", "Open", statusCounts.Open], quickViews[2], quickViews[3],
+  ] as const;
   /**
    * Every user-driven issue selection (list card, 3D pin, linked clash, saved
    * manual pin) also reveals the right detail panel — even when that same issue
@@ -469,8 +516,8 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   }
   return (
     <>
-      <div className={`grid grid-cols-1 gap-3 lg:h-full ${reviewing ? "" : "motion-safe:lg:transition-[grid-template-columns] motion-safe:lg:duration-200 motion-safe:lg:ease-in-out"} ${resolveWorkspaceGridColumns({ reviewing, hasClashTest: Boolean(testId), leftOpen: leftSidebarOpen, rightOpen: effectiveRightOpen })}`}>
-        {canCreate && <div className={reviewing?"flex min-h-0 min-w-0 flex-col":"hidden"}>
+      <div className={`grid min-h-0 flex-1 grid-cols-1 gap-3 max-lg:p-2 lg:h-full ${reviewing ? (hasClashTest ? "max-lg:grid-rows-[minmax(0,2fr)_minmax(0,3fr)]" : "max-lg:grid-rows-1") : "max-lg:grid-rows-1 motion-safe:lg:transition-[grid-template-columns] motion-safe:lg:duration-200 motion-safe:lg:ease-in-out"} ${resolveWorkspaceGridColumns({ reviewing, hasClashTest, leftOpen: leftSidebarOpen, rightOpen: effectiveRightOpen })}`}>
+        {canCreate && <div className={reviewing ? "flex min-h-0 min-w-0 flex-col max-lg:overflow-y-auto" : "hidden"}>
           <ClashDetectionWorkspace
             projectId={activeProject.id}
             buildingId={activeBuilding.id}
@@ -502,7 +549,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             onSave={saveIssues} onLinked={id=>{exitClash();handleSelectIssueAndOpen(id);}}/>
         </div>}
         {/* LEFT: ISSUE LIST PANEL */}
-        <WorkspaceSidebar side="left" open={leftSidebarOpen} hidden={reviewing} rail={
+        <WorkspaceSidebar side="left" open={leftSidebarOpen} isDesktop={isDesktop} display={panelDisplay("list")} rail={
           <div className="flex items-center justify-between rounded-lg border border-bim-line bg-bim-surface px-2.5 py-1.5 lg:h-full lg:flex-col lg:justify-start lg:gap-2 lg:px-1 lg:py-2.5">
             <RichTooltip layout="contents"
               title={isTH ? "เปิดแถบรายการประเด็น" : "Expand issues sidebar"}
@@ -528,7 +575,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             </span>
           </div>
         }>
-        <aside id={issueListId} className="flex max-h-[75dvh] flex-col overflow-y-auto rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none lg:overflow-hidden">
+        <aside id={issueListId} className="flex h-full min-h-0 flex-col overflow-y-auto rounded-lg border border-bim-line bg-bim-surface lg:overflow-hidden">
           <div className="relative z-20 shrink-0 border-b border-bim-line bg-bim-surfaceAlt p-2.5">
             <div className="mb-1.5 flex items-center justify-between gap-1 text-xs font-bold text-bim-ink">
               <span>
@@ -566,35 +613,66 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                     aria-controls={issueListId}
                     aria-expanded={leftSidebarOpen}
                     aria-label={isTH ? "ซ่อนแถบรายการประเด็น" : "Collapse issues sidebar"}
-                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                    className="hidden h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 lg:inline-flex"
                   >
                     <PanelLeftClose size={14} strokeWidth={2} />
                   </button>
                 </RichTooltip>
               </div>
             </div>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={isTH ? "ค้นหา ID, หัวข้อ, ผู้รับผิดชอบ..." : "Search ID, title, assignee..."}
-              className="h-8 w-full rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
-            />
+            <div className="max-lg:flex max-lg:items-center max-lg:gap-2">
+              <input
+                type="text"
+                aria-label={isTH ? "ค้นหาประเด็น" : "Search issues"}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={isTH ? "ค้นหา ID, หัวข้อ, ผู้รับผิดชอบ..." : "Search ID, title, assignee..."}
+                className="h-8 w-full min-w-0 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+              />
+              <RichTooltip layout="contents" title={isTH ? "ตัวกรอง" : "Filters"}
+                description={isTH ? "แสดงหรือซ่อนตัวกรองและการเรียงลำดับ" : "Show or hide filters and sorting."}
+                hint={isTH ? "ใช้ร่วมกับการค้นหาและตัวกรองด่วนได้" : "Combine these filters with search and quick filters."}>
+                <button type="button" aria-controls={advancedFiltersId} aria-expanded={mobileFiltersOpen}
+                  onClick={() => setMobileFiltersOpen((open) => !open)}
+                  className={`${issueActionClass} shrink-0 whitespace-nowrap border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:text-bim-brandDark aria-expanded:border-sky-200 aria-expanded:bg-bim-brandSoft aria-expanded:text-bim-brandDark lg:hidden`}>
+                  <SlidersHorizontal size={14} aria-hidden />
+                  {isTH ? "ตัวกรอง" : "Filters"}
+                  {hasActiveIssueFilters && (
+                    <span className="rounded-full bg-bim-brandSoft px-1.5 font-mono text-[10px] tabular-nums text-bim-brandDark">{activeIssueFilterCount}</span>
+                  )}
+                </button>
+              </RichTooltip>
+            </div>
+            <div className="mt-2 flex gap-1.5 overflow-x-auto px-0.5 pb-0.5 [scrollbar-width:none] lg:hidden" aria-label={isTH ? "ตัวกรองด่วน" : "Quick filters"} role="group">
+              {mobileQuickFilters.map(([key, label, count]) => {
+                const active = key === "open" ? statusFilters.includes("Open") : quickView === key && (key !== "all" || statusFilters.length === 0);
+                return (
+                  <RichTooltip key={key} layout="contents" title={label}
+                    description={isTH ? "กรองรายการประเด็นด้วยตัวเลือกนี้" : "Filter the issue list with this option."}
+                    hint={isTH ? "เลื่อนแถบเพื่อดูตัวกรองด่วนเพิ่มเติม" : "Swipe the row to see more quick filters."}>
+                    <button type="button" aria-pressed={active} onClick={() => {
+                      if (key === "open") {
+                        setStatusFilters(toggleStatusFilter(statusFilters, "Open"));
+                        return;
+                      }
+                      setQuickView(key);
+                      if (key === "all") setStatusFilters([]);
+                    }} className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink2 transition-colors hover:border-bim-brand focus-visible:ring-inset aria-pressed:border-sky-200 aria-pressed:bg-bim-brandSoft aria-pressed:text-bim-brandDark">
+                      {label}<span className="font-mono text-[10px] tabular-nums">{count}</span>
+                    </button>
+                  </RichTooltip>
+                );
+              })}
+            </div>
 
+            <div id={advancedFiltersId} className={mobileFiltersOpen ? "block" : "hidden lg:block"}>
             {/* Group 1: View */}
             <div className="mt-2">
               <div className="mb-1 text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
                 {isTH ? "มุมมอง" : "View"}
               </div>
               <div className="grid grid-cols-2 gap-1">
-                {(
-                  [
-                    ["all", isTH ? "ทั้งหมด" : "All", quickViewCounts.all, null],
-                    ["my_issues", isTH ? "งานของฉัน" : "My Issues", quickViewCounts.myIssues, Target],
-                    ["watching", isTH ? "ติดตาม" : "Watching", quickViewCounts.watching, Eye],
-                    ["overdue", isTH ? "เลยกำหนด" : "Overdue", quickViewCounts.overdue, AlertTriangle],
-                  ] as const
-                ).map(([key, label, cnt, Icon]) => {
+                {quickViews.map(([key, label, cnt, Icon]) => {
                   const active = quickView === key;
                   return (
                     <RichTooltip layout="contents" key={key} title={label}
@@ -751,6 +829,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                 )}
               </div>
             </div>
+            </div>
           </div>
 
           <div className="divide-y divide-bim-line lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
@@ -784,7 +863,10 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                     hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
                     <button
                       type="button"
-                      onClick={() => handleSelectIssueAndOpen(iss.id)}
+                      onClick={() => {
+                        handleSelectIssueAndOpen(iss.id);
+                        if (!isDesktop) openMobileTab("detail");
+                      }}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         setSelectedIssueId(iss.id);
@@ -849,13 +931,13 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
         </WorkspaceSidebar>
 
         {/* CENTER PANEL: 3D TRACK A */}
-        <div className={reviewing&&!testId?"hidden":"flex min-h-0 min-w-0 flex-col lg:h-full"}>
+        <div id={modelPanelId} className={`${panelDisplay("3d")} relative min-h-0 min-w-0 flex-col lg:h-full`}>
         <TrackAViewport
           clashApiRef={api} activeClashHighlight={reviewing?highlight:null}
           draftPinPoint={draftPinPoint}
           onPinDraft={canCreate?issue=>setDraft({issue}):undefined}
           onClashToggle={canCreate?()=>{if(reviewing)exitClash();else setClashOpen(true);}:undefined} clashOpen={reviewing}
-          isActive={isActive && !(reviewing&&!testId)}
+          isActive={isActive && (reviewing ? hasClashTest : isDesktop || mobileTab === "3d")}
           key={activeBuilding.id}
           lang={lang}
           isReadOnly={effectiveReadOnly}
@@ -927,7 +1009,25 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             if (selectedIssue) handleAttachAfter(selectedIssue.id, dataUrl);
           }}
         />
-
+        {selectedIssue && !reviewing && (
+          <div className="absolute inset-x-2 bottom-2 z-20 flex min-w-0 items-center justify-between gap-2 rounded-xl border border-bim-lineStrong bg-white/[0.92] px-2.5 py-1.5 shadow-md backdrop-blur-md lg:hidden">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate font-mono text-[11px] font-bold tabular-nums text-bim-brandDark">{selectedIssue.displayId}</span>
+                <span className={`shrink-0 rounded-full px-1.5 text-[10px] font-bold ${getStatusBadgeClass(selectedIssue.status)}`}>{selectedIssue.status}</span>
+              </div>
+              <p className="truncate text-xs font-semibold text-bim-ink">{selectedIssue.title}</p>
+            </div>
+            <RichTooltip layout="contents" side="top" align="right" title={isTH ? "ดูรายละเอียด" : "Details"}
+              description={isTH ? "เปิดรายละเอียดของประเด็นที่เลือกอยู่" : "Open the details of the selected issue."}
+              hint={isTH ? "สลับกลับมาที่โมเดล 3D ได้จากแถบด้านล่าง" : "Return to the model from the bottom bar."}>
+              <button type="button" onClick={() => openMobileTab("detail")}
+                className={`${issueActionClass} shrink-0 border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:text-bim-brandDark`}>
+                {isTH ? "ดูรายละเอียด" : "Details"}<ChevronRight size={14} aria-hidden />
+              </button>
+            </RichTooltip>
+          </div>
+        )}
         </div>
         {draft && canCreate && isActive && (
           <CreateIssueModal
@@ -977,7 +1077,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
           </div>
         </dialog>
         {/* RIGHT DRAWER: ISSUE DETAIL ONLY */}
-        <WorkspaceSidebar side="right" open={effectiveRightOpen} hidden={reviewing} rail={
+        <WorkspaceSidebar side="right" open={effectiveRightOpen} isDesktop={isDesktop} display={panelDisplay("detail")} rail={
           <div className="flex items-center justify-between rounded-lg border border-bim-line bg-bim-surface px-2.5 py-1.5 lg:h-full lg:flex-col lg:justify-start lg:gap-2 lg:px-1 lg:py-2.5">
             <RichTooltip layout="contents"
               title={isTH ? "เปิดแถบรายละเอียด Issue" : "Open Issue Detail sidebar"}
@@ -1000,18 +1100,26 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             </span>
           </div>
         }>
-        <aside id={issueDetailId} className="flex min-h-0 max-h-[75dvh] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none">
+        <aside id={issueDetailId} className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface">
           <div className="flex shrink-0 items-center justify-between gap-1 border-b border-bim-line bg-bim-surfaceAlt px-3 py-2.5">
             <span className="min-w-0 truncate text-xs font-bold text-bim-brandDark">
               <MapPin size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "รายละเอียด Issue" : "Issue Detail"} ({selectedIssue?.displayId || "—"})
             </span>
             <div className="flex shrink-0 items-center gap-1">
               {selectedIssue && (
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${getStatusBadgeClass(selectedIssue.status)}`}
-                >
-                  {selectedIssue.status}
-                </span>
+                <>
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${getStatusBadgeClass(selectedIssue.status)}`}>
+                    {selectedIssue.status}
+                  </span>
+                  <RichTooltip layout="contents" align="right" title={isTH ? "ดูใน 3D" : "View 3D"}
+                    description={isTH ? "เปิดโมเดลและโฟกัสที่ประเด็นนี้" : "Open the model and focus on this issue."}
+                    hint={isTH ? "เลือกแท็บโมเดล 3D หากต้องการกลับโดยไม่โฟกัสใหม่" : "Use the 3D Model tab to return with the current camera."}>
+                    <button type="button" onClick={() => showIssueInViewport(selectedIssue.id, "focus")}
+                      className={`${issueActionClass} shrink-0 border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:text-bim-brandDark lg:hidden`}>
+                      <Box size={14} aria-hidden />{isTH ? "ดูใน 3D" : "View 3D"}
+                    </button>
+                  </RichTooltip>
+                </>
               )}
               <RichTooltip layout="contents"
                 title={rightSidebarLocked
@@ -1035,8 +1143,8 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                     ? (isTH ? "ปลดล็อกแถบรายละเอียด" : "Unlock detail sidebar")
                     : (isTH ? "ล็อกแถบรายละเอียด" : "Lock detail sidebar")}
                   className={rightSidebarLocked
-                    ? "inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-brand bg-bim-brandSoft text-bim-brandDark transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-                    : "inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"}
+                    ? "hidden h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-brand bg-bim-brandSoft text-bim-brandDark transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 lg:inline-flex"
+                    : "hidden h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 lg:inline-flex"}
                 >
                   {rightSidebarLocked ? <Lock size={14} strokeWidth={2} /> : <Unlock size={14} strokeWidth={2} />}
                 </button>
@@ -1059,7 +1167,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                   aria-controls={issueDetailId}
                   aria-expanded={effectiveRightOpen}
                   aria-label={isTH ? "ปิดแถบรายละเอียด" : "Close detail sidebar"}
-                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-danger/40 hover:bg-bim-dangerSoft hover:text-bim-danger disabled:cursor-not-allowed disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                  className="hidden h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-danger/40 hover:bg-bim-dangerSoft hover:text-bim-danger disabled:cursor-not-allowed disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 lg:inline-flex"
                 >
                   <X size={14} strokeWidth={2} />
                 </button>
@@ -1642,15 +1750,16 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                           lang={lang}
                           issueKey={selectedIssue.id}
                           elementRefs={selectedIssue.elementRefs}
-                          onFocusElement={(elementId, modelName, ref) =>
+                          onFocusElement={(elementId, modelName, ref) => {
+                            if (!isDesktop) openMobileTab("3d");
                             setFocusElementRequest((prev) => ({
                               elementId,
                               modelName,
                               idKind: ref.idKind,
                               ifcGlobalId: ref.ifcGlobalId,
                               seq: (prev?.seq ?? 0) + 1,
-                            }))
-                          }
+                            }));
+                          }}
                         />
 
                         <div className="mt-3 space-y-3">
@@ -1710,6 +1819,42 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
         </aside>
         </WorkspaceSidebar>
       </div>
+      {!reviewing && (
+        <nav aria-label={isTH ? "มุมมองประเด็นและโมเดล" : "Issue and model views"}
+          className="z-30 shrink-0 border-t border-bim-lineStrong bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden">
+          <div className="grid h-[54px] grid-cols-3 gap-1.5 px-2 py-1">
+            {MOBILE_WORKSPACE_TABS.map((tab) => {
+              const { icon: Icon, label, panelId } = mobileTabInfo[tab];
+              const active = mobileTab === tab;
+              return (
+                <RichTooltip key={tab} layout="contents" side="top" align="center" title={label}
+                  description={isTH ? "สลับแผงที่แสดงใน Workspace" : "Switch the panel shown in the workspace."}
+                  hint={isTH ? "โมเดลจะเก็บมุมกล้องไว้ขณะสลับแผง" : "The model keeps its camera when you switch panels."}>
+                  <button id={`${sidebarId}-tab-${tab}`} type="button" aria-controls={panelId} aria-current={active || undefined}
+                    onClick={() => setMobileTab(tab)}
+                    className={`flex min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border px-1 text-[11px] transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/40 ${active
+                      ? "border-sky-200 bg-bim-brandSoft font-bold text-bim-brandDark"
+                      : "border-transparent font-semibold text-bim-ink3 hover:bg-bim-surfaceAlt hover:text-bim-ink"}`}>
+                    <span className="flex items-center gap-1">
+                      <Icon size={16} strokeWidth={1.85} aria-hidden />
+                      {tab === "list" && (
+                        <span className="rounded-full bg-bim-surfaceAlt px-1.5 font-mono text-[10px] font-bold tabular-nums text-bim-ink2">{visibleIssues.length}</span>
+                      )}
+                      {tab === "detail" && selectedIssue && (
+                        <>
+                          <span className="size-1.5 rounded-full bg-bim-brand" aria-hidden />
+                          <span className="sr-only">{isTH ? "เลือกประเด็นแล้ว" : "Issue selected"}</span>
+                        </>
+                      )}
+                    </span>
+                    <span>{label}</span>
+                  </button>
+                </RichTooltip>
+              );
+            })}
+          </div>
+        </nav>
+      )}
       {cardContextMenu &&
         activeProject &&
         activeBuilding &&
@@ -1754,16 +1899,16 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
               roleLabel={roleLabel}
               onClose={() => setCardContextMenu(null)}
               onFocus3D={() => {
-                dispatchViewportCommand(ctxIssue.id, "focus");
+                showIssueInViewport(ctxIssue.id, "focus");
               }}
               onNavisCamera={() => {
-                dispatchViewportCommand(ctxIssue.id, "navisCam");
+                showIssueInViewport(ctxIssue.id, "navisCam");
               }}
               onIsolateDim={() => {
-                dispatchViewportCommand(ctxIssue.id, "isolateDim");
+                showIssueInViewport(ctxIssue.id, "isolateDim");
               }}
               onSectionBox3m={() => {
-                dispatchViewportCommand(ctxIssue.id, "section3m");
+                showIssueInViewport(ctxIssue.id, "section3m");
               }}
               onChangeStatus={(nextStatus) => {
                 handleChangeIssueStatus(ctxIssue.id, nextStatus);
@@ -1806,7 +1951,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                 setQuickGallery({ issueId: ctxIssue.id, index: 0 });
               }}
               onCaptureAfter={() => {
-                dispatchViewportCommand(ctxIssue.id, "captureAfter");
+                showIssueInViewport(ctxIssue.id, "captureAfter");
                 showActionToast(
                   isTH ? `บันทึกภาพ After ให้ ${ctxIssue.displayId} แล้ว` : `Captured 3D After for ${ctxIssue.displayId}`
                 );

@@ -3481,9 +3481,9 @@ export function PortalProvider({ supabaseReady, children }: { supabaseReady: boo
 
   return (
     <PortalContext.Provider value={portal}>
-      <div className="flex min-h-screen flex-col lg:h-screen lg:overflow-hidden print:h-auto print:overflow-visible">
+      <div className="flex min-h-screen flex-col max-lg:has-[[data-active-3d-workspace]]:h-dvh max-lg:has-[[data-active-3d-workspace]]:min-h-0 lg:h-screen lg:overflow-hidden print:h-auto print:overflow-visible">
         <PortalTopbar />
-        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 lg:overflow-hidden print:overflow-visible print:p-0">
+        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 max-lg:has-[[data-active-3d-workspace]]:overflow-hidden max-lg:has-[[data-active-3d-workspace]]:p-0 lg:overflow-hidden print:overflow-visible print:p-0">
           {syncError && (
             <div className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-md border border-bim-danger/40 bg-bim-dangerSoft px-3 py-2 text-xs font-medium text-bim-danger">
               <span><AlertTriangle size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {syncError}</span>

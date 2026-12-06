@@ -282,15 +282,16 @@ function useBuildingState() {
     return floorFilterOptions.find((opt) => opt.value === floorId)?.label ?? floorId;
   }, [floorId, floorFilterOptions]);
 
-  const hasActiveIssueFilters =
-    floorId !== "__all__" ||
-    publicationFilter !== "all" ||
-    quickView !== "all" ||
-    statusFilters.length > 0 ||
-    assigneeFilter !== "ALL" ||
-    priorityFilter !== "ALL" ||
-    rootCauseFilter !== "ALL" ||
-    searchQuery.trim() !== "";
+  const activeIssueFilterCount = [
+    floorId !== "__all__",
+    publicationFilter !== "all",
+    quickView !== "all",
+    statusFilters.length > 0,
+    assigneeFilter !== "ALL",
+    priorityFilter !== "ALL",
+    rootCauseFilter !== "ALL",
+    searchQuery.trim() !== "",
+  ].filter(Boolean).length;
 
   const handleResetIssueFilters = useCallback(() => {
     setFloorId("__all__");
@@ -1399,7 +1400,7 @@ function useBuildingState() {
     statusCounts,
     floorFilterOptions,
     activeFloorFilterLabel,
-    hasActiveIssueFilters,
+    activeIssueFilterCount,
     handleResetIssueFilters,
     visibleIssues,
     selectedIssue,

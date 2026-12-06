@@ -58,6 +58,7 @@ import { IfcModelUploadModal } from "./IfcModelUploadModal";
 import { Button } from "./ui/Button";
 import { RichTooltip } from "./ui/RichTooltip";
 import { SplitButton } from "./ui/SplitButton";
+import { ViewportToolbarMenu } from "./ui/ViewportToolbarMenu";
 import { classifyElementRefSide } from "@/lib/element-refs";
 import { formatCompactModelLabels } from "@/lib/model-pill-label";
 import {
@@ -354,6 +355,7 @@ export default function TrackAViewport({
     targetId?: string | null;
   }>({ open: false, mode: "add", targetId: null });
   const [modelPillMenuId, setModelPillMenuId] = useState<string | null>(null);
+  const closeModelPillMenu = useCallback(() => setModelPillMenuId(null), []);
 
   const pinnedIssues = useMemo(
     () => issues.filter((i) => i.pinMetersX != null && i.pinMetersY != null),
@@ -3459,19 +3461,23 @@ export default function TrackAViewport({
       )) ?? pickedElement
     );
   }, [selectedIssue, elementIndex, pickedElement, federatedModels]);
+  const hasMobileIssueBar = Boolean(selectedIssue && !clashOpen);
+  const legendBottom = hasMobileIssueBar ? "bottom-16 lg:bottom-3" : "bottom-3";
+  const showPinTool = Boolean(onPinDraft && !isReadOnly);
+  const showClashTool = Boolean(onClashToggle && !isReadOnly);
 
   return (
-    <section className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full">
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:min-h-[420px] lg:flex-none">
       {/* Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-surfaceAlt px-3 py-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-bim-ink">
+      <div className="flex shrink-0 flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-bim-line bg-bim-surfaceAlt px-2 py-1.5 max-lg:whitespace-nowrap max-lg:[scrollbar-width:none] max-lg:[&::-webkit-scrollbar]:hidden max-lg:[&_button:focus-visible]:ring-inset lg:flex-wrap lg:justify-between lg:gap-2 lg:overflow-visible lg:px-3 lg:py-2">
+        <div className={`flex items-center gap-1.5 max-lg:shrink-0 lg:flex-wrap ${showPinTool || showClashTool ? "" : "max-lg:hidden"}`}>
+          <span className="hidden items-center gap-1.5 text-xs font-bold text-bim-ink lg:inline-flex">
             <Box className="h-4 w-4 text-bim-brand" strokeWidth={2} />
             <span>{isTH ? "โมเดล 3D" : "3D View"}</span>
           </span>
-          {((onPinDraft && !isReadOnly) || (onClashToggle && !isReadOnly)) && (
+          {(showPinTool || showClashTool) && (
             <div className="inline-flex h-8 items-center gap-0.5 rounded-md border border-bim-lineStrong bg-bim-surface p-0.5">
-              {onPinDraft && !isReadOnly && (
+              {showPinTool && (
                 <RichTooltip
                   layout="contents"
                   title={isTH ? "+ ปักหมุดประเด็น" : "+ Pin Issue"}
@@ -3501,10 +3507,10 @@ export default function TrackAViewport({
                   </button>
                 </RichTooltip>
               )}
-              {onPinDraft && !isReadOnly && onClashToggle && !isReadOnly && (
+              {showPinTool && showClashTool && (
                 <span className="h-4 w-px shrink-0 bg-bim-line" aria-hidden />
               )}
-              {onClashToggle && !isReadOnly && (
+              {showClashTool && (
                 <RichTooltip
                   layout="contents"
                   title={isTH ? "ตรวจ Clash" : "Clash Detection"}
@@ -3533,10 +3539,11 @@ export default function TrackAViewport({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-1.5 max-lg:shrink-0 max-lg:[&>*]:shrink-0 lg:flex-wrap">
           {allowManageModels && (
             <>
               <RichTooltip
+                className="max-lg:order-last"
                 title={isTH ? "เพิ่ม / แทนที่โมเดล 3D (.ifc / .bimfrag)" : "Upload or Replace 3D Model (.ifc / .bimfrag)"}
                 description={
                   isTH
@@ -3564,7 +3571,7 @@ export default function TrackAViewport({
                   <span>+ IFC</span>
                 </Button>
               </RichTooltip>
-              <span className="mx-0.5 h-4 w-px bg-bim-line" aria-hidden="true" />
+              <span className="mx-0.5 hidden h-4 w-px bg-bim-line lg:block" aria-hidden="true" />
             </>
           )}
 
@@ -3896,8 +3903,8 @@ export default function TrackAViewport({
       )}
 
       {/* Model Visibility + Camera Presets Strip */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-bim-line bg-white px-2 py-1 text-[11px]">
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
+      <div className="flex shrink-0 flex-nowrap items-center justify-between gap-x-2 gap-y-1 overflow-x-auto border-b border-bim-line bg-white px-2 py-1 text-[11px] max-lg:whitespace-nowrap max-lg:[scrollbar-width:none] max-lg:[&::-webkit-scrollbar]:hidden lg:flex-wrap lg:overflow-visible">
+        <div className="flex min-w-0 items-center gap-1 max-lg:shrink-0 max-lg:[&>*]:shrink-0 lg:max-w-full lg:flex-wrap">
           {federatedModels.length === 0 && (
             <span className="text-[11px] font-medium text-bim-ink3">
               {isTH ? "ยังไม่มีโมเดล 3D ในอาคารนี้" : "No 3D models in this building"}
@@ -3930,7 +3937,7 @@ export default function TrackAViewport({
                       onClick={() => onToggleModelVisible(m.id)}
                       aria-label={modelLabel}
                       aria-pressed={m.visible}
-                      className="inline-flex min-w-0 max-w-[130px] cursor-pointer items-center gap-1 rounded-sm px-1.5 text-[11px] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/50"
+                      className="inline-flex min-w-0 max-w-[96px] cursor-pointer items-center gap-1 rounded-sm px-1.5 text-[11px] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/50 lg:max-w-[130px]"
                     >
                       {isModelLoading ? (
                         <Loader2 className="h-3 w-3 shrink-0 text-bim-brand motion-safe:animate-spin" strokeWidth={2.1} />
@@ -3941,7 +3948,7 @@ export default function TrackAViewport({
                       )}
                       <span className="truncate">{compactName}</span>
                       {m.versionTag && (
-                        <span className="shrink-0 rounded bg-white/80 px-0.5 font-mono text-[9.5px] font-bold tabular-nums text-bim-ink2">
+                        <span className="hidden shrink-0 rounded bg-white/80 px-0.5 font-mono text-[9.5px] font-bold tabular-nums text-bim-ink2 sm:inline">
                           {m.versionTag}
                         </span>
                       )}
@@ -3985,9 +3992,10 @@ export default function TrackAViewport({
                 </div>
 
                 {menuOpen && canEditPill && (
-                  <div
+                  <ViewportToolbarMenu
                     role="menu"
-                    className="absolute left-0 top-full z-40 mt-1 w-52 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface py-1 text-xs shadow-lg"
+                    onDismiss={closeModelPillMenu}
+                    className="w-52 rounded-lg border border-bim-lineStrong bg-bim-surface py-1 text-xs shadow-lg lg:left-0 lg:top-full lg:mt-1 lg:overflow-hidden"
                   >
                     <RichTooltip layout="contents" title={isTH ? "แทนที่โมเดล" : "Replace model"}
                       description={isTH ? "เลือกไฟล์ใหม่เพื่อแทนที่โมเดลนี้" : "Choose a replacement file for this model."}
@@ -4050,7 +4058,7 @@ export default function TrackAViewport({
                         <span>{isTH ? "ลบโมเดลออกจากอาคาร" : "Remove from building"}</span>
                       </button>
                     </RichTooltip>
-                  </div>
+                  </ViewportToolbarMenu>
                 )}
               </div>
             );
@@ -4074,7 +4082,7 @@ export default function TrackAViewport({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="hidden flex-wrap items-center gap-1 lg:flex">
           {(["iso", "top", "front"] as const).map((preset) => (
             <RichTooltip layout="contents" key={preset} title={isTH ? `มุมมอง ${preset}` : `${preset} view`}
               description={isTH ? "เปลี่ยนกล้องเป็นมุมมองสำเร็จรูปนี้" : "Move the camera to this preset view."}
@@ -4179,7 +4187,7 @@ export default function TrackAViewport({
       )}
 
       {/* WebGL2 Canvas + Synchronized 3D Issue Pushpin Overlay */}
-      <div className="relative min-h-[280px] flex-1 overflow-hidden">
+      <div className="relative min-h-0 flex-1 overflow-hidden lg:min-h-[280px]">
         <div
           ref={mountRef}
           onClick={handleCanvasClick}
@@ -4247,9 +4255,15 @@ export default function TrackAViewport({
           </div>
         )}
         {placing && <div className="pointer-events-none absolute left-2 top-2 rounded border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-sm backdrop-blur-sm">{isTH?"คลิกผิวโมเดลเพื่อวางหมุด · Esc หรือคลิกขวาเพื่อยกเลิก":"Click a surface to place a pin · Esc or right-click to cancel"} {hoverPin && <span className="ml-1 font-mono text-[11px] tabular-nums text-sky-700">{Object.values(hoverPin).map(n=>n.toFixed(3)).join(", ")} m</span>}</div>}
-        {pinError && <p role="alert" className="absolute bottom-1 bg-white">{pinError}</p>}
+        {pinError && <p role="alert" className={`absolute bottom-1 bg-white ${hasMobileIssueBar ? "max-lg:bottom-16" : ""}`}>{pinError}</p>}
+        {!placing && !activeClashHighlight && matchedIndexEntry && (
+          <div className="pointer-events-none absolute left-2 top-2 z-10 max-w-[calc(100%-7.5rem)] truncate rounded-md border border-bim-line bg-white/85 px-2 py-1 text-[11px] text-bim-ink2 shadow-sm backdrop-blur-md lg:hidden">
+            <span className="font-mono font-bold text-bim-brandDark">#{matchedIndexEntry.revitElementId ?? matchedIndexEntry.expressId}</span>
+            {` · ${matchedIndexEntry.name || matchedIndexEntry.ifcType}`}
+          </div>
+        )}
         {activeClashHighlight && (
-          <div className="pointer-events-none absolute bottom-3 left-3 z-30 inline-flex flex-wrap items-center gap-2.5 rounded-full border border-bim-lineStrong bg-white/90 px-3 py-1 text-[11px] font-bold text-bim-ink shadow-sm backdrop-blur-md">
+          <div className={`pointer-events-none absolute ${legendBottom} left-3 z-30 inline-flex flex-wrap items-center gap-2.5 rounded-full border border-bim-lineStrong bg-white/90 px-3 py-1 text-[11px] font-bold text-bim-ink shadow-sm backdrop-blur-md`}>
             <span className="inline-flex items-center gap-1">
               <span className="h-2.5 w-2.5 rounded-full bg-[#DC2626]" />
               <span>Side A</span>
@@ -4288,7 +4302,7 @@ export default function TrackAViewport({
                   backgroundColor: bg,
                   pointerEvents: placing ? "none" : undefined,
                 }}
-                className={`absolute z-10 rounded-full border-2 border-white px-1.5 py-0.5 text-[10px] font-bold text-white shadow ${
+                className={`absolute z-10 rounded-full border-2 border-white px-1 text-[9px] font-bold text-white shadow lg:px-1.5 lg:py-0.5 lg:text-[10px] ${
                   isSel ? "ring-2 ring-bim-brand ring-offset-1" : "opacity-90 hover:opacity-100"
                 }`}
               >
@@ -4523,7 +4537,7 @@ export default function TrackAViewport({
         )}
 
         {!activeClashHighlight && highlightClashOn && (selectedIssue?.elementRefs?.length ?? 0) > 0 && (
-          <div className="pointer-events-none absolute bottom-3 left-3 z-20 inline-flex items-center gap-3 rounded-full border border-bim-lineStrong bg-white/85 px-3 py-1 text-[10.5px] font-bold text-bim-ink shadow-sm backdrop-blur-md">
+          <div className={`pointer-events-none absolute ${legendBottom} left-3 z-20 inline-flex items-center gap-3 rounded-full border border-bim-lineStrong bg-white/85 px-3 py-1 text-[10.5px] font-bold text-bim-ink shadow-sm backdrop-blur-md`}>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-[#DC2626]" />
               <span>Side A</span>
@@ -4811,7 +4825,7 @@ export default function TrackAViewport({
       </div>
 
       {/* Bottom Element Lookup & Coordinate Readout */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-bim-line bg-bim-surfaceAlt px-3 py-1.5 text-[11px] text-bim-ink2">
+      <div className="hidden shrink-0 flex-wrap items-center justify-between gap-2 border-t border-bim-line bg-bim-surfaceAlt px-3 py-1.5 text-[11px] text-bim-ink2 lg:flex">
         <div>
           {activeClashHighlight ? (
             <span className="font-mono">

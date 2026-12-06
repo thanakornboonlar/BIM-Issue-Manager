@@ -76,7 +76,7 @@ function TeamNotificationPopover() {
           aria-label={`${heading} · ${unreadLabel} ${unread.length}`}
           aria-expanded={notifMenuOpen}
           aria-controls={notifMenuOpen ? panelId : undefined}
-          className={`${notifControlClass} relative flex h-9 w-9 items-center justify-center rounded-md border hover:border-bim-brand hover:text-bim-brandDark ${notifMenuOpen ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark" : "border-bim-lineStrong bg-bim-surface text-bim-ink2"}`}
+          className={`${notifControlClass} relative flex h-8 w-8 items-center justify-center rounded-md border hover:border-bim-brand hover:text-bim-brandDark lg:h-9 lg:w-9 ${notifMenuOpen ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark" : "border-bim-lineStrong bg-bim-surface text-bim-ink2"}`}
         >
           <Bell size={16} strokeWidth={1.85} aria-hidden />
           {unread.length > 0 && (
@@ -244,28 +244,33 @@ export function PortalTopbar() {
   ] as const;
   const linkClass = "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-semibold hover:bg-bim-surfaceAlt focus-visible:outline focus-visible:outline-2 focus-visible:outline-bim-brand";
   return (
-    <header ref={headerRef} className="sticky top-0 z-30 flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-x-2 border-b border-bim-line bg-white/85 px-3 py-1 backdrop-blur-md print:hidden">
-      <nav className="flex min-w-0 items-center gap-1" aria-label={isTH ? "โครงการและอาคาร" : "Projects and buildings"}>
+    <header ref={headerRef} className="sticky top-0 z-30 grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 border-b border-bim-line bg-white/95 px-3 py-0.5 backdrop-blur-md lg:flex lg:min-h-[52px] lg:flex-wrap lg:justify-between lg:bg-white/85 lg:py-1 print:hidden">
+      <nav className="flex min-w-0 items-center gap-1 max-lg:col-start-1 max-lg:row-start-1 max-lg:min-h-[44px]" aria-label={isTH ? "โครงการและอาคาร" : "Projects and buildings"}>
         <RichTooltip title={isTH ? "โครงการทั้งหมด" : "All projects"} description={isTH ? "เปิดหน้าเลือกโครงการ" : "Open the project hub"} hint={isTH ? "เลือกอาคารจากหน้าโครงการ" : "Choose a building from its project"}>
           <Link href={buildProjectsUrl(linkContext)} aria-label={isTH ? "โครงการทั้งหมด" : "All projects"} className="flex size-[30px] cursor-pointer items-center justify-center rounded-[24%] bg-bim-brand font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-bim-brand">B</Link>
         </RichTooltip>
         {activeProject ? (
           <>
-            <ChevronRight size={14} aria-hidden />
-            <RichTooltip title={activeProject.projectName} description={isTH ? "ดูรายการอาคารของโครงการ" : "View this project's buildings"} hint={isTH ? "เลือกอาคารเพื่อเปิด Workspace" : "Select a building to open its workspace"}>
-              <Link href={buildProjectUrl(activeProject.id, linkContext)} className={linkClass}>{activeProject.projectCode}</Link>
+            <ChevronRight size={14} className={activeBuilding ? "hidden lg:block" : ""} aria-hidden />
+            <RichTooltip className={activeBuilding ? "max-lg:hidden" : "min-w-0"} title={activeProject.projectName} description={isTH ? "ดูรายการอาคารของโครงการ" : "View this project's buildings"} hint={isTH ? "เลือกอาคารเพื่อเปิด Workspace" : "Select a building to open its workspace"}>
+              <Link href={buildProjectUrl(activeProject.id, linkContext)} className={linkClass + " max-lg:max-w-full"}><span className="max-lg:truncate">{activeProject.projectCode}</span></Link>
             </RichTooltip>
           </>
         ) : <span className="px-2 text-xs font-semibold text-bim-ink">{isTH ? "โครงการ" : "Projects"}</span>}
         {activeProject && activeBuilding && (
           <>
-            <ChevronRight size={14} aria-hidden />
-            <details key={activeBuilding.id} className="relative">
-              <summary className={linkClass + " list-none"}>{activeBuilding.buildingName}<ChevronDown size={14} aria-hidden /></summary>
-              <div className="absolute left-0 top-full w-56 rounded-md border border-bim-line bg-white p-1 shadow-md">
+            <ChevronRight size={14} className="hidden lg:block" aria-hidden />
+            <details key={activeBuilding.id} className="relative min-w-0">
+              <summary className={linkClass + " list-none max-lg:max-w-full max-lg:px-1.5 [&::-webkit-details-marker]:hidden"}>
+                <span className="max-lg:truncate"><span className="lg:hidden">{activeProject.projectCode} · </span>{activeBuilding.buildingName}</span><ChevronDown size={14} className="max-lg:shrink-0" aria-hidden />
+              </summary>
+              <div className="absolute left-0 top-full w-56 rounded-md border border-bim-line bg-white p-1 shadow-md max-lg:z-10 max-lg:max-h-[50dvh] max-lg:overflow-y-auto">
+                <Link href={buildProjectUrl(activeProject.id, linkContext)} className={linkClass + " mb-1 flex w-full border-b border-bim-line text-bim-brandDark lg:hidden"}>
+                  <span className="truncate">{activeProject.projectName}</span>
+                </Link>
                 {activeProject.buildings.map((building) => (
                   <Link key={building.id} className={linkClass + " flex w-full"} href={buildBuildingTabUrl(activeProject.id, building.id, routeTab ?? "3d", linkContext)} aria-current={building.id === activeBuilding.id ? "location" : undefined}>
-                    {building.buildingCode} · {building.buildingName}
+                    <span className="max-lg:truncate">{building.buildingCode} · {building.buildingName}</span>
                   </Link>
                 ))}
               </div>
@@ -274,7 +279,7 @@ export function PortalTopbar() {
         )}
       </nav>
       {activeProject && activeBuilding && (
-        <nav className="flex flex-wrap items-center gap-0.5" aria-label={isTH ? "หน้า Workspace" : "Workspace views"}>
+        <nav className="flex items-center gap-0.5 max-lg:col-span-2 max-lg:row-start-2 max-lg:h-[34px] max-lg:overflow-x-auto max-lg:whitespace-nowrap max-lg:[scrollbar-width:none] max-lg:[&>*]:shrink-0 lg:flex-wrap [@media(max-width:480px)]:justify-between" aria-label={isTH ? "หน้า Workspace" : "Workspace views"}>
           {tools.filter(({ tab }) => (tab !== "sync" || isProjectAdmin) && (tab !== "settings" || isProjectAdmin || !activeBuildingGates?.isWorkspaceUnlocked)).map(({ tab, en, th, icon: Icon }) => (
             <RichTooltip key={tab} title={isTH ? th : en} description={isTH ? "เปิดหน้านี้ของอาคาร" : "Open this building view"} hint={isTH ? "สลับหน้าภายในอาคารเดิมได้" : "Switch views within this building"}>
               <Link prefetch={false} href={buildBuildingTabUrl(activeProject.id, activeBuilding.id, tab, linkContext)} aria-current={routeTab === tab ? "page" : undefined} className={linkClass + (routeTab === tab ? " bg-bim-brandSoft text-bim-brandDark" : " text-bim-ink2")}>
@@ -285,14 +290,14 @@ export function PortalTopbar() {
         </nav>
       )}
       {/* RIGHT: Compact Status/DB + Bell + Lang + Unified User Profile */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1 max-lg:col-start-2 max-lg:row-start-1 lg:gap-1.5">
         {isReadOnly ? (
-          <span className="inline-flex h-8 items-center gap-1.5 rounded-full border border-bim-warn/30 bg-bim-warnSoft px-2.5 text-[11px] font-bold text-bim-warn">
-            <Eye className="h-3.5 w-3.5" strokeWidth={2} />
-            <span>Read-Only</span>
+          <span className="inline-flex h-8 items-center gap-1.5 rounded-full border border-bim-warn/30 bg-bim-warnSoft px-2.5 text-[11px] font-bold text-bim-warn max-sm:w-8 max-sm:justify-center max-sm:px-0">
+            <Eye className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+            <span className="max-sm:sr-only">Read-Only</span>
           </span>
         ) : (
-          <div className="relative">
+          <div className="lg:relative">
             <RichTooltip layout="contents" title={
                 isTH
                   ? "สถานะ Cloud Storage (Supabase + Cloudflare R2) — คลิกเพื่อดูรายละเอียด"
@@ -309,7 +314,7 @@ export function PortalTopbar() {
                   }
                   toggleHeaderPopover("localdb");
                 }}
-                className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-colors ${cloudWorkspaceStatus === "error"
+                className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-colors max-lg:w-8 max-lg:justify-center max-lg:px-0 ${cloudWorkspaceStatus === "error"
                     ? "border-bim-danger/40 bg-bim-dangerSoft text-bim-danger"
                     : "border-bim-success/30 bg-bim-successSoft text-bim-success hover:brightness-95"
                   }`}
@@ -329,7 +334,7 @@ export function PortalTopbar() {
                         : "bg-bim-success"
                     }`}
                 />
-                <span className="hidden sm:inline">
+                <span className="max-lg:sr-only">
                   {cloudWorkspaceStatus === "saving" || cloudSyncBusy
                     ? isTH
                       ? "กำลังซิงก์..."
@@ -352,7 +357,7 @@ export function PortalTopbar() {
             </RichTooltip>
 
             {localDbMenuOpen && (
-              <div className="absolute right-0 top-9 z-40 w-72 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface shadow-lg">
+              <div className="absolute right-3 top-[46px] z-40 w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface shadow-lg lg:right-0 lg:top-9">
                 <div className="flex items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2">
                   <div className="text-xs font-bold text-bim-ink">
                     {isTH ? "Cloud Storage (Supabase + R2)" : "Cloud Storage (Supabase + R2)"}
@@ -499,7 +504,7 @@ export function PortalTopbar() {
                   {authUser.displayName}
                 </span>
                 <span
-                  className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${authUser.isSuperAdmin
+                  className={`hidden rounded-full px-1.5 py-0.5 text-[9.5px] font-bold sm:inline ${authUser.isSuperAdmin
                       ? "bg-bim-goldSoft text-bim-gold"
                       : "bg-bim-brandSoft text-bim-brandDark"
                     }`}

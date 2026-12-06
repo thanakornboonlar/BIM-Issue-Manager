@@ -1,0 +1,2100 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BIM Issue Manager — Mobile Responsive 3D Workspace Mockup (3 Options)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --canvas: #F8FAFC;
+      --surface: #FFFFFF;
+      --surface-alt: #F1F5F9;
+      --row-alt: #F8FAFC;
+      --line: #E2E8F0;
+      --line-strong: #CBD5E1;
+      --ink: #0F172A;
+      --ink2: #334155;
+      --ink3: #64748B;
+      --brand: #0369A1;
+      --brand-dark: #075985;
+      --brand-soft: #E0F2FE;
+      --open-text: #0E7490;
+      --open-bg: #ECFEFF;
+      --prog-text: #B45309;
+      --prog-bg: #FFFBEB;
+      --pend-text: #15803D;
+      --pend-bg: #F0FDF4;
+      --rev-text: #A16207;
+      --rev-bg: #FEFCE8;
+      --closed-text: #475569;
+      --closed-bg: #F1F5F9;
+      --danger: #DC2626;
+      --danger-bg: #FEF2F2;
+      --side-a: #DC2626;
+      --side-b: #16A34A;
+      --hud-glass: rgba(255, 255, 255, 0.88);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      font-family: "Plus Jakarta Sans", "Noto Sans Thai", "Segoe UI", sans-serif;
+      line-height: 1.5;
+      background: var(--canvas);
+      color: var(--ink);
+    }
+
+    .mono {
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    button, input, select {
+      font-family: inherit;
+    }
+
+    button {
+      cursor: pointer;
+    }
+
+    /* Top showcase banner */
+    .page-shell {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 20px 20px 44px;
+    }
+
+    .hero-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 18px 20px;
+      margin-bottom: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .hero-brand {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+    }
+
+    .logo-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 24%;
+      background: var(--brand);
+      color: #FFFFFF;
+      font-weight: 700;
+      font-size: 16px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .hero-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .hero-sub {
+      margin: 3px 0 0;
+      font-size: 13px;
+      color: var(--ink2);
+    }
+
+    .problem-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 10px;
+      margin-bottom: 22px;
+    }
+
+    .diag-box {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 11px 13px;
+      font-size: 12.5px;
+    }
+
+    .diag-box.warn {
+      border-color: #FECACA;
+      background: #FFFBFB;
+    }
+
+    .diag-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 700;
+      margin-bottom: 4px;
+      color: var(--ink);
+    }
+
+    .diag-box.warn .diag-title {
+      color: var(--danger);
+    }
+
+    .diag-text {
+      color: var(--ink2);
+      font-size: 12px;
+    }
+
+    /* 3-Phone Comparison Grid */
+    .options-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(398px, 1fr));
+      gap: 24px;
+      align-items: start;
+    }
+
+    .option-column {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .option-header {
+      width: 390px;
+      max-width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+
+    .option-header.recommended {
+      border-color: var(--brand);
+      box-shadow: 0 0 0 1px rgba(3, 105, 161, 0.14);
+    }
+
+    .option-badge-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .opt-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--surface-alt);
+      color: var(--ink2);
+    }
+
+    .opt-tag.rec {
+      background: var(--brand-soft);
+      color: var(--brand-dark);
+    }
+
+    .opt-metric {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--open-text);
+      background: var(--open-bg);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .option-name {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink);
+      margin: 0;
+    }
+
+    .option-desc {
+      font-size: 12px;
+      color: var(--ink2);
+      margin: 3px 0 0;
+    }
+
+    /* Mobile Phone Frame (390x844 iPhone/Android Reference) */
+    .phone-frame {
+      width: 390px;
+      max-width: 100%;
+      height: 780px;
+      background: var(--canvas);
+      border: 8px solid #0F172A;
+      border-radius: 34px;
+      box-shadow: 0 18px 42px -16px rgba(15, 23, 42, 0.25);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    .phone-notch-bar {
+      height: 22px;
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 18px;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--ink);
+      flex-shrink: 0;
+    }
+
+    .phone-notch {
+      width: 82px;
+      height: 12px;
+      background: #0F172A;
+      border-radius: 999px;
+    }
+
+    /* Slim Mobile Topbar (82px total instead of 136px 3-row bar) */
+    .mob-topbar {
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--line);
+      flex-shrink: 0;
+      z-index: 30;
+    }
+
+    .mob-top-row1 {
+      height: 44px;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .mob-top-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .logo-sm {
+      width: 26px;
+      height: 26px;
+      border-radius: 24%;
+      background: var(--brand);
+      color: #FFFFFF;
+      font-weight: 700;
+      font-size: 13px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .bld-select-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--ink);
+      max-width: 175px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .mob-top-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn-28 {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink2);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      transition: background-color 150ms, border-color 150ms, color 150ms;
+    }
+
+    .icon-btn-28:hover {
+      background: var(--surface-alt);
+      border-color: var(--brand);
+      color: var(--brand);
+    }
+
+    .status-dot-green {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: #16A34A;
+      display: inline-block;
+    }
+
+    .avatar-pill-sm {
+      height: 28px;
+      padding: 0 7px 0 3px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--ink2);
+    }
+
+    .avatar-circle {
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      background: var(--brand);
+      color: #FFFFFF;
+      font-size: 9.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .mob-nav-tabs {
+      height: 34px;
+      padding: 0 10px 4px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .mob-nav-tabs::-webkit-scrollbar { display: none; }
+
+    .mob-nav-tab {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink2);
+      font-size: 11.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .mob-nav-tab.active {
+      background: var(--brand-soft);
+      border-color: #BAE6FD;
+      color: var(--brand-dark);
+      font-weight: 700;
+    }
+
+    /* 3D Viewport Canvas Mock */
+    .viewport-3d {
+      position: relative;
+      background: linear-gradient(180deg, #F1F5F9 0%, #E2E8F0 100%);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .viewport-toolbar {
+      position: relative;
+      z-index: 10;
+      padding: 6px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .tb-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 5px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .tb-row::-webkit-scrollbar { display: none; }
+
+    .tb-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .seg-pill {
+      height: 28px;
+      display: inline-flex;
+      align-items: center;
+      border: 1px solid var(--line-strong);
+      border-radius: 7px;
+      background: var(--surface);
+      overflow: hidden;
+    }
+
+    .seg-btn {
+      height: 100%;
+      padding: 0 8px;
+      border: none;
+      background: transparent;
+      color: var(--ink2);
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
+    .seg-btn + .seg-btn {
+      border-left: 1px solid var(--line);
+    }
+
+    .seg-btn.active {
+      background: var(--brand-soft);
+      color: var(--brand-dark);
+      font-weight: 700;
+    }
+
+    .tool-btn {
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 7px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--ink2);
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .tool-btn.active {
+      background: var(--brand-soft);
+      border-color: var(--brand);
+      color: var(--brand-dark);
+      font-weight: 700;
+    }
+
+    .model-pill {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 999px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--ink2);
+      font-size: 10.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .model-pill.on {
+      border-color: #7DD3FC;
+      background: var(--brand-soft);
+      color: var(--brand-dark);
+    }
+
+    .canvas-stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .hud-viewcube {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      width: 44px;
+      height: 44px;
+      border-radius: 8px;
+      background: var(--hud-glass);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 8.5px;
+      font-weight: 700;
+      color: var(--ink2);
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+    }
+
+    .hud-issue-chip {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      background: var(--hud-glass);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 4px 8px;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+      max-width: calc(100% - 68px);
+    }
+
+    .clash-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+
+    .dot-a { width: 7px; height: 7px; border-radius: 999px; background: var(--side-a); }
+    .dot-b { width: 7px; height: 7px; border-radius: 999px; background: var(--side-b); }
+
+    /* Option A: Bottom Sheet */
+    .opt-a-stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .opt-a-3d {
+      flex: 1;
+      min-height: 180px;
+      transition: padding-bottom 220ms ease;
+    }
+
+    .bottom-sheet {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: var(--surface);
+      border-top: 1px solid var(--line-strong);
+      border-top-left-radius: 16px;
+      border-top-right-radius: 16px;
+      box-shadow: 0 -10px 28px rgba(15, 23, 42, 0.14);
+      display: flex;
+      flex-direction: column;
+      z-index: 25;
+      transition: height 240ms cubic-bezier(0.22, 1, 0.36, 1);
+      overflow: hidden;
+    }
+
+    .bottom-sheet[data-snap="collapsed"] { height: 112px; }
+    .bottom-sheet[data-snap="half"] { height: 48%; }
+    .bottom-sheet[data-snap="full"] { height: 84%; }
+
+    .sheet-grab-bar {
+      padding: 6px 10px 6px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+      flex-shrink: 0;
+    }
+
+    .grab-pill {
+      width: 36px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--line-strong);
+      margin: 0 auto 6px;
+    }
+
+    .sheet-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .snap-controls {
+      display: inline-flex;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--surface-alt);
+      padding: 1px;
+      gap: 1px;
+    }
+
+    .snap-btn {
+      border: none;
+      background: transparent;
+      color: var(--ink3);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+
+    .snap-btn.active {
+      background: var(--surface);
+      color: var(--brand-dark);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+
+    /* Compact Filter Header inside List */
+    .compact-filter-bar {
+      padding: 8px 10px;
+      background: var(--surface-alt);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .search-filter-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .search-box-wrap {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .search-icon {
+      position: absolute;
+      left: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--ink3);
+      pointer-events: none;
+    }
+
+    .mob-search-input {
+      width: 100%;
+      height: 30px;
+      padding: 0 8px 0 26px;
+      border: 1px solid var(--line-strong);
+      border-radius: 7px;
+      background: var(--surface);
+      font-size: 11.5px;
+      color: var(--ink);
+    }
+
+    .filter-drawer-btn {
+      height: 30px;
+      padding: 0 9px;
+      border-radius: 7px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--ink2);
+      font-size: 11px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    .filter-drawer-btn.open,
+    .filter-drawer-btn.has-active {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+      color: var(--brand-dark);
+    }
+
+    .filter-count-badge {
+      background: var(--brand);
+      color: #FFFFFF;
+      border-radius: 999px;
+      font-size: 9.5px;
+      padding: 0 5px;
+      line-height: 15px;
+    }
+
+    .chip-scroller {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .chip-scroller::-webkit-scrollbar { display: none; }
+
+    .quick-chip {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink2);
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .quick-chip.active {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+      color: var(--brand-dark);
+      font-weight: 700;
+    }
+
+    .quick-chip .cnt {
+      font-size: 10px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--surface-alt);
+      color: var(--ink2);
+    }
+
+    .quick-chip.active .cnt {
+      background: var(--surface);
+      color: var(--brand-dark);
+    }
+
+    /* Collapsible Filter Panel */
+    .filter-accordion-panel {
+      display: none;
+      padding: 8px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      gap: 7px;
+      flex-direction: column;
+    }
+
+    .filter-accordion-panel.open {
+      display: flex;
+    }
+
+    .filter-2col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+
+    .mini-field label {
+      display: block;
+      font-size: 9.5px;
+      font-weight: 700;
+      color: var(--ink3);
+      margin-bottom: 2px;
+    }
+
+    .mini-select {
+      width: 100%;
+      height: 28px;
+      border: 1px solid var(--line-strong);
+      border-radius: 6px;
+      background: var(--surface);
+      font-size: 11px;
+      color: var(--ink);
+      padding: 0 6px;
+    }
+
+    /* Issue Card List */
+    .issue-scroll-area {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 6px 8px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: var(--surface);
+    }
+
+    .issue-card {
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 8px 10px;
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      text-align: left;
+      width: 100%;
+      transition: border-color 150ms, background-color 150ms;
+    }
+
+    .issue-card:hover {
+      border-color: var(--line-strong);
+      background: var(--row-alt);
+    }
+
+    .issue-card.selected {
+      border-color: var(--brand);
+      background: #F0F9FF;
+    }
+
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .card-id-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--brand-dark);
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      background: var(--open-bg);
+      color: var(--open-text);
+    }
+
+    .status-pill.prog { background: var(--prog-bg); color: var(--prog-text); }
+    .status-pill.pend { background: var(--pend-bg); color: var(--pend-text); }
+
+    .status-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 999px;
+      background: currentColor;
+    }
+
+    .card-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .card-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--ink3);
+    }
+
+    /* Issue Detail Pane Inside Mobile */
+    .detail-pane {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 10px 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      background: var(--surface);
+    }
+
+    .detail-back-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .back-link-btn {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--ink2);
+      font-size: 11px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .status-5-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+    }
+
+    .status-opt-btn {
+      height: 28px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink2);
+      font-size: 10.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+
+    .status-opt-btn.active {
+      border-color: var(--open-text);
+      background: var(--open-bg);
+      color: var(--open-text);
+      font-weight: 700;
+    }
+
+    .detail-box {
+      border: 1px solid var(--line);
+      background: var(--surface-alt);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 11.5px;
+      color: var(--ink2);
+    }
+
+    .photo-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+
+    .photo-slot {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+      background: var(--surface-alt);
+      height: 68px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 5px 7px;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--ink2);
+    }
+
+    .photo-tag {
+      align-self: flex-start;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 9px;
+      background: var(--ink);
+      color: #FFFFFF;
+    }
+
+    /* Option B: Bottom Tab Navigation Bar */
+    .opt-b-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .opt-b-bottom-nav {
+      padding: 4px 8px 6px;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(10px);
+      border-top: 1px solid var(--line-strong);
+      flex-shrink: 0;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      z-index: 20;
+    }
+
+    .opt-b-tab {
+      height: 46px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--ink3);
+      font-size: 11px;
+      font-weight: 600;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      transition: background-color 150ms, color 150ms, border-color 150ms;
+    }
+
+    .opt-b-tab:hover {
+      background: var(--surface-alt);
+      color: var(--ink);
+    }
+
+    .opt-b-tab.active {
+      background: var(--brand-soft);
+      border-color: #BAE6FD;
+      color: var(--brand-dark);
+      font-weight: 700;
+    }
+
+    .opt-b-tab-icon {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .opt-b-tab-badge {
+      position: absolute;
+      top: -4px;
+      right: -15px;
+      background: var(--brand);
+      color: #FFFFFF;
+      font-size: 9px;
+      font-weight: 700;
+      line-height: 14px;
+      padding: 0 4px;
+      border-radius: 999px;
+    }
+
+    .floating-mini-issue {
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      bottom: 8px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--line-strong);
+      border-radius: 10px;
+      padding: 8px 10px;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      z-index: 15;
+    }
+
+    /* Option C: Fixed Split 42/58 + Tabs */
+    .opt-c-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .opt-c-top3d {
+      height: 44%;
+      min-height: 180px;
+      border-bottom: 2px solid var(--line-strong);
+      transition: height 220ms ease;
+    }
+
+    .opt-c-top3d.expanded {
+      height: 74%;
+    }
+
+    .opt-c-bottom {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+    }
+
+    .opt-c-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--surface-alt);
+      border-bottom: 1px solid var(--line);
+      flex-shrink: 0;
+    }
+
+    .opt-c-tab {
+      height: 34px;
+      border: none;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--ink2);
+      font-size: 11.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+    }
+
+    .opt-c-tab.active {
+      background: var(--surface);
+      color: var(--brand-dark);
+      border-bottom-color: var(--brand);
+      font-weight: 700;
+    }
+
+    /* Comparison Table */
+    .compare-card {
+      margin-top: 28px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+
+    .compare-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface-alt);
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    th, td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--surface);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--ink2);
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    .win-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--pend-bg);
+      color: var(--pend-text);
+      border-radius: 999px;
+      padding: 1px 8px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="page-shell">
+    <!-- Top Summary Header -->
+    <header class="hero-card">
+      <div class="hero-brand">
+        <div class="logo-mark">B</div>
+        <div>
+          <h1 class="hero-title">BIM Issue Manager — ออกแบบ Mobile Responsive (390×844)</h1>
+          <p class="hero-sub">แก้ปัญหา Left Sidebar ยาวเกินไปจนบังโมเดล 3D บนมือถือ โดยคงหน้าจอ Desktop (`lg:`) เดิม 100% · กดลองสลับมุมมอง/ตัวกรอง/การ์ดประเด็นในมือถือจำลองทั้ง 3 แบบด้านล่างได้เลย</p>
+        </div>
+      </div>
+      <div class="opt-tag rec">Light Engineering SaaS · Option B Tokens</div>
+    </header>
+
+    <!-- Problem Diagnosis Strip -->
+    <section class="problem-strip">
+      <div class="diag-box warn">
+        <div class="diag-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          ปัญหาจากภาพหน้าจอมือถือปัจจุบัน
+        </div>
+        <div class="diag-text">Topbar กินพื้นที่ 3 แถว (~136px) + กล่องตัวกรอง Sidebar กางค้างหมดกิน ~430px รวมเกิน 75% ของจอ ทำให้โมเดล 3D ตกไปอยู่ด้านล่างจนมองไม่เห็นเมื่อเปิดหน้าเว็บ</div>
+      </div>
+      <div class="diag-box">
+        <div class="diag-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+          1. ยุบตัวกรองเป็นปุ่ม "ตัวกรอง (N)"
+        </div>
+        <div class="diag-text">ซ่อน Select 6 ช่องไว้ใน Drawer/Accordion เปิดเมื่อต้องกรองจริง แถบปกติเหลือแค่ช่องค้นหา + Quick Chips 1 แถว (~78px)</div>
+      </div>
+      <div class="diag-box">
+        <div class="diag-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/></svg>
+          2. กระชับ Mobile Topbar เหลือ 2 แถว
+        </div>
+        <div class="diag-text">รวมอาคาร T5C + แจ้งเตือน + ภาษา + โปรไฟล์ในแถวบน (`44px`) และแถบเมนูเลื่อนข้าง (`34px`) คืนพื้นที่แนวตั้งอีก ~55px</div>
+      </div>
+      <div class="diag-box">
+        <div class="diag-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+          3. วาง 3D ไว้ด้านบนตั้งแต่วินาทีแรก
+        </div>
+        <div class="diag-text">บนมือถือ (`&lt; lg`) ให้ผู้ใช้เห็นโมเดล 3D ทันทีโดยไม่ต้องเลื่อนหน้า และซิงก์กับรายการประเด็นได้ในจอเดียว</div>
+      </div>
+    </section>
+
+    <!-- 3 Interactive Phone Frames -->
+    <main class="options-grid">
+
+      <!-- ========================================================= -->
+      <!-- OPTION A: 3D-First + Snap Bottom Sheet (Recommended)      -->
+      <!-- ========================================================= -->
+      <section class="option-column">
+        <div class="option-header recommended">
+          <div class="option-badge-row">
+            <span class="opt-tag rec">Option A · แนะนำที่สุด (Google Maps / ACC)</span>
+            <span class="opt-metric">เห็น 3D ทันที ~52%</span>
+          </div>
+          <h2 class="option-name">3D เต็มจอด้านบน + แผงลิ้นชักล่างปรับระดับได้ 3 ขั้น</h2>
+          <p class="option-desc">กดปุ่มระดับล่าง (`ย่อ` / `ครึ่งจอ` / `เต็มจอ`) หรือแตะการ์ดประเด็นเพื่อดูรายละเอียดพร้อมมอง 3D ไปด้วยกัน</p>
+        </div>
+
+        <div class="phone-frame" id="phone-a">
+          <div class="phone-notch-bar">
+            <span>21:15</span>
+            <div class="phone-notch"></div>
+            <span>5G</span>
+          </div>
+
+          <!-- Compact Mobile Topbar -->
+          <div class="mob-topbar">
+            <div class="mob-top-row1">
+              <div class="mob-top-left">
+                <div class="logo-sm">B</div>
+                <button class="bld-select-pill" type="button">
+                  <span class="mono">11879</span>
+                  <span>· TOWER 5 C</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+              </div>
+              <div class="mob-top-actions">
+                <span class="icon-btn-28" title="Cloud Online"><span class="status-dot-green"></span></span>
+                <button class="icon-btn-28" type="button" aria-label="Notifications">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+                </button>
+                <button class="icon-btn-28" type="button" style="font-size:10.5px;font-weight:700;">TH</button>
+                <div class="avatar-pill-sm">
+                  <span class="avatar-circle">TB</span>
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+                </div>
+              </div>
+            </div>
+            <div class="mob-nav-tabs">
+              <button class="mob-nav-tab active" type="button">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+                3D และประเด็น
+              </button>
+              <button class="mob-nav-tab" type="button">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                รายงาน
+              </button>
+              <button class="mob-nav-tab" type="button">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                ซิงก์
+              </button>
+              <button class="mob-nav-tab" type="button">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                ตั้งค่า
+              </button>
+            </div>
+          </div>
+
+          <!-- Option A Stage: 3D Full Backdrop + Snap Sheet -->
+          <div class="opt-a-stage">
+            <div class="viewport-3d opt-a-3d" style="padding-bottom: 120px;">
+              <div class="viewport-toolbar">
+                <div class="tb-row">
+                  <div class="tb-group">
+                    <div class="seg-pill">
+                      <button class="seg-btn" type="button">
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                        ปักหมุด
+                      </button>
+                      <button class="seg-btn" type="button">
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+                        Clash
+                      </button>
+                    </div>
+                    <button class="tool-btn active" type="button" data-toggle-btn>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+                      Orbit
+                    </button>
+                    <button class="tool-btn" type="button" data-toggle-btn>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/></svg>
+                      Section
+                    </button>
+                    <button class="tool-btn active" type="button" data-toggle-btn>
+                      <span class="clash-dots"><span class="dot-a"></span><span class="dot-b"></span></span>
+                      ไฮไลต์
+                    </button>
+                  </div>
+                </div>
+                <div class="tb-row">
+                  <div class="tb-group">
+                    <button class="model-pill on" type="button" data-toggle-btn>AR</button>
+                    <button class="model-pill on" type="button" data-toggle-btn>ST</button>
+                    <button class="model-pill on" type="button" data-toggle-btn>EE</button>
+                    <button class="model-pill on" type="button" data-toggle-btn>SN</button>
+                  </div>
+                  <button class="tool-btn" style="height:22px;font-size:10px;" type="button">+ IFC</button>
+                </div>
+              </div>
+
+              <div class="canvas-stage" data-3d-canvas>
+                <!-- Replaced by shared 3D BIM SVG -->
+              </div>
+            </div>
+
+            <!-- Interactive Bottom Sheet -->
+            <div class="bottom-sheet" id="optA-sheet" data-snap="half">
+              <div class="sheet-grab-bar">
+                <div class="grab-pill"></div>
+                <div class="sheet-header-row">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span style="font-size:12px;font-weight:700;" id="optA-sheet-title">ประเด็น (30)</span>
+                    <span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;background:var(--brand-soft);color:var(--brand-dark);">T5C</span>
+                  </div>
+                  <div class="snap-controls" role="group" aria-label="Sheet size">
+                    <button class="snap-btn" type="button" data-snap-target="collapsed">ย่อ 16%</button>
+                    <button class="snap-btn active" type="button" data-snap-target="half">ครึ่งจอ</button>
+                    <button class="snap-btn" type="button" data-snap-target="full">เต็มจอ</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- List Mode Inside Sheet -->
+              <div id="optA-list-view" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+                <div class="compact-filter-bar">
+                  <div class="search-filter-row">
+                    <div class="search-box-wrap">
+                      <svg class="search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                      <input class="mob-search-input" type="text" placeholder="ค้นหา ID, หัวข้อ, ผู้รับผิดชอบ..." />
+                    </div>
+                    <button class="filter-drawer-btn" type="button" id="optA-filter-btn">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+                      ตัวกรอง <span class="filter-count-badge hidden" id="optA-filter-badge">0</span>
+                    </button>
+                  </div>
+
+                  <!-- Quick Chips (Single Horizontal Scroll Row) -->
+                  <div class="chip-scroller">
+                    <button class="quick-chip active" type="button" data-chip-group="a">ทั้งหมด <span class="cnt mono">30</span></button>
+                    <button class="quick-chip" type="button" data-chip-group="a">งานของฉัน <span class="cnt mono">12</span></button>
+                    <button class="quick-chip" type="button" data-chip-group="a"><span class="status-dot" style="color:var(--open-text);"></span> Open <span class="cnt mono">25</span></button>
+                    <button class="quick-chip" type="button" data-chip-group="a">ติดตาม <span class="cnt mono">4</span></button>
+                    <button class="quick-chip" type="button" data-chip-group="a">เลยกำหนด <span class="cnt mono">0</span></button>
+                  </div>
+
+                  <!-- Collapsible Filter Panel -->
+                  <div class="filter-accordion-panel" id="optA-filter-panel">
+                    <div class="filter-2col">
+                      <div class="mini-field"><label>ชั้น / ระดับ (Level)</label><select class="mini-select"><option>ทุกชั้น (30)</option><option>FL.1</option><option>Roof</option></select></div>
+                      <div class="mini-field"><label>สถานะ</label><select class="mini-select"><option>ทุกสถานะ (30)</option><option>Open (25)</option><option>InProgress (3)</option><option>Pending (2)</option></select></div>
+                      <div class="mini-field"><label>ผู้รับผิดชอบ</label><select class="mini-select"><option>ทั้งหมด</option><option>ชวรินทร์ วงษา</option></select></div>
+                      <div class="mini-field"><label>ความสำคัญ</label><select class="mini-select"><option>ทั้งหมด</option><option>High</option><option>Normal</option></select></div>
+                      <div class="mini-field"><label>เรียงตาม (Sort)</label><select class="mini-select"><option>Issue No. ↓</option><option>Updated ล่าสุด</option></select></div>
+                      <div class="mini-field"><label>สาเหตุ / เผยแพร่</label><select class="mini-select"><option>ทั้งหมด</option><option>Coordination</option></select></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="issue-scroll-area" data-issue-list="a"></div>
+              </div>
+
+              <!-- Detail Mode Inside Sheet -->
+              <div id="optA-detail-view" class="detail-pane hidden" data-detail-target="a"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- OPTION B: Full-Screen 3-Tab Switcher                      -->
+      <!-- ========================================================= -->
+      <section class="option-column">
+        <div class="option-header">
+          <div class="option-badge-row">
+            <span class="opt-tag">Option B · Bottom Navigation Bar</span>
+            <span class="opt-metric">3D กว้างสุด ~74%</span>
+          </div>
+          <h2 class="option-name">แถบนำทางด้านล่าง (`โมเดล 3D` | `ประเด็น` | `รายละเอียด`)</h2>
+          <p class="option-desc">ย้ายแถบสลับ 3 หน้าไว้ด้านล่างจอ (กดด้วยมือเดียวสะดวกแบบแอปมือถือ) เปิดพื้นที่ 3D ด้านบนกว้างเต็มตาพร้อมแถบลอยประเด็นที่เลือก</p>
+        </div>
+
+        <div class="phone-frame" id="phone-b">
+          <div class="phone-notch-bar">
+            <span>21:15</span>
+            <div class="phone-notch"></div>
+            <span>5G</span>
+          </div>
+
+          <div class="mob-topbar">
+            <div class="mob-top-row1">
+              <div class="mob-top-left">
+                <div class="logo-sm">B</div>
+                <button class="bld-select-pill" type="button">
+                  <span class="mono">11879</span>
+                  <span>· TOWER 5 C</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+              </div>
+              <div class="mob-top-actions">
+                <span class="icon-btn-28"><span class="status-dot-green"></span></span>
+                <button class="icon-btn-28" type="button">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+                </button>
+                <button class="icon-btn-28" type="button" style="font-size:10.5px;font-weight:700;">TH</button>
+                <div class="avatar-pill-sm"><span class="avatar-circle">TB</span></div>
+              </div>
+            </div>
+            <div class="mob-nav-tabs">
+              <button class="mob-nav-tab active" type="button">3D และประเด็น</button>
+              <button class="mob-nav-tab" type="button">รายงาน</button>
+              <button class="mob-nav-tab" type="button">ซิงก์</button>
+              <button class="mob-nav-tab" type="button">ตั้งค่า</button>
+            </div>
+          </div>
+
+          <div class="opt-b-body">
+            <!-- Panel 1: Full-Height 3D -->
+            <div class="viewport-3d" id="optB-panel-3d" style="flex:1;min-height:0;">
+              <div class="viewport-toolbar">
+                <div class="tb-row">
+                  <div class="tb-group">
+                    <div class="seg-pill">
+                      <button class="seg-btn" type="button">ปักหมุด</button>
+                      <button class="seg-btn" type="button">Clash</button>
+                    </div>
+                    <button class="tool-btn active" type="button" data-toggle-btn>Orbit</button>
+                    <button class="tool-btn" type="button" data-toggle-btn>Section</button>
+                    <button class="tool-btn active" type="button" data-toggle-btn>
+                      <span class="clash-dots"><span class="dot-a"></span><span class="dot-b"></span></span>
+                      ไฮไลต์
+                    </button>
+                  </div>
+                </div>
+                <div class="tb-row">
+                  <div class="tb-group">
+                    <button class="model-pill on" type="button" data-toggle-btn>AR</button>
+                    <button class="model-pill on" type="button" data-toggle-btn>ST</button>
+                    <button class="model-pill on" type="button" data-toggle-btn>EE</button>
+                    <button class="model-pill on" type="button" data-toggle-btn>SN</button>
+                  </div>
+                  <button class="tool-btn" style="height:22px;font-size:10px;" type="button">+ IFC</button>
+                </div>
+              </div>
+
+              <div class="canvas-stage" data-3d-canvas style="padding-bottom:60px;"></div>
+
+              <!-- Floating Active Issue Mini-Bar -->
+              <div class="floating-mini-issue" id="optB-mini-bar">
+                <div style="min-width:0;">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span class="mono" style="font-size:11px;font-weight:700;color:var(--brand-dark);" data-active-id>ISSUE-029</span>
+                    <span class="status-pill"><span class="status-dot"></span> Open</span>
+                  </div>
+                  <div style="font-size:12px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" data-active-title>แป Siding ทะลุ หน้าต่าง</div>
+                </div>
+                <button class="tool-btn" style="border-color:var(--brand);color:var(--brand-dark);background:var(--brand-soft);" type="button" id="optB-mini-open-detail">
+                  ดูรายละเอียด ›
+                </button>
+              </div>
+            </div>
+
+            <!-- Panel 2: Full-Height Issue List with Collapsible Filters -->
+            <div id="optB-panel-list" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+              <div class="compact-filter-bar">
+                <div class="search-filter-row">
+                  <div class="search-box-wrap">
+                    <svg class="search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    <input class="mob-search-input" type="text" placeholder="ค้นหา ID, หัวข้อ, ผู้รับผิดชอบ..." />
+                  </div>
+                  <button class="filter-drawer-btn" type="button" id="optB-filter-btn">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+                    ตัวกรอง
+                  </button>
+                </div>
+                <div class="chip-scroller">
+                  <button class="quick-chip active" type="button" data-chip-group="b">ทั้งหมด <span class="cnt mono">30</span></button>
+                  <button class="quick-chip" type="button" data-chip-group="b">งานของฉัน <span class="cnt mono">12</span></button>
+                  <button class="quick-chip" type="button" data-chip-group="b">Open <span class="cnt mono">25</span></button>
+                  <button class="quick-chip" type="button" data-chip-group="b">ติดตาม <span class="cnt mono">4</span></button>
+                </div>
+                <div class="filter-accordion-panel" id="optB-filter-panel">
+                  <div class="filter-2col">
+                    <div class="mini-field"><label>ชั้น / ระดับ</label><select class="mini-select"><option>ทุกชั้น (30)</option></select></div>
+                    <div class="mini-field"><label>สถานะ</label><select class="mini-select"><option>ทุกสถานะ (30)</option></select></div>
+                    <div class="mini-field"><label>ผู้รับผิดชอบ</label><select class="mini-select"><option>ทั้งหมด</option></select></div>
+                    <div class="mini-field"><label>ความสำคัญ / เรียง</label><select class="mini-select"><option>Issue No. ↓</option></select></div>
+                  </div>
+                </div>
+              </div>
+              <div class="issue-scroll-area" data-issue-list="b"></div>
+            </div>
+
+            <!-- Panel 3: Full-Height Detail -->
+            <div id="optB-panel-detail" class="detail-pane hidden" data-detail-target="b"></div>
+          </div>
+
+          <!-- Bottom Navigation Bar (Option B) -->
+          <nav class="opt-b-bottom-nav" aria-label="Option B bottom navigation">
+            <button class="opt-b-tab active" type="button" data-optb-tab="3d">
+              <span class="opt-b-tab-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+              </span>
+              <span>โมเดล 3D</span>
+            </button>
+            <button class="opt-b-tab" type="button" data-optb-tab="list">
+              <span class="opt-b-tab-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                <span class="opt-b-tab-badge mono">30</span>
+              </span>
+              <span>ประเด็น</span>
+            </button>
+            <button class="opt-b-tab" type="button" data-optb-tab="detail">
+              <span class="opt-b-tab-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+              </span>
+              <span>รายละเอียด</span>
+            </button>
+          </nav>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- OPTION C: Fixed 3D Top (44%) + Tabbed Bottom Panel        -->
+      <!-- ========================================================= -->
+      <section class="option-column">
+        <div class="option-header">
+          <div class="option-badge-row">
+            <span class="opt-tag">Option C · Fixed 3D Top + Tabbed Bottom</span>
+            <span class="opt-metric">ปรับโค้ดน้อยที่สุด</span>
+          </div>
+          <h2 class="option-name">3D คงที่ด้านบน (44%) + แผงล่างสลับ รายการ / รายละเอียด</h2>
+          <p class="option-desc">3D อยู่ด้านบนเสมอไม่ต้องลาก Drawer มีปุ่มขยาย 3D ชั่วคราว (`74%`) และพับแผงตัวกรองด้านล่างให้เปิดดูรายการประเด็นได้ทันที</p>
+        </div>
+
+        <div class="phone-frame" id="phone-c">
+          <div class="phone-notch-bar">
+            <span>21:15</span>
+            <div class="phone-notch"></div>
+            <span>5G</span>
+          </div>
+
+          <div class="mob-topbar">
+            <div class="mob-top-row1">
+              <div class="mob-top-left">
+                <div class="logo-sm">B</div>
+                <button class="bld-select-pill" type="button">
+                  <span class="mono">11879</span>
+                  <span>· TOWER 5 C</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+              </div>
+              <div class="mob-top-actions">
+                <span class="icon-btn-28"><span class="status-dot-green"></span></span>
+                <button class="icon-btn-28" type="button">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+                </button>
+                <button class="icon-btn-28" type="button" style="font-size:10.5px;font-weight:700;">TH</button>
+                <div class="avatar-pill-sm"><span class="avatar-circle">TB</span></div>
+              </div>
+            </div>
+            <div class="mob-nav-tabs">
+              <button class="mob-nav-tab active" type="button">3D และประเด็น</button>
+              <button class="mob-nav-tab" type="button">รายงาน</button>
+              <button class="mob-nav-tab" type="button">ซิงก์</button>
+              <button class="mob-nav-tab" type="button">ตั้งค่า</button>
+            </div>
+          </div>
+
+          <div class="opt-c-body">
+            <!-- Top Anchored 3D -->
+            <div class="viewport-3d opt-c-top3d" id="optC-top3d">
+              <div class="viewport-toolbar">
+                <div class="tb-row">
+                  <div class="tb-group">
+                    <div class="seg-pill">
+                      <button class="seg-btn" type="button">ปักหมุด</button>
+                      <button class="seg-btn" type="button">Clash</button>
+                    </div>
+                    <button class="tool-btn active" type="button" data-toggle-btn>Orbit</button>
+                    <button class="tool-btn active" type="button" data-toggle-btn>
+                      <span class="clash-dots"><span class="dot-a"></span><span class="dot-b"></span></span>
+                      ไฮไลต์
+                    </button>
+                  </div>
+                  <button class="tool-btn" type="button" id="optC-expand-3d" style="border-color:var(--brand);color:var(--brand-dark);">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                    ขยาย 3D
+                  </button>
+                </div>
+                <div class="tb-row">
+                  <div class="tb-group">
+                    <button class="model-pill on" type="button" data-toggle-btn>AR</button>
+                    <button class="model-pill on" type="button" data-toggle-btn>ST</button>
+                    <button class="model-pill on" type="button" data-toggle-btn>EE</button>
+                    <button class="model-pill on" type="button" data-toggle-btn>SN</button>
+                  </div>
+                  <button class="tool-btn" style="height:22px;font-size:10px;" type="button">Section ▾</button>
+                </div>
+              </div>
+
+              <div class="canvas-stage" data-3d-canvas></div>
+            </div>
+
+            <!-- Bottom Tabbed Panel -->
+            <div class="opt-c-bottom">
+              <div class="opt-c-tabs">
+                <button class="opt-c-tab active" type="button" data-optc-tab="list">รายการประเด็น (30)</button>
+                <button class="opt-c-tab" type="button" data-optc-tab="detail">รายละเอียด · <span class="mono" data-active-id>ISSUE-029</span></button>
+              </div>
+
+              <div id="optC-panel-list" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+                <div class="compact-filter-bar">
+                  <div class="search-filter-row">
+                    <div class="search-box-wrap">
+                      <svg class="search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                      <input class="mob-search-input" type="text" placeholder="ค้นหา ID, หัวข้อ..." />
+                    </div>
+                    <button class="filter-drawer-btn" type="button" id="optC-filter-btn">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+                      ตัวกรอง
+                    </button>
+                  </div>
+                  <div class="chip-scroller">
+                    <button class="quick-chip active" type="button" data-chip-group="c">ทั้งหมด <span class="cnt mono">30</span></button>
+                    <button class="quick-chip" type="button" data-chip-group="c">งานของฉัน <span class="cnt mono">12</span></button>
+                    <button class="quick-chip" type="button" data-chip-group="c">Open <span class="cnt mono">25</span></button>
+                    <button class="quick-chip" type="button" data-chip-group="c">เลยกำหนด <span class="cnt mono">0</span></button>
+                  </div>
+                  <div class="filter-accordion-panel" id="optC-filter-panel">
+                    <div class="filter-2col">
+                      <div class="mini-field"><label>ชั้น / ระดับ</label><select class="mini-select"><option>ทุกชั้น (30)</option></select></div>
+                      <div class="mini-field"><label>สถานะ</label><select class="mini-select"><option>ทุกสถานะ (30)</option></select></div>
+                      <div class="mini-field"><label>ผู้รับผิดชอบ</label><select class="mini-select"><option>ทั้งหมด</option></select></div>
+                      <div class="mini-field"><label>เรียงตาม</label><select class="mini-select"><option>Issue No. ↓</option></select></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="issue-scroll-area" data-issue-list="c"></div>
+              </div>
+
+              <div id="optC-panel-detail" class="detail-pane hidden" data-detail-target="c"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Comparison Matrix -->
+    <section class="compare-card">
+      <div class="compare-head">เปรียบเทียบข้อดี–ข้อสังเกตทั้ง 3 ทางเลือก (หน้าจอ Desktop <code>lg:</code> เหมือนเดิม 100% ทุกแบบ)</div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>เกณฑ์การใช้งานหน้างานบนมือถือ</th>
+              <th>Option A · 3D-First + Snap Bottom Sheet</th>
+              <th>Option B · Bottom Bar (3D / ประเด็น / รายละเอียด)</th>
+              <th>Option C · Fixed 3D Top + Tabbed Bottom</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>เปิดหน้ามาแล้วเห็นโมเดล 3D ทันทีไหม</strong></td>
+              <td><span class="win-badge">ดีที่สุด</span> เห็น 3D ~52% พร้อมรายการประเด็นทันที</td>
+              <td>เห็น 3D เต็ม ~76% ทันที</td>
+              <td>เห็น 3D ~44% ด้านบนทันที</td>
+            </tr>
+            <tr>
+              <td><strong>ดู 3D คู่กับการเลือกประเด็น/แก้สถานะ</strong></td>
+              <td><span class="win-badge">ทำได้</span> ย่อ Sheet เหลือ 16% หรือครึ่งจอ เพื่อดูไฮไลต์แดง/เขียวพร้อมกดเปลี่ยนสถานะได้เลย</td>
+              <td>ต้องกดสลับแท็บไป-มาระหว่าง 3D กับ รายการ/รายละเอียด</td>
+              <td><span class="win-badge">ทำได้</span> เห็น 3D ด้านบนตลอดเวลาขณะไล่กดรายการด้านล่าง</td>
+            </tr>
+            <tr>
+              <td><strong>พื้นที่ตอนต้องหมุนโมเดลละเอียด (Inspect)</strong></td>
+              <td>กดปุ่ม `ย่อ 16%` ได้พื้นที่ 3D กว้างถึง ~76%</td>
+              <td><span class="win-badge">กว้างที่สุด</span> เหลือแค่แถบลอยบางๆ ด้านล่าง</td>
+              <td>กดปุ่ม `ขยาย 3D` ขยายเป็น 74% ได้ในคลิกเดียว</td>
+            </tr>
+            <tr>
+              <td><strong>ความซับซ้อนในการพัฒนา & เสถียรภาพบน iOS/Android</strong></td>
+              <td>ปานกลาง (ต้องจัดการ Snap Sheet state + ไม่ทับ Gesture หมุน 3D)</td>
+              <td>ต่ำ (ใช้ conditional/display toggle เรียบง่าย ไม่ซ้อนเลเยอร์)</td>
+              <td>ต่ำมาก (Split บน-ล่างตรงไปตรงมา ลดปัญหา Gesture ชนกับ Three.js)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const ISSUES = [
+      {
+        id: "ISSUE-030",
+        title: "โครงบันไดลิง ไม่มีซัพพอร์ท ติดตั้ง",
+        assignee: "ชวรินทร์ วงษา",
+        status: "Open",
+        priority: "Normal",
+        level: "Roof / ชั้นดาดฟ้า",
+        location: "บันไดลิง",
+        photos: 1,
+        comments: 2,
+        elements: "#10274674 (AR)",
+        desc: "โครงบันไดลิง ไม่มีซัพพอร์ทยึดผนัง ตรวจสอบจุดยึด Steel Plate ร่วมกับแบบ Shop Drawing"
+      },
+      {
+        id: "ISSUE-029",
+        title: "แป Siding ทะลุ หน้าต่าง",
+        assignee: "ชวรินทร์ วงษา",
+        status: "Open",
+        priority: "Normal",
+        level: "ชั้น 2",
+        location: "หน้าต่าง ด้านหน้า",
+        photos: 1,
+        comments: 0,
+        elements: "#10318204 (AR)",
+        desc: "แปเหล็กรับแผ่น Metal Sheet Siding วิ่งทะลุกรอบหน้าต่างอะลูมิเนียมด้านหน้าอาคาร"
+      },
+      {
+        id: "ISSUE-028",
+        title: "แนวเดินท่อ จบ อย่างไร",
+        assignee: "ชวรินทร์ วงษา",
+        status: "Open",
+        priority: "High",
+        level: "ชั้น 1",
+        location: "ห้องน้ำ",
+        photos: 1,
+        comments: 1,
+        elements: "#10451902 (SN)",
+        desc: "แนวเดินท่อน้ำทิ้งชนกับคานซอยห้องน้ำชั้น 1 ขอสรุปแนว Drop ฝ้าหรือเจาะ Sleeve"
+      },
+      {
+        id: "ISSUE-027",
+        title: "รางไฟ Cable Tray ชน คานเหล็ก",
+        assignee: "ธนกร บุญหล้า",
+        status: "InProgress",
+        priority: "High",
+        level: "ชั้น 2",
+        location: "โถงผลิต",
+        photos: 2,
+        comments: 3,
+        elements: "#10822014 (EE)",
+        desc: "ราง Cable Tray 300mm ระดับ +4.20 ชน Flange คาน ST ปรับ Offset ลงใต้ท้องคาน"
+      }
+    ];
+
+    let activeIssueId = "ISSUE-029";
+
+    function render3dSvg(issue) {
+      return `
+        <svg viewBox="0 0 360 220" width="100%" height="100%" style="max-height:100%;user-select:none;" aria-hidden="true">
+          <defs>
+            <pattern id="gridPat" width="24" height="24" patternUnits="userSpaceOnUse">
+              <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#CBD5E1" stroke-width="0.6" stroke-opacity="0.65"/>
+            </pattern>
+          </defs>
+          <rect width="360" height="220" fill="url(#gridPat)" />
+          <!-- Ground Slab -->
+          <polygon points="65,165 185,120 305,155 185,202" fill="#FFFFFF" fill-opacity="0.88" stroke="#94A3B8" stroke-width="1.2"/>
+          <!-- Structural Frame Columns & Beams -->
+          <g stroke="#475569" stroke-width="1.6" fill="none">
+            <line x1="115" y1="145" x2="115" y2="75" />
+            <line x1="185" y1="120" x2="185" y2="48" />
+            <line x1="255" y1="140" x2="255" y2="68" />
+            <line x1="185" y1="175" x2="185" y2="104" />
+            <polyline points="115,75 185,48 255,68 185,104 115,75" fill="#E2E8F0" fill-opacity="0.45"/>
+          </g>
+          <!-- Wall Side A Highlight (Red) -->
+          <polygon points="128,136 164,122 164,76 128,90" fill="#DC2626" fill-opacity="0.28" stroke="#DC2626" stroke-width="2"/>
+          <!-- Pipe / Purline Side B Highlight (Green) -->
+          <path d="M 120 105 L 222 86" stroke="#16A34A" stroke-width="4" stroke-linecap="round"/>
+          <!-- Section Box Wireframe -->
+          <rect x="92" y="42" width="184" height="145" rx="3" fill="none" stroke="#0369A1" stroke-width="1" stroke-dasharray="4 3" stroke-opacity="0.7"/>
+          <!-- Selected Issue Pin -->
+          <g transform="translate(152, 86)">
+            <circle cx="0" cy="0" r="14" fill="#DC2626" fill-opacity="0.18"/>
+            <circle cx="0" cy="0" r="9" fill="#0369A1" stroke="#FFFFFF" stroke-width="2"/>
+            <text x="0" y="3.5" text-anchor="middle" fill="#FFFFFF" font-size="8.5" font-weight="700" font-family="JetBrains Mono, monospace">${issue.id.split('-')[1]}</text>
+          </g>
+        </svg>
+        <div class="hud-issue-chip">
+          <span class="clash-dots"><span class="dot-a"></span><span class="dot-b"></span></span>
+          <span class="mono">${issue.id}</span>
+          <span style="font-weight:500;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${issue.title}</span>
+        </div>
+        <div class="hud-viewcube">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0369A1" stroke-width="1.8"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+          <span>ISO</span>
+        </div>
+      `;
+    }
+
+    function statusClass(status) {
+      if (status === "InProgress") return "prog";
+      if (status === "Pending") return "pend";
+      return "";
+    }
+
+    function renderIssueCard(issue, mode) {
+      const selected = issue.id === activeIssueId ? "selected" : "";
+      return `
+        <button type="button" class="issue-card ${selected}" data-select-issue="${issue.id}" data-mode="${mode}">
+          <div class="card-top">
+            <span class="card-id-wrap">
+              <span class="mono">${issue.id}</span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </span>
+            <span class="status-pill ${statusClass(issue.status)}"><span class="status-dot"></span>${issue.status}</span>
+          </div>
+          <div class="card-title">${issue.title}</div>
+          <div class="card-meta">
+            <span>${issue.assignee} · ${issue.location}</span>
+            <span class="mono" style="display:inline-flex;align-items:center;gap:4px;">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              ${issue.photos}
+            </span>
+          </div>
+        </button>
+      `;
+    }
+
+    function renderDetailHtml(issue, mode) {
+      const backBtn = mode === "a"
+        ? `<button type="button" class="back-link-btn" id="optA-back-list">← รายการประเด็น</button>`
+        : mode === "c"
+          ? `<button type="button" class="back-link-btn" id="optC-back-list">← รายการ</button>`
+          : `<span style="font-size:11px;font-weight:700;color:var(--ink3);">รายละเอียดประเด็น</span>`;
+
+      return `
+        <div class="detail-back-row">
+          ${backBtn}
+          <span class="mono" style="font-size:11.5px;font-weight:700;color:var(--brand-dark);">${issue.id} · ${issue.priority}</span>
+        </div>
+        <div>
+          <div style="font-size:13.5px;font-weight:700;color:var(--ink);">${issue.title}</div>
+          <div style="font-size:11px;color:var(--ink3);margin-top:2px;">${issue.level} · ${issue.location} · ${issue.assignee}</div>
+        </div>
+        <div>
+          <div style="font-size:10px;font-weight:700;color:var(--ink3);margin-bottom:4px;text-transform:uppercase;">เปลี่ยนสถานะ</div>
+          <div class="status-5-grid">
+            ${["Open", "InProgress", "Pending", "InReview", "Closed"].map(st => `
+              <button type="button" class="status-opt-btn ${issue.status === st ? "active" : ""}" data-set-status="${st}">${st}</button>
+            `).join("")}
+          </div>
+        </div>
+        <div class="detail-box">
+          <div style="font-size:10px;font-weight:700;color:var(--ink3);margin-bottom:2px;">ชิ้นงานที่เกี่ยวข้อง (REVIT ELEMENTS)</div>
+          <div class="mono" style="font-size:11px;font-weight:700;color:var(--open-text);">${issue.elements}</div>
+        </div>
+        <div class="detail-box">
+          <div style="font-size:10px;font-weight:700;color:var(--ink3);margin-bottom:2px;">คำอธิบาย</div>
+          <div>${issue.desc}</div>
+        </div>
+        <div class="photo-row">
+          <div class="photo-slot"><span class="photo-tag">BEFORE</span><span>ภาพถ่ายจุดชนจากโมเดล</span></div>
+          <div class="photo-slot" style="border-style:dashed;align-items:center;justify-content:center;color:var(--brand-dark);">+ แนบภาพ After</div>
+        </div>
+      `;
+    }
+
+    function syncAllPhones() {
+      const current = ISSUES.find(x => x.id === activeIssueId) || ISSUES[0];
+
+      document.querySelectorAll("[data-3d-canvas]").forEach(el => {
+        el.innerHTML = render3dSvg(current);
+      });
+
+      document.querySelectorAll("[data-active-id]").forEach(el => { el.textContent = current.id; });
+      document.querySelectorAll("[data-active-title]").forEach(el => { el.textContent = current.title; });
+
+      document.querySelectorAll("[data-issue-list]").forEach(list => {
+        const mode = list.getAttribute("data-issue-list");
+        list.innerHTML = ISSUES.map(iss => renderIssueCard(iss, mode)).join("");
+      });
+
+      document.querySelectorAll("[data-detail-target]").forEach(det => {
+        const mode = det.getAttribute("data-detail-target");
+        det.innerHTML = renderDetailHtml(current, mode);
+      });
+
+      bindDynamicHandlers();
+    }
+
+    function bindDynamicHandlers() {
+      document.querySelectorAll("[data-select-issue]").forEach(btn => {
+        btn.onclick = () => {
+          activeIssueId = btn.getAttribute("data-select-issue");
+          const mode = btn.getAttribute("data-mode");
+          syncAllPhones();
+
+          if (mode === "a") {
+            setOptAMode("detail");
+          } else if (mode === "b") {
+            setOptBTab("detail");
+          } else if (mode === "c") {
+            setOptCTab("detail");
+          }
+        };
+      });
+
+      document.querySelectorAll("[data-set-status]").forEach(btn => {
+        btn.onclick = () => {
+          const current = ISSUES.find(x => x.id === activeIssueId);
+          if (current) {
+            current.status = btn.getAttribute("data-set-status");
+            syncAllPhones();
+          }
+        };
+      });
+
+      const aBack = document.getElementById("optA-back-list");
+      if (aBack) aBack.onclick = () => setOptAMode("list");
+
+      const cBack = document.getElementById("optC-back-list");
+      if (cBack) cBack.onclick = () => setOptCTab("list");
+    }
+
+    // Option A controls
+    const optASheet = document.getElementById("optA-sheet");
+    const optAListView = document.getElementById("optA-list-view");
+    const optADetailView = document.getElementById("optA-detail-view");
+    const optASheetTitle = document.getElementById("optA-sheet-title");
+
+    function setOptAMode(view) {
+      if (view === "detail") {
+        optAListView.classList.add("hidden");
+        optADetailView.classList.remove("hidden");
+        optASheetTitle.textContent = "รายละเอียดประเด็น";
+        if (optASheet.getAttribute("data-snap") === "collapsed") {
+          setOptASnap("half");
+        }
+      } else {
+        optADetailView.classList.add("hidden");
+        optAListView.classList.remove("hidden");
+        optASheetTitle.textContent = "ประเด็น (30)";
+      }
+    }
+
+    function setOptASnap(snap) {
+      optASheet.setAttribute("data-snap", snap);
+      document.querySelectorAll("[data-snap-target]").forEach(b => {
+        b.classList.toggle("active", b.getAttribute("data-snap-target") === snap);
+      });
+    }
+
+    document.querySelectorAll("[data-snap-target]").forEach(btn => {
+      btn.addEventListener("click", () => setOptASnap(btn.getAttribute("data-snap-target")));
+    });
+
+    // Option B tabs
+    function setOptBTab(tab) {
+      document.querySelectorAll("[data-optb-tab]").forEach(b => {
+        b.classList.toggle("active", b.getAttribute("data-optb-tab") === tab);
+      });
+      document.getElementById("optB-panel-3d").classList.toggle("hidden", tab !== "3d");
+      document.getElementById("optB-panel-list").classList.toggle("hidden", tab !== "list");
+      document.getElementById("optB-panel-detail").classList.toggle("hidden", tab !== "detail");
+    }
+    document.querySelectorAll("[data-optb-tab]").forEach(btn => {
+      btn.addEventListener("click", () => setOptBTab(btn.getAttribute("data-optb-tab")));
+    });
+    document.getElementById("optB-mini-open-detail").addEventListener("click", () => setOptBTab("detail"));
+
+    // Option C tabs & 3D expand
+    function setOptCTab(tab) {
+      document.querySelectorAll("[data-optc-tab]").forEach(b => {
+        b.classList.toggle("active", b.getAttribute("data-optc-tab") === tab);
+      });
+      document.getElementById("optC-panel-list").classList.toggle("hidden", tab !== "list");
+      document.getElementById("optC-panel-detail").classList.toggle("hidden", tab !== "detail");
+    }
+    document.querySelectorAll("[data-optc-tab]").forEach(btn => {
+      btn.addEventListener("click", () => setOptCTab(btn.getAttribute("data-optc-tab")));
+    });
+    const optC3d = document.getElementById("optC-top3d");
+    const optCExpandBtn = document.getElementById("optC-expand-3d");
+    optCExpandBtn.addEventListener("click", () => {
+      const expanded = optC3d.classList.toggle("expanded");
+      optCExpandBtn.textContent = expanded ? "ย่อ 3D" : "ขยาย 3D";
+    });
+
+    // Filter accordion toggles
+    [["optA-filter-btn", "optA-filter-panel"], ["optB-filter-btn", "optB-filter-panel"], ["optC-filter-btn", "optC-filter-panel"]].forEach(([btnId, panelId]) => {
+      const btn = document.getElementById(btnId);
+      const panel = document.getElementById(panelId);
+      btn.addEventListener("click", () => {
+        const isOpen = panel.classList.toggle("open");
+        btn.classList.toggle("open", isOpen);
+      });
+    });
+
+    // Quick chips & toolbar toggles
+    document.querySelectorAll("[data-chip-group]").forEach(chip => {
+      chip.addEventListener("click", () => {
+        const g = chip.getAttribute("data-chip-group");
+        document.querySelectorAll(`[data-chip-group="${g}"]`).forEach(c => c.classList.remove("active"));
+        chip.classList.add("active");
+      });
+    });
+    document.querySelectorAll("[data-toggle-btn]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        btn.classList.toggle("active");
+        btn.classList.toggle("on");
+      });
+    });
+
+    syncAllPhones();
+  </script>
+</body>
+</html>

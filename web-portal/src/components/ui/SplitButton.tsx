@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, X } from "lucide-react";
 import { RichTooltip } from "./RichTooltip";
+import { ViewportToolbarMenu } from "./ViewportToolbarMenu";
 
 export interface SplitButtonItem {
   value: string;
@@ -41,6 +42,7 @@ export function SplitButton({
 }: SplitButtonProps) {
   const isTH = lang === "th";
   const [open, setOpen] = useState(false);
+  const closeMenu = useCallback(() => setOpen(false), []);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -94,7 +96,7 @@ export function SplitButton({
       </RichTooltip>
 
       {open && (
-        <div className="absolute left-0 top-9 z-40 w-56 overflow-hidden rounded-lg border border-bim-lineStrong bg-white/95 p-1 text-xs shadow-xl backdrop-blur-md">
+        <ViewportToolbarMenu onDismiss={closeMenu} className="w-56 rounded-lg border border-bim-lineStrong bg-white/95 p-1 text-xs shadow-xl backdrop-blur-md lg:left-0 lg:top-9 lg:overflow-hidden">
           {items.map((item) => {
             const isSelected = selectedValue === item.value;
             const tipTitle = item.tooltip?.title ?? item.label;
@@ -146,7 +148,7 @@ export function SplitButton({
               </RichTooltip>
             </>
           )}
-        </div>
+        </ViewportToolbarMenu>
       )}
     </div>
   );

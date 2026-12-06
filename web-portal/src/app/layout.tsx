@@ -22,7 +22,7 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body className="min-h-screen bg-bim-canvas font-sans leading-relaxed text-bim-ink antialiased">
+      <body className="min-h-screen bg-bim-canvas font-sans leading-relaxed text-bim-ink antialiased max-lg:has-[[data-active-3d-workspace]]:min-h-dvh">
         {children}
       </body>
     </html>

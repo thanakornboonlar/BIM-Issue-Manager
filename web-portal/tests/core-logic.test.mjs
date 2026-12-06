@@ -6891,6 +6891,30 @@ test("clash drill-down result sorting: workflow order, dates, blanks last, proxi
 
 const workspaceSidebarLayout = loadTsModule("src/lib/workspace-sidebar-layout.ts");
 
+test("mobile workspace opens the center 3D tab with issues on the left and detail on the right", () => {
+  assert.equal(workspaceSidebarLayout.DEFAULT_MOBILE_WORKSPACE_TAB, "3d");
+  assert.deepEqual(workspaceSidebarLayout.MOBILE_WORKSPACE_TABS, ["list", "3d", "detail"]);
+});
+
+test("normal workspace shows one mobile panel and all three desktop tracks", () => {
+  const { MOBILE_WORKSPACE_TABS: tabs, resolveWorkspacePanelDisplay: display } = workspaceSidebarLayout;
+  for (const activeTab of tabs) {
+    for (const panel of tabs) {
+      assert.equal(display(panel, activeTab, false, false), panel === activeTab ? "flex" : "hidden lg:flex");
+    }
+  }
+});
+
+test("clash review keeps the issue panels hidden and displays the model when a test is open", () => {
+  const { MOBILE_WORKSPACE_TABS: tabs, resolveWorkspacePanelDisplay: display } = workspaceSidebarLayout;
+  for (const activeTab of tabs) {
+    assert.equal(display("list", activeTab, true, true), "hidden");
+    assert.equal(display("detail", activeTab, true, true), "hidden");
+    assert.equal(display("3d", activeTab, true, false), "hidden");
+    assert.equal(display("3d", activeTab, true, true), "flex");
+  }
+});
+
 test("resolveWorkspaceGridColumns keeps every sidebar permutation on static Tailwind grid classes", () => {
   const columns = (leftOpen, rightOpen) =>
     workspaceSidebarLayout.resolveWorkspaceGridColumns({

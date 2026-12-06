@@ -25,6 +25,21 @@ export const DEFAULT_WORKSPACE_SIDEBAR_PREFS: WorkspaceSidebarPrefs = {
 
 export const WORKSPACE_SIDEBAR_STORAGE_KEY = "bim_3d_sidebar_prefs_v1";
 
+export const MOBILE_WORKSPACE_TABS = ["list", "3d", "detail"] as const;
+export type MobileWorkspaceTab = (typeof MOBILE_WORKSPACE_TABS)[number];
+export const DEFAULT_MOBILE_WORKSPACE_TAB: MobileWorkspaceTab = "3d";
+
+/** Keep all three desktop tracks and let Clash Review override the mobile tab. */
+export function resolveWorkspacePanelDisplay(
+  panel: MobileWorkspaceTab,
+  activeTab: MobileWorkspaceTab,
+  reviewing: boolean,
+  hasClashTest: boolean,
+): string {
+  if (reviewing) return panel === "3d" && hasClashTest ? "flex" : "hidden";
+  return panel === activeTab ? "flex" : "hidden lg:flex";
+}
+
 /** A locked right panel always stays docked open, whatever the open flag says. */
 export function resolveEffectiveRightSidebarOpen(rightOpen: boolean, rightLocked: boolean): boolean {
   return Boolean(rightOpen || rightLocked);

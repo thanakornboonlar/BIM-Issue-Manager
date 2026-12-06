@@ -48,7 +48,7 @@ function BuildingRouteContent({ children, projectId, buildingId }: { children: R
   return (
     <BuildingWorkspaceProvider>
       {(hasOpened3d || is3d) && (
-        <div className={is3d ? "flex min-h-0 flex-1 flex-col print:hidden" : "hidden print:hidden"} aria-hidden={!is3d}>
+        <div data-active-3d-workspace={is3d || undefined} className={is3d ? "flex min-h-0 flex-1 flex-col print:hidden" : "hidden print:hidden"} aria-hidden={!is3d}>
           <Building3dWorkspace isActive={is3d} />
         </div>
       )}
