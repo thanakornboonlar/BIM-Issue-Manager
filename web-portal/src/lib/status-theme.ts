@@ -46,12 +46,24 @@ export const ISSUE_STATUS_THEME: Record<IssueStatus, IssueStatusThemeEntry> = {
   },
 };
 
-export const ISSUE_PRIORITY_THEME: Record<IssuePriority, { badgeClass: string }> = {
-  Critical: { badgeClass: "bg-bim-dangerSoft text-bim-danger" },
-  High: { badgeClass: "bg-bim-warnSoft text-bim-warn" },
-  Normal: { badgeClass: "bg-bim-neutralSoft text-bim-ink2" },
-  Low: { badgeClass: "bg-bim-neutralSoft text-bim-ink3" },
+export interface IssuePriorityThemeEntry {
+  dotClass: string;
+  badgeClass: string;
+}
+
+export const ISSUE_PRIORITY_THEME: Record<IssuePriority, IssuePriorityThemeEntry> = {
+  Critical: { dotClass: "bg-bim-danger", badgeClass: "bg-bim-dangerSoft text-bim-danger font-bold" },
+  High: { dotClass: "bg-bim-warn", badgeClass: "bg-bim-warnSoft text-bim-warn font-bold" },
+  Normal: { dotClass: "bg-bim-ink3", badgeClass: "bg-bim-neutralSoft text-bim-ink2 font-semibold" },
+  Low: { dotClass: "bg-slate-400", badgeClass: "bg-bim-neutralSoft text-bim-ink3 font-semibold" },
 };
+
+export function getPriorityTheme(priority: string | null | undefined): IssuePriorityThemeEntry {
+  if (priority && priority in ISSUE_PRIORITY_THEME) {
+    return ISSUE_PRIORITY_THEME[priority as IssuePriority];
+  }
+  return ISSUE_PRIORITY_THEME.Normal;
+}
 
 const LEGACY_STATUS_BADGE_MAP: Record<string, string> = {
   "In Review": ISSUE_STATUS_THEME.InReview.badgeClass,

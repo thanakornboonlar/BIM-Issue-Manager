@@ -27,6 +27,7 @@ import {
 } from "@/lib/viewcube-math";
 import {
   Box,
+  Building2,
   Camera,
   Compass,
   Crosshair,
@@ -58,13 +59,16 @@ import { Button } from "./ui/Button";
 import { RichTooltip } from "./ui/RichTooltip";
 import { SplitButton } from "./ui/SplitButton";
 import { classifyElementRefSide } from "@/lib/element-refs";
+import { formatCompactModelLabels } from "@/lib/model-pill-label";
 import {
   applySectionBoxOffsets,
+  formatSectionBoxToolbarSuffix,
   getSectionBoxDimensions,
   getSectionBoxFaceCenterAndNormal,
   hasSectionBoxOffsets,
   isPointInsideClipPlanes,
   resolveSectionBoxCenter,
+  SECTION_BOX_BUILDING_MARGIN_M,
   SECTION_BOX_DEFAULT_STEP,
   SECTION_BOX_FACES,
   stepAllSectionBoxFaces,
@@ -73,6 +77,7 @@ import {
   type BoxBounds3,
   type SectionBoxAnchor,
   type SectionBoxFace,
+  type SectionBoxMode,
   type SectionBoxOffsets,
 } from "@/lib/section-box-utils";
 import type {
@@ -297,7 +302,7 @@ export default function TrackAViewport({
     shiftKey: boolean;
   } | null>(null);
 
-  const [sectionBoxMode, setSectionBoxMode] = useState<"off" | "1.5m" | "3m" | "5m" | "fit" | "pose">("off");
+  const [sectionBoxMode, setSectionBoxMode] = useState<SectionBoxMode>("off");
   const [sectionBoxAnchor, setSectionBoxAnchor] = useState<SectionBoxAnchor>({ kind: "issue" });
   const [sectionBoxOffsets, setSectionBoxOffsets] = useState<SectionBoxOffsets>(
     ZERO_SECTION_BOX_OFFSETS
@@ -397,7 +402,7 @@ export default function TrackAViewport({
   draggingSectionFaceRef.current = draggingSectionFace;
   const activateSectionBoxRef = useRef<
     (
-      nextMode: "off" | "1.5m" | "3m" | "5m" | "fit",
+      nextMode: Exclude<SectionBoxMode, "pose">,
       opts?: { preferPoint?: { x: number; y: number; z: number } | null }
     ) => void
   >(() => {});
@@ -622,7 +627,7 @@ export default function TrackAViewport({
 
   const activateSectionBox = useCallback(
     (
-      nextMode: "off" | "1.5m" | "3m" | "5m" | "fit",
+      nextMode: Exclude<SectionBoxMode, "pose">,
       opts?: { preferPoint?: { x: number; y: number; z: number } | null }
     ) => {
       resetSectionBoxOffsetsState();
@@ -630,6 +635,12 @@ export default function TrackAViewport({
       if (nextMode === "off") {
         setSectionBoxMode("off");
         setSectionBoxAnchor({ kind: "issue" });
+        return;
+      }
+
+      if (nextMode === "building") {
+        setSectionBoxAnchor({ kind: "issue" });
+        setSectionBoxMode("building");
         return;
       }
 
@@ -1824,15 +1835,21 @@ export default function TrackAViewport({
     }
 
     if (sectionBoxOn) {
-      let halfX = sectionBoxMode === "1.5m" ? 1.5 : sectionBoxMode === "5m" ? 5.0 : 3.0;
-      let halfY = sectionBoxMode === "1.5m" ? 1.5 : sectionBoxMode === "5m" ? 4.2 : 2.8;
+      let halfX = sectionBoxMode === "1.5m" ? 1.5 : sectionBoxMode === "5m" ? 5.0 : sectionBoxMode === "building" ? 12.0 : 3.0;
+      let halfY = sectionBoxMode === "1.5m" ? 1.5 : sectionBoxMode === "5m" ? 4.2 : sectionBoxMode === "building" ? 8.0 : 2.8;
       let halfZ = halfX;
       let cx = 11;
       let cy = 2.5;
       let cz = -8;
       let fittedBox: THREE.Box3 | null = null;
 
-      if (
+      if (sectionBoxMode === "building" && modelsRootRef.current) {
+        const buildingBox = computeRobustBounds(modelsRootRef.current);
+        if (!buildingBox.isEmpty()) {
+          buildingBox.expandByScalar(SECTION_BOX_BUILDING_MARGIN_M);
+          fittedBox = buildingBox;
+        }
+      } else if (
         sectionBoxMode === "fit" &&
         sectionBoxAnchor.kind === "issue" &&
         selectedIssue &&
@@ -1899,7 +1916,7 @@ export default function TrackAViewport({
         }
       }
 
-      if (activeClashHighlight?.row.pointMeters) {
+      if (activeClashHighlight?.row.pointMeters && sectionBoxMode !== "building") {
         const center=toScenePoint(activeClashHighlight.row.pointMeters,originOffset);
         cx=center.x;cy=center.y;cz=center.z;fittedBox=null;
       }
@@ -2191,6 +2208,7 @@ export default function TrackAViewport({
     selectedRoom,
     sceneAnchorVersion,
     toScenePoint,
+    computeRobustBounds,
     requestRender,
     syncLiveSectionBoxPlanes,
   ]);
@@ -3572,21 +3590,11 @@ export default function TrackAViewport({
             mainTooltip={{
               title: isTH ? "Section Box ตัดดูพื้นที่เกิดปัญหา" : "3D Section Box Clipping",
               description: isTH
-                ? "เปิดกล่องตัดรอบหมุด Issue หรือครอบพอดีชิ้นงานที่ชนกัน"
-                : "Clip surrounding geometry around the selected issue pin or clashing elements.",
+                ? "เปิดกล่องตัดรอบหมุด Issue ครอบชิ้นงาน หรือครอบทั้งอาคาร"
+                : "Clip surrounding geometry around the issue pin, elements, or whole building.",
               hint: isTH ? "คีย์ลัด: B · คลิกปุ่มตัวเลือก เพื่อเลือกระยะ" : "Shortcut: B · Open the options to pick box extent",
             }}
-            label={`Section${
-              sectionBoxOn
-                ? `: ${
-                    sectionBoxMode === "pose" || hasSectionBoxOffsets(sectionBoxOffsets)
-                      ? "Custom"
-                      : sectionBoxMode === "fit"
-                      ? "Fit"
-                      : "±" + sectionBoxMode
-                  }`
-                : ""
-            }`}
+            label={`Section${formatSectionBoxToolbarSuffix(sectionBoxMode, hasSectionBoxOffsets(sectionBoxOffsets), isTH)}`}
             icon={<Scissors className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
             active={sectionBoxOn}
             selectedValue={
@@ -3599,9 +3607,22 @@ export default function TrackAViewport({
               { value: "3m", label: isTH ? "มาตรฐาน (±3.0 m)" : "Standard Box (±3.0 m)" },
               { value: "5m", label: isTH ? "บริบทรอบห้อง (±5.0 m)" : "Wide Context (±5.0 m)" },
               { value: "fit", label: isTH ? "ครอบพอดีชิ้นงาน (Fit)" : "Fit Issue Elements" },
+              {
+                value: "building",
+                label: isTH ? "ครอบทั้งอาคาร (Building)" : "Whole Building",
+                icon: <Building2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />,
+                dividerBefore: true,
+                tooltip: {
+                  title: isTH ? "Section Box ครอบทั้งอาคาร" : "Whole Building Section Box",
+                  description: isTH
+                    ? "ครอบกรอบโมเดลทั้งอาคารเพื่อให้ลากตัดพื้น ผนัง หรือชั้นต่างๆ ได้อิสระ"
+                    : "Wraps the Section Box around the entire building model so you can slice any floor or facade freely.",
+                  hint: isTH ? "ลากขอบสีน้ำเงินบนโมเดลเพื่อตัดดูทีละส่วนได้" : "Drag the box faces to slice across the building.",
+                },
+              },
             ]}
             onMainClick={() => activateSectionBox(sectionBoxOn ? "off" : "3m")}
-            onSelectItem={(v) => activateSectionBox(v as "1.5m" | "3m" | "5m" | "fit")}
+            onSelectItem={(v) => activateSectionBox(v as Exclude<SectionBoxMode, "off" | "pose">)}
             offLabel={isTH ? "ปิด Section Box" : "Turn Off Section Box"}
             onOffClick={() => activateSectionBox("off")}
           />
@@ -3849,16 +3870,19 @@ export default function TrackAViewport({
               {isTH ? "ยังไม่มีโมเดล 3D ในอาคารนี้" : "No 3D models in this building"}
             </span>
           )}
-          {federatedModels.map((m) => {
+          {(() => {
+            const compactLabels = formatCompactModelLabels(federatedModels.map((item) => item.name));
+            return federatedModels.map((m, modelIdx) => {
             const canEditPill = allowManageModels && m.sourceKind !== "demo" && m.id !== "demo-federated";
             const menuOpen = modelPillMenuId === m.id;
             const isModelLoading = loadingModelId === m.id;
             const isModelFailed = failedModelIds.includes(m.id);
+            const compactName = compactLabels[modelIdx] || m.name;
             const modelLabel = `${m.name} (${[m.discipline || "FEDERATED", m.versionTag].filter(Boolean).join(" · ")})`;
             return (
               <div key={m.id} data-model-pill-menu="true" className="relative inline-flex min-w-0 max-w-full items-center">
                 <div
-                  className={`inline-flex h-6 min-w-0 max-w-full items-stretch rounded ring-1 ring-inset transition-colors ${
+                  className={`inline-flex h-6 min-w-0 max-w-full items-stretch rounded-md ring-1 ring-inset transition-colors ${
                     isModelFailed
                       ? "bg-bim-dangerSoft text-bim-danger ring-bim-danger/60"
                       : m.visible
@@ -3873,7 +3897,7 @@ export default function TrackAViewport({
                       onClick={() => onToggleModelVisible(m.id)}
                       aria-label={modelLabel}
                       aria-pressed={m.visible}
-                      className="inline-flex min-w-0 max-w-[164px] cursor-pointer items-center gap-1 rounded-sm px-1.5 text-[11px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/50"
+                      className="inline-flex min-w-0 max-w-[130px] cursor-pointer items-center gap-1 rounded-sm px-1.5 text-[11px] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/50"
                     >
                       {isModelLoading ? (
                         <Loader2 className="h-3 w-3 shrink-0 text-bim-brand motion-safe:animate-spin" strokeWidth={2.1} />
@@ -3882,7 +3906,7 @@ export default function TrackAViewport({
                       ) : (
                         <EyeOff className="h-3 w-3 shrink-0" strokeWidth={1.9} />
                       )}
-                      <span className="truncate">{m.name}</span>
+                      <span className="truncate">{compactName}</span>
                       {m.versionTag && (
                         <span className="shrink-0 rounded bg-white/80 px-0.5 font-mono text-[9.5px] font-bold tabular-nums text-bim-ink2">
                           {m.versionTag}
@@ -3997,7 +4021,8 @@ export default function TrackAViewport({
                 )}
               </div>
             );
-          })}
+            });
+          })()}
           {hiddenElementKeys.length > 0 && (
             <RichTooltip layout="contents" title={isTH ? "แสดงชิ้นงานที่ถูกซ่อนทั้งหมด (Esc)" : "Unhide all hidden elements (Esc)"}
               description={isTH ? "แสดงชิ้นงานทั้งหมดที่ซ่อนไว้ในมุมมองนี้" : "Restore every element hidden in this viewport."} hint={isTH ? "คีย์ลัด Esc" : "Shortcut: Esc."}>

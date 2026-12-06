@@ -1,0 +1,1813 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Issue Detail Header — Compact Top-Right Actions Mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+Thai:wght@400;600;700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<style>
+  /* ============================================================
+     Design tokens — web-portal/design-system/MASTER.md (Option B)
+     & web-portal/src/lib/status-theme.ts
+     ============================================================ */
+  :root {
+    --canvas: #F8FAFC;
+    --surface: #FFFFFF;
+    --surfaceAlt: #F1F5F9;
+    --neutralSoft: #F1F5F9;
+    --rowAlt: #F8FAFC;
+    --line: #E2E8F0;
+    --lineStrong: #CBD5E1;
+    --ink: #0F172A;
+    --ink2: #334155;
+    --ink3: #64748B;
+    --brand: #0369A1;
+    --brandDark: #075985;
+    --brandSoft: #E0F2FE;
+    --info: #0E7490;
+    --infoSoft: #ECFEFF;
+    --warn: #B45309;
+    --warnSoft: #FFFBEB;
+    --success: #15803D;
+    --successSoft: #F0FDF4;
+    --danger: #DC2626;
+    --dangerDark: #B91C1C;
+    --dangerSoft: #FEF2F2;
+    --font: "Plus Jakarta Sans", "Noto Sans Thai", "Segoe UI", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    padding: 24px 24px 64px;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page-wrap {
+    max-width: 1360px;
+    margin: 0 auto;
+  }
+
+  /* Page Header */
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .page-title-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 24%;
+    background: var(--brand);
+    color: #fff;
+    font: 800 15px/1 var(--font);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    box-shadow: 0 1px 2px rgba(3, 105, 161, 0.25);
+  }
+  h1 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 800;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+  }
+  .sub {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: var(--ink3);
+    max-width: 860px;
+  }
+  .sub code {
+    font-family: var(--mono);
+    font-size: 11px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 0 5px;
+    color: var(--ink2);
+  }
+
+  /* Interactive Controls Bar */
+  .controls-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 18px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin-bottom: 22px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+  .ctrl-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .ctrl-label {
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink3);
+    margin-right: 2px;
+  }
+  .seg {
+    display: inline-flex;
+    align-items: center;
+    background: var(--surfaceAlt);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink2);
+    font: 700 11px/1.4 var(--font);
+    cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+    white-space: nowrap;
+  }
+  .seg button:hover {
+    color: var(--ink);
+    background: rgba(255, 255, 255, 0.65);
+  }
+  .seg button[aria-pressed="true"] {
+    background: var(--surface);
+    color: var(--brandDark);
+    border-color: var(--lineStrong);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  }
+  .seg button:focus-visible,
+  .act-btn:focus-visible,
+  .chrome-btn:focus-visible,
+  .prio-pill:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(3, 105, 161, 0.4);
+  }
+
+  /* Comparison Grid */
+  .stage-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 22px;
+    align-items: flex-start;
+    margin-bottom: 28px;
+  }
+  .variant-col {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .variant-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 22px;
+  }
+  .variant-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--ink);
+  }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .tag-current { background: var(--dangerSoft); color: var(--danger); }
+  .tag-rec { background: var(--successSoft); color: var(--success); }
+  .tag-alt { background: var(--brandSoft); color: var(--brandDark); }
+  .width-chip {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--ink3);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 1px 7px;
+  }
+
+  /* ============================================================
+     Production Drawer Shell (Building3dWorkspace.tsx L997-1145)
+     ============================================================ */
+  .drawer-shell {
+    width: 410px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px; /* rounded-lg */
+    overflow: hidden;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+    transition: width 200ms ease;
+    display: flex;
+    flex-direction: column;
+  }
+  .drawer-shell.is-360 {
+    width: 360px;
+  }
+
+  /* Panel Header Bar Chrome (L998-1062) */
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surfaceAlt);
+    padding: 10px 12px; /* px-3 py-2.5 */
+    flex-shrink: 0;
+  }
+  .panel-header-left {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px; /* text-xs */
+    font-weight: 700;
+    color: var(--brandDark);
+  }
+  .panel-header-left span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .panel-header-left svg {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+  .panel-header-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .status-pill {
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.5;
+    background: var(--infoSoft);
+    color: var(--info);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--info);
+    flex-shrink: 0;
+  }
+  .chrome-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px; /* h-7 w-7 */
+    border-radius: 6px; /* rounded-md */
+    border: 1px solid var(--lineStrong);
+    background: var(--surface);
+    color: var(--ink2);
+    cursor: pointer;
+    transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+    padding: 0;
+  }
+  .chrome-btn:hover {
+    border-color: var(--brand);
+    background: var(--surfaceAlt);
+    color: var(--ink);
+  }
+  .chrome-btn.is-locked {
+    border-color: var(--brand);
+    background: var(--brandSoft);
+    color: var(--brandDark);
+  }
+  .chrome-btn.is-close:hover {
+    border-color: rgba(220, 38, 38, 0.4);
+    background: var(--dangerSoft);
+    color: var(--danger);
+  }
+  .chrome-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  /* Scrollable Body + Realistic 15px Windows Scrollbar Gutter */
+  .drawer-scroll-frame {
+    display: flex;
+    align-items: stretch;
+    background: var(--surface);
+  }
+  .drawer-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 12px; /* p-3 */
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .scrollbar-gutter {
+    width: 15px;
+    flex: none;
+    background: #F8FAFC;
+    border-left: 1px solid #EEF2F6;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: 3px 0;
+    user-select: none;
+  }
+  .sb-arrow {
+    width: 11px;
+    height: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #94A3B8;
+  }
+  .sb-thumb {
+    width: 7px;
+    flex: 1 1 auto;
+    margin: 3px 0;
+    border-radius: 999px;
+    background: linear-gradient(180deg, #94A3B8 0%, #94A3B8 58%, transparent 58%);
+    opacity: 0.72;
+  }
+
+  /* Shared Issue Detail Typography & Pills */
+  .mono {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .pill-id {
+    border-radius: 999px;
+    background: var(--brandSoft);
+    color: var(--brandDark);
+    padding: 2px 8px;
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.5;
+    flex-shrink: 0;
+  }
+  .pill-draft {
+    border-radius: 999px;
+    background: var(--neutralSoft);
+    color: var(--ink2);
+    border: 1px solid var(--line);
+    padding: 1px 7px;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.5;
+    flex-shrink: 0;
+  }
+  .pill-level {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 999px;
+    background: var(--neutralSoft);
+    color: var(--ink2);
+    padding: 2px 8px;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.5;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .pill-level svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+  }
+  .pill-level-text {
+    min-width: 0;
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Priority Badges — exact ISSUE_PRIORITY_THEME (status-theme.ts L49-54) */
+  .prio-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.5;
+    flex-shrink: 0;
+    cursor: default;
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+  .prio-pill.has-tip { cursor: help; }
+  .prio-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    flex-shrink: 0;
+  }
+  .prio-Critical { background: var(--dangerSoft); color: var(--danger); font-weight: 700; }
+  .prio-Critical .prio-dot { background: var(--danger); }
+  .prio-High { background: var(--warnSoft); color: var(--warn); font-weight: 700; }
+  .prio-High .prio-dot { background: var(--warn); }
+  .prio-Normal { background: var(--neutralSoft); color: var(--ink2); }
+  .prio-Normal .prio-dot { background: var(--ink3); }
+  .prio-Low { background: var(--neutralSoft); color: var(--ink3); }
+  .prio-Low .prio-dot { background: #94A3B8; }
+
+  .issue-title {
+    font-size: 14px; /* text-sm */
+    font-weight: 700;
+    color: var(--ink);
+    line-height: 1.45;
+    margin-top: 2px;
+  }
+
+  /* Row 1 layouts */
+  .row1-before {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+  .row1-before-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .row1-compact {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+  .row1-left-wrap {
+    display: flex;
+    flex: 1 1 0%;
+    min-width: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    min-height: 28px;
+  }
+
+  /* Top-Right Action Slot & Divider */
+  .top-actions {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 4px;
+  }
+  .act-divider {
+    width: 1px;
+    height: 16px;
+    background: var(--line);
+    flex-shrink: 0;
+  }
+
+  /* Baseline Row 3 Buttons */
+  .row3-before {
+    margin-top: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .btn-row3 {
+    display: inline-flex;
+    min-height: 32px; /* min-h-8 */
+    cursor: pointer;
+    align-items: center;
+    gap: 6px;
+    border-radius: 6px;
+    border: 1px solid var(--lineStrong);
+    background: var(--surface);
+    padding: 0 8px;
+    font: 600 12px/1.4 var(--font);
+    color: var(--ink2);
+    transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+  }
+  .btn-row3 svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .btn-row3.pub:hover { border-color: var(--brand); color: var(--brand); }
+  .btn-row3.del:hover { border-color: var(--danger); background: var(--dangerSoft); color: var(--danger); }
+
+  /* Compact Action Buttons (Option A & Option B) */
+  .act-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 28px; /* h-7 */
+    border-radius: 6px;
+    border: 1px solid var(--lineStrong);
+    background: var(--surface);
+    color: var(--ink2);
+    cursor: pointer;
+    transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+    padding: 0;
+    flex-shrink: 0;
+  }
+  .act-btn.icon-only {
+    width: 28px; /* h-7 w-7 */
+  }
+  .act-btn.with-label {
+    padding: 0 8px;
+    gap: 5px;
+    font: 600 11px/1.4 var(--font);
+    white-space: nowrap;
+  }
+  .act-btn svg {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+
+  /* Published state ("Set as draft") */
+  .act-btn.is-set-draft {
+    background: var(--surface);
+    border-color: var(--lineStrong);
+    color: var(--ink2);
+  }
+  .act-btn.is-set-draft:hover,
+  .act-btn.is-set-draft:focus-visible {
+    border-color: rgba(180, 83, 9, 0.55);
+    background: var(--warnSoft);
+    color: var(--warn);
+  }
+
+  /* Draft state ("Publish") */
+  .act-btn.is-publish {
+    background: var(--brandSoft);
+    border-color: rgba(3, 105, 161, 0.4);
+    color: var(--brandDark);
+  }
+  .act-btn.is-publish:hover,
+  .act-btn.is-publish:focus-visible {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: #FFFFFF;
+  }
+
+  /* Delete button (neutral resting -> danger hover/focus) */
+  .act-btn.is-delete {
+    background: var(--surface);
+    border-color: var(--lineStrong);
+    color: var(--ink3);
+  }
+  .act-btn.is-delete:hover,
+  .act-btn.is-delete:focus-visible {
+    border-color: rgba(220, 38, 38, 0.5);
+    background: var(--dangerSoft);
+    color: var(--danger);
+  }
+
+  /* Option A: Priority & Context Strip below title */
+  .prio-summary-strip {
+    margin-top: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .prio-summary-strip .prio-pill {
+    padding: 2px 8px;
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+  .prio-summary-strip .prio-pill svg {
+    width: 11px;
+    height: 11px;
+    flex-shrink: 0;
+  }
+  .meta-hint-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--ink3);
+  }
+  .meta-hint-pill svg {
+    width: 11px;
+    height: 11px;
+  }
+
+  /* 2x2 Metadata Grid (Building3dWorkspace.tsx L1125-1144) */
+  .meta-grid {
+    margin-top: 6px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--surfaceAlt);
+    padding: 6px 8px;
+    font-size: 10.5px;
+    color: var(--ink2);
+  }
+  .meta-cell {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .meta-cell b {
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .due-overdue {
+    font-weight: 700;
+    color: var(--danger);
+  }
+
+  /* Next section teaser (Participants header) for realistic drawer depth */
+  .participants-teaser {
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--surfaceAlt);
+    padding: 6px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 9.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink3);
+  }
+  .participants-teaser span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .participants-teaser svg {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+  }
+
+  /* Live Layout Telemetry Strip under each card */
+  .telemetry-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-size: 10.5px;
+    color: var(--ink2);
+  }
+  .telemetry-ok {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 700;
+    color: var(--success);
+  }
+  .telemetry-warn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 700;
+    color: var(--warn);
+  }
+  .telemetry-dim {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10px;
+    color: var(--ink3);
+  }
+
+  /* Action Feedback Toast (non-blocking inline feedback when clicking Delete) */
+  .toast-banner {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 9998;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--lineStrong);
+    border-left: 3px solid var(--brand);
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 12px 24px -6px rgba(15, 23, 42, 0.14);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink);
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity 160ms ease, transform 160ms ease;
+  }
+  .toast-banner.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+  .toast-banner svg {
+    width: 14px;
+    height: 14px;
+    color: var(--brand);
+    flex-shrink: 0;
+  }
+
+  /* ============================================================
+     Floating Frosted-Glass <RichTooltip /> (RichTooltip.tsx L150-172)
+     ============================================================ */
+  .rich-tooltip-floating {
+    position: fixed;
+    z-index: 9999;
+    width: 256px; /* w-64 */
+    pointer-events: none;
+    white-space: normal;
+    border-radius: 8px; /* rounded-lg */
+    border: 1px solid var(--lineStrong);
+    border-left: 3px solid var(--brand);
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    padding: 10px; /* p-2.5 */
+    text-align: left;
+    box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.12), 0 8px 10px -6px rgba(15, 23, 42, 0.08);
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+  .rich-tooltip-floating.is-open {
+    opacity: 1;
+  }
+  .rt-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    line-height: 1.375;
+    color: var(--ink);
+  }
+  .rt-desc {
+    margin-top: 2px;
+    font-size: 10.5px;
+    line-height: 1.375;
+    color: var(--ink2);
+  }
+  .rt-hint {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--line);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.35;
+    color: var(--brandDark);
+  }
+  .rt-hint svg {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+  }
+
+  /* ============================================================
+     Bilingual Tooltip Reference Strip & Decision Notes
+     ============================================================ */
+  .ref-section {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px;
+    margin-bottom: 18px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+  .ref-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .ref-head h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .ref-sub {
+    font-size: 11.5px;
+    color: var(--ink3);
+  }
+  .tooltip-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 12px;
+  }
+  .tooltip-pair-card {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surfaceAlt);
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .tooltip-pair-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 800;
+    color: var(--ink);
+  }
+  .tooltip-static {
+    border-radius: 8px;
+    border: 1px solid var(--lineStrong);
+    border-left: 3px solid var(--brand);
+    background: rgba(255, 255, 255, 0.95);
+    padding: 9px 10px;
+    box-shadow: 0 4px 10px -2px rgba(15, 23, 42, 0.06);
+  }
+  .lang-badge {
+    font-family: var(--mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    color: var(--brandDark);
+    background: var(--brandSoft);
+    border-radius: 4px;
+    padding: 1px 5px;
+  }
+
+  .notes-list {
+    margin: 8px 0 0;
+    padding-left: 18px;
+  }
+  .notes-list li {
+    margin: 4px 0;
+    font-size: 12px;
+    color: var(--ink2);
+  }
+  .notes-list code {
+    font-family: var(--mono);
+    font-size: 11px;
+    background: var(--surfaceAlt);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 0 4px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="page-wrap">
+
+  <!-- Page Header -->
+  <header class="page-head">
+    <div>
+      <div class="page-title-row">
+        <span class="brand-mark" aria-hidden="true">B</span>
+        <h1 data-i18n="pageTitle">Issue Detail Header — Compact Top-Right Actions Mockup</h1>
+      </div>
+      <p class="sub" data-i18n="pageSub">
+        Visual comparison for relocating <code>Set as draft / Publish</code> and <code>Delete issue</code> from Row 3 into the top-right slot of <code>Building3dWorkspace.tsx</code>, while relocating the Priority pill cleanly below the title or inline.
+      </p>
+    </div>
+    <span class="width-chip" id="specBadge">Mockup Only · Zero Prod Edits</span>
+  </header>
+
+  <!-- Interactive Controls Bar -->
+  <section class="controls-bar" aria-label="Mockup interactive controls">
+    <div class="ctrl-group">
+      <span class="ctrl-label" data-i18n="ctrlLang">Language</span>
+      <div class="seg" role="group" aria-label="Language toggle">
+        <button type="button" data-ctrl="lang" data-val="th" aria-pressed="true">ไทย (TH)</button>
+        <button type="button" data-ctrl="lang" data-val="en" aria-pressed="false">English (EN)</button>
+      </div>
+    </div>
+
+    <div class="ctrl-group">
+      <span class="ctrl-label" data-i18n="ctrlLifecycle">Lifecycle</span>
+      <div class="seg" role="group" aria-label="Lifecycle state toggle">
+        <button type="button" data-ctrl="state" data-val="published" aria-pressed="true" data-i18n="optPublished">Published</button>
+        <button type="button" data-ctrl="state" data-val="draft" aria-pressed="false" data-i18n="optDraft">Draft</button>
+      </div>
+    </div>
+
+    <div class="ctrl-group">
+      <span class="ctrl-label" data-i18n="ctrlPriority">Priority</span>
+      <div class="seg" role="group" aria-label="Priority switcher">
+        <button type="button" data-ctrl="priority" data-val="Normal" aria-pressed="true">Normal</button>
+        <button type="button" data-ctrl="priority" data-val="High" aria-pressed="false">High</button>
+        <button type="button" data-ctrl="priority" data-val="Critical" aria-pressed="false">Critical</button>
+        <button type="button" data-ctrl="priority" data-val="Low" aria-pressed="false">Low</button>
+      </div>
+    </div>
+
+    <div class="ctrl-group">
+      <span class="ctrl-label" data-i18n="ctrlPerms">Permissions</span>
+      <div class="seg" role="group" aria-label="Permission state toggle">
+        <button type="button" data-ctrl="perms" data-val="both" aria-pressed="true" data-i18n="optPermsBoth">Editable · Both</button>
+        <button type="button" data-ctrl="perms" data-val="deleteOnly" aria-pressed="false" data-i18n="optPermsDel">Delete Only</button>
+        <button type="button" data-ctrl="perms" data-val="readonly" aria-pressed="false" data-i18n="optPermsReadOnly">Read-Only · Hidden</button>
+      </div>
+    </div>
+
+    <div class="ctrl-group">
+      <span class="ctrl-label" data-i18n="ctrlWidth">Drawer Width</span>
+      <div class="seg" role="group" aria-label="Drawer width preview">
+        <button type="button" data-ctrl="width" data-val="410" aria-pressed="true">410px · Actual + Scrollbar</button>
+        <button type="button" data-ctrl="width" data-val="360" aria-pressed="false">360px · Compact</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3-Way Drawer Comparison -->
+  <section class="stage-grid" aria-label="Drawer layout comparison">
+
+    <!-- ======================================================
+         BEFORE — Current Baseline (410px + 15px scrollbar)
+         ====================================================== -->
+    <div class="variant-col">
+      <div class="variant-meta">
+        <div class="variant-title">
+          <span data-i18n="lblBefore">Before</span>
+          <span class="tag tag-current" data-i18n="tagBefore">Current · 3 Rows</span>
+        </div>
+        <span class="width-chip">410px</span>
+      </div>
+
+      <article class="drawer-shell" id="cardBefore" aria-label="Before layout baseline">
+        <div class="panel-header" data-panel-header></div>
+        <div class="drawer-scroll-frame">
+          <div class="drawer-body" id="bodyBefore"></div>
+          <div class="scrollbar-gutter" aria-hidden="true">
+            <span class="sb-arrow">
+              <svg viewBox="0 0 12 12" width="9" height="9" fill="currentColor"><path d="M6 3 2.5 7.5h7z"/></svg>
+            </span>
+            <span class="sb-thumb"></span>
+            <span class="sb-arrow">
+              <svg viewBox="0 0 12 12" width="9" height="9" fill="currentColor"><path d="M6 9 2.5 4.5h7z"/></svg>
+            </span>
+          </div>
+        </div>
+      </article>
+
+      <div class="telemetry-bar" id="teleBefore"></div>
+    </div>
+
+    <!-- ======================================================
+         OPTION A — Recommended (28x28px Top-Right Pair + Priority Strip)
+         ====================================================== -->
+    <div class="variant-col">
+      <div class="variant-meta">
+        <div class="variant-title">
+          <span data-i18n="lblOptionA">Option A</span>
+          <span class="tag tag-rec" data-i18n="tagRec">Recommended</span>
+        </div>
+        <span class="width-chip" data-width-badge>410px</span>
+      </div>
+
+      <article class="drawer-shell" id="cardOptionA" aria-label="Option A recommended layout">
+        <div class="panel-header" data-panel-header></div>
+        <div class="drawer-scroll-frame">
+          <div class="drawer-body" id="bodyOptionA"></div>
+          <div class="scrollbar-gutter" aria-hidden="true">
+            <span class="sb-arrow">
+              <svg viewBox="0 0 12 12" width="9" height="9" fill="currentColor"><path d="M6 3 2.5 7.5h7z"/></svg>
+            </span>
+            <span class="sb-thumb"></span>
+            <span class="sb-arrow">
+              <svg viewBox="0 0 12 12" width="9" height="9" fill="currentColor"><path d="M6 9 2.5 4.5h7z"/></svg>
+            </span>
+          </div>
+        </div>
+      </article>
+
+      <div class="telemetry-bar" id="teleOptionA"></div>
+    </div>
+
+    <!-- ======================================================
+         OPTION B — Alternative (Compact Icon+Label Toggle + Delete + Inline Priority)
+         ====================================================== -->
+    <div class="variant-col">
+      <div class="variant-meta">
+        <div class="variant-title">
+          <span data-i18n="lblOptionB">Option B</span>
+          <span class="tag tag-alt" data-i18n="tagAlt">Alternative</span>
+        </div>
+        <span class="width-chip" data-width-badge>410px</span>
+      </div>
+
+      <article class="drawer-shell" id="cardOptionB" aria-label="Option B alternative layout">
+        <div class="panel-header" data-panel-header></div>
+        <div class="drawer-scroll-frame">
+          <div class="drawer-body" id="bodyOptionB"></div>
+          <div class="scrollbar-gutter" aria-hidden="true">
+            <span class="sb-arrow">
+              <svg viewBox="0 0 12 12" width="9" height="9" fill="currentColor"><path d="M6 3 2.5 7.5h7z"/></svg>
+            </span>
+            <span class="sb-thumb"></span>
+            <span class="sb-arrow">
+              <svg viewBox="0 0 12 12" width="9" height="9" fill="currentColor"><path d="M6 9 2.5 4.5h7z"/></svg>
+            </span>
+          </div>
+        </div>
+      </article>
+
+      <div class="telemetry-bar" id="teleOptionB"></div>
+    </div>
+
+  </section>
+
+  <!-- Bilingual EN/TH RichTooltip Copy Reference Strip -->
+  <section class="ref-section" aria-label="Bilingual RichTooltip copy reference">
+    <div class="ref-head">
+      <h2>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#0369A1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>
+        </svg>
+        <span data-i18n="refTipHeading">Bilingual Frosted-Glass &lt;RichTooltip /&gt; Copy Reference (EN / TH)</span>
+      </h2>
+      <span class="ref-sub" data-i18n="refTipSub">Hover or keyboard-focus any top-right button, priority pill, or header lock/close button above to preview live placement.</span>
+    </div>
+    <div class="tooltip-grid" id="tooltipRefGrid"></div>
+  </section>
+
+  <!-- Design Rationale & Engineering Notes -->
+  <section class="ref-section" aria-label="Design rationale and implementation notes">
+    <div class="ref-head">
+      <h2>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#0369A1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/>
+        </svg>
+        <span data-i18n="notesHeading">Layout Rationale &amp; Target Production Constraints</span>
+      </h2>
+    </div>
+    <ul class="notes-list" id="notesList"></ul>
+  </section>
+
+</div>
+
+<!-- Live Floating Frosted-Glass <RichTooltip /> -->
+<div class="rich-tooltip-floating" id="floatingTooltip" role="tooltip" aria-hidden="true">
+  <div class="rt-title" id="ftTitle"></div>
+  <div class="rt-desc" id="ftDesc"></div>
+  <div class="rt-hint" id="ftHint">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>
+    </svg>
+    <span id="ftHintText"></span>
+  </div>
+</div>
+
+<!-- Non-blocking click feedback banner -->
+<div class="toast-banner" id="toastBanner" role="status" aria-live="polite"></div>
+
+<script>
+  (function () {
+    "use strict";
+
+    /* ------------------------------------------------------------
+       Inline Lucide SVG Icon Library (zero emojis)
+       ------------------------------------------------------------ */
+    var ICONS = {
+      mapPin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>',
+      layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg>',
+      lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+      unlock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>',
+      x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+      pencil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>',
+      send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>',
+      trash2: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>',
+      flag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>',
+      user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+      lightbulb: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>',
+      check: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+      clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
+    };
+
+    /* ------------------------------------------------------------
+       Mockup State
+       ------------------------------------------------------------ */
+    var state = {
+      lang: "th",
+      lifecycle: "published", // "published" | "draft"
+      priority: "Normal",     // "Normal" | "High" | "Critical" | "Low"
+      perms: "both",          // "both" | "deleteOnly" | "readonly"
+      width: 410,             // 410 | 360
+      locked: false
+    };
+
+    /* ------------------------------------------------------------
+       Bilingual Copy Dictionary (EN / TH)
+       ------------------------------------------------------------ */
+    var COPY = {
+      th: {
+        pageTitle: "ส่วนหัว Issue Detail — ตัวอย่างเลย์เอาต์ปุ่มมุมขวาบนแบบกะทัดรัด",
+        pageSub: "เปรียบเทียบการย้ายปุ่ม เปลี่ยนเป็นฉบับร่าง / เผยแพร่ และ ลบประเด็น จากแถวที่ 3 ไปไว้ที่มุมขวาบนแทนตำแหน่ง Normal เดิมใน Building3dWorkspace.tsx พร้อมคงป้ายความสำคัญไว้ในจุดที่เหมาะสม",
+        ctrlLang: "ภาษา",
+        ctrlLifecycle: "สถานะเผยแพร่",
+        optPublished: "Published (เผยแพร่แล้ว)",
+        optDraft: "Draft (ฉบับร่าง)",
+        ctrlPriority: "ความสำคัญ",
+        ctrlPerms: "สิทธิ์การแก้ไข",
+        optPermsBoth: "แก้ไขได้ · ทั้งคู่",
+        optPermsDel: "ลบอย่างเดียว",
+        optPermsReadOnly: "อ่านอย่างเดียว · ซ่อน",
+        ctrlWidth: "ความกว้าง Drawer",
+        lblBefore: "ก่อนแก้ (Baseline)",
+        tagBefore: "ปัจจุบัน · 3 แถว",
+        lblOptionA: "ตัวเลือก A",
+        tagRec: "แนะนำ",
+        lblOptionB: "ตัวเลือก B",
+        tagAlt: "ทางเลือก",
+        panelTitle: "รายละเอียด Issue (ISSUE-031)",
+        draftBadge: "ฉบับร่าง",
+        levelName: "ระดับฐานราก",
+        issueTitle: "CT16 · ท่อ ชนกับ ผนัง",
+        setDraftLabel: "เปลี่ยนเป็นฉบับร่าง",
+        setDraftShort: "ฉบับร่าง",
+        publishLabel: "เผยแพร่",
+        publishShort: "เผยแพร่",
+        deleteLabel: "ลบประเด็น",
+        priorityPrefix: "ความสำคัญ:",
+        metaContextPublished: "เผยแพร่แล้ว · พร้อมซิงก์ Cloud",
+        metaContextDraft: "ฉบับร่าง · เห็นเฉพาะผู้สร้าง/แอดมิน",
+        participantsLabel: "ผู้รับผิดชอบ (Assignee)",
+        dueLabel: "กำหนดส่ง 2026-12-12",
+        refTipHeading: "ตัวอย่างข้อความ <RichTooltip /> สองภาษา (EN / TH)",
+        refTipSub: "ชี้เมาส์หรือโฟกัสด้วยคีย์บอร์ดที่ปุ่มมุมขวาบน ป้ายความสำคัญ หรือปุ่มล็อก/ปิดด้านบนเพื่อดูตำแหน่ง tooltip จริง",
+        notesHeading: "เหตุผลเชิงออกแบบ & ข้อกำหนดที่ตรวจสอบแล้ว",
+        notes: [
+          "<b>ตัวเลือก A (แนะนำ)</b>: ใช้ปุ่มไอคอน <code>28×28px</code> (<code>h-7 w-7</code>) คู่กับตัวคั่นแนวตั้ง <code>1px × 16px</code> มุมขวาบน (~<code>65px</code>) ลดความสูงแถวที่ 3 ออกราว <b>40px</b> และทำให้แถวที่ 1 อยู่บรรทัดเดียวสะอาดแม้เปิดป้าย <code>ฉบับร่าง</code> ที่ความกว้าง <code>360px</code>",
+          "<b>การย้ายป้ายความสำคัญ (Priority)</b>: ย้ายมาแสดงในแถวสรุปใต้ชื่อเรื่องพร้อมไอคอน <code>Flag</code> + ข้อความ <code>ความสำคัญ: {level}</code> และสีจาก <code>ISSUE_PRIORITY_THEME</code> (ไม่พึ่งสีเพียงอย่างเดียว)",
+          "<b>ความแตกต่างจากปุ่ม Lock / X ด้านบน</b>: แถบหัวข้อด้านบนเป็น <code>bg-bim-surfaceAlt</code> คั่นด้วย <code>border-b</code> ชัดเจน ส่วนปุ่มลบวางพักเป็นสีเทากลาง (<code>text-bim-ink3</code>) และเปลี่ยนเป็นสีแดงเฉพาะตอน hover/focus เพื่อกันการกดพลาด",
+          "<b>การยุบพื้นที่เมื่อไม่มีสิทธิ์</b>: เมื่อเปลี่ยนเป็น <code>อ่านอย่างเดียว</code> คอนเทนเนอร์ปุ่มมุมขวาบนจะไม่ถูกเรนเดอร์เลย (ไม่เหลือช่องว่างหรือเส้นคั่น) และเมื่อมีปุ่มเดียวเส้นคั่น <code>1px × 16px</code> จะซ่อนอัตโนมัติ",
+          "<b>ตัวเลือก B (ทางเลือก)</b>: ใส่ป้าย Priority ร่วมบรรทัดด้านซ้ายและแสดงข้อความสั้นบนปุ่มเปลี่ยนสถานะ (<code>ฉบับร่าง</code> / <code>เผยแพร่</code>) เมื่อเนื้อที่ <code>360px–410px</code> แคบลง กลุ่มป้ายด้านซ้ายจะ wrap ลงบรรทัดย่อยอัตโนมัติโดยไม่ล้นหรือทับปุ่มขวาบน"
+        ],
+        tips: {
+          setDraft: {
+            title: "เปลี่ยนเป็นฉบับร่าง",
+            desc: "ซิงก์การเปลี่ยนสถานะการเผยแพร่ไปยัง Cloud",
+            hint: "รายการจะแสดงตามตัวกรองการเผยแพร่"
+          },
+          publish: {
+            title: "เผยแพร่",
+            desc: "ซิงก์การเปลี่ยนสถานะการเผยแพร่ไปยัง Cloud",
+            hint: "รายการจะแสดงตามตัวกรองการเผยแพร่"
+          },
+          delete: {
+            title: "ลบประเด็น",
+            desc: "เปิดหน้าต่างยืนยันการลบประเด็นข้ามระบบ",
+            hint: "ตรวจสอบรหัสประเด็นในหน้าต่างยืนยัน"
+          },
+          priority: {
+            title: "ระดับความสำคัญของประเด็น",
+            desc: "ใช้จัดลำดับความเร่งด่วนในการแก้ไขข้าม Navisworks, Revit และ Web Portal",
+            hint: "สามารถกรองตามความสำคัญได้ที่แถบด้านซ้าย"
+          },
+          lock: {
+            title: "ล็อกแถบรายละเอียด",
+            desc: "ตรึงแถบด้านขวาให้แสดงค้างไว้ตลอด",
+            hint: "คลิกอีกครั้งเพื่อปลดล็อกและปิดได้"
+          },
+          unlock: {
+            title: "ปลดล็อกแถบรายละเอียด",
+            desc: "แถบด้านขวาถูกตรึงไว้ ให้ปลดล็อกก่อนจึงจะปิดได้",
+            hint: "คลิกอีกครั้งเพื่อปลดล็อกและปิดได้"
+          },
+          close: {
+            title: "ปิดแถบรายละเอียด",
+            desc: "ย่อแถบรายละเอียดเป็นแถบเล็กเพื่อขยายพื้นที่โมเดล 3D",
+            hint: "คลิกประเด็นใดก็ได้เพื่อเปิดกลับ"
+          }
+        },
+        toastDelete: "จำลอง: เปิดหน้าต่างยืนยันการลบประเด็น ISSUE-031 ข้ามระบบ",
+        toastDraft: "สลับสถานะตัวอย่างเป็น: ฉบับร่าง (Draft)",
+        toastPublished: "สลับสถานะตัวอย่างเป็น: เผยแพร่แล้ว (Published)"
+      },
+      en: {
+        pageTitle: "Issue Detail Header — Compact Top-Right Actions Mockup",
+        pageSub: "Visual review for moving Set as draft / Publish and Delete issue out of Row 3 into the top-right slot of Building3dWorkspace.tsx, while keeping the Priority badge clearly visible.",
+        ctrlLang: "Language",
+        ctrlLifecycle: "Lifecycle",
+        optPublished: "Published",
+        optDraft: "Draft",
+        ctrlPriority: "Priority",
+        ctrlPerms: "Permissions",
+        optPermsBoth: "Editable · Both",
+        optPermsDel: "Delete Only",
+        optPermsReadOnly: "Read-Only · Hidden",
+        ctrlWidth: "Drawer Width",
+        lblBefore: "Before",
+        tagBefore: "Current · 3 Rows",
+        lblOptionA: "Option A",
+        tagRec: "Recommended",
+        lblOptionB: "Option B",
+        tagAlt: "Alternative",
+        panelTitle: "Issue Detail (ISSUE-031)",
+        draftBadge: "Draft",
+        levelName: "ระดับฐานราก",
+        issueTitle: "CT16 · ท่อ ชนกับ ผนัง",
+        setDraftLabel: "Set as draft",
+        setDraftShort: "Draft",
+        publishLabel: "Publish",
+        publishShort: "Publish",
+        deleteLabel: "Delete issue",
+        priorityPrefix: "Priority:",
+        metaContextPublished: "Published · Cloud synced",
+        metaContextDraft: "Draft · Creator & Admin only",
+        participantsLabel: "Assignee",
+        dueLabel: "Due 2026-12-12",
+        refTipHeading: "Bilingual Frosted-Glass <RichTooltip /> Copy Reference (EN / TH)",
+        refTipSub: "Hover or keyboard-focus any top-right action button, priority pill, or panel lock/close button above to preview live tooltip placement.",
+        notesHeading: "Design Rationale & Verified Constraints",
+        notes: [
+          "<b>Option A (Recommended)</b>: Uses a compact <code>28×28px</code> (<code>h-7 w-7</code>) icon pair with a <code>1px × 16px</code> vertical divider (~<code>65px</code> total), eliminating the ~<b>40px</b> Row 3 action row while keeping Row 1 cleanly single-line even with <code>Draft</code> active at <code>360px</code>.",
+          "<b>Priority Relocation</b>: Places the Priority pill directly below the title with a <code>Flag</code> icon + <code>Priority: {level}</code> text and exact <code>ISSUE_PRIORITY_THEME</code> colors (never relying on color alone).",
+          "<b>Visual Separation from Panel Chrome</b>: The sticky <code>bg-bim-surfaceAlt</code> header bar and <code>1px</code> bottom border clearly separate <code>Lock</code> / <code>X</code> from the issue actions; <code>Trash2</code> rests neutral and turns red only on hover/focus-visible.",
+          "<b>Permission Collapse</b>: In <code>Read-Only · Hidden</code> mode the top-right action wrapper omits completely (zero leftover spacing), and in <code>Delete Only</code> mode the <code>1px × 16px</code> divider is omitted automatically.",
+          "<b>Option B (Alternative)</b>: Keeps Priority inline on the left and shows a short label next to the Draft/Publish icon; when constrained to <code>360px–410px</code>, <code>flex-wrap</code> + <code>items-start</code> lets badges wrap gracefully without horizontal overflow or clipping."
+        ],
+        tips: {
+          setDraft: {
+            title: "Set as draft",
+            desc: "Sync this publication change to the cloud.",
+            hint: "The issue list follows the publication filter."
+          },
+          publish: {
+            title: "Publish",
+            desc: "Sync this publication change to the cloud.",
+            hint: "The issue list follows the publication filter."
+          },
+          delete: {
+            title: "Delete issue",
+            desc: "Open the confirmation to delete this issue across apps.",
+            hint: "Review the issue ID in the confirmation."
+          },
+          priority: {
+            title: "Issue Priority",
+            desc: "Indicates resolution urgency across Navisworks, Revit, and the Web Portal.",
+            hint: "Filter by priority in the left sidebar."
+          },
+          lock: {
+            title: "Lock detail sidebar",
+            desc: "Keep the right detail panel docked open.",
+            hint: "Click again to unlock and allow closing."
+          },
+          unlock: {
+            title: "Unlock detail sidebar",
+            desc: "The right panel is docked open — unlock it before closing.",
+            hint: "Click again to unlock and allow closing."
+          },
+          close: {
+            title: "Close detail sidebar",
+            desc: "Collapse the detail panel into a slim rail to widen the 3D viewport.",
+            hint: "Click any issue to open it again."
+          }
+        },
+        toastDelete: "Simulated: Confirmation dialog would open to delete ISSUE-031 across apps.",
+        toastDraft: "Switched preview state to: Draft",
+        toastPublished: "Switched preview state to: Published"
+      }
+    };
+
+    /* ------------------------------------------------------------
+       Render Helpers
+       ------------------------------------------------------------ */
+    function canPublish() {
+      return state.perms === "both";
+    }
+    function canDelete() {
+      return state.perms === "both" || state.perms === "deleteOnly";
+    }
+
+    function renderPanelHeader(t) {
+      var lockTipKey = state.locked ? "unlock" : "lock";
+      var lockLabel = t.tips[lockTipKey].title;
+      var closeLabel = t.tips.close.title;
+      return (
+        '<div class="panel-header-left">' +
+          ICONS.mapPin +
+          '<span>' + t.panelTitle + '</span>' +
+        '</div>' +
+        '<div class="panel-header-right">' +
+          '<span class="status-pill"><span class="status-dot" aria-hidden="true"></span>Open</span>' +
+          '<button type="button" class="chrome-btn' + (state.locked ? ' is-locked' : '') + '" data-toggle-lock aria-pressed="' + state.locked + '" aria-label="' + lockLabel + '" data-tip="' + lockTipKey + '">' +
+            (state.locked ? ICONS.lock : ICONS.unlock) +
+          '</button>' +
+          '<button type="button" class="chrome-btn is-close" ' + (state.locked ? 'disabled style="opacity:.4;cursor:not-allowed"' : '') + ' aria-label="' + closeLabel + '" data-tip="close">' +
+            ICONS.x +
+          '</button>' +
+        '</div>'
+      );
+    }
+
+    function renderMetadataGrid(t) {
+      return (
+        '<div class="meta-grid">' +
+          '<div class="meta-cell"><b>Location:</b> Grid C-4 / Zone B</div>' +
+          '<div class="meta-cell"><b>Root Cause:</b> MEP Clash</div>' +
+          '<div class="meta-cell"><b>Created By:</b> Somchai K.</div>' +
+          '<div class="meta-cell"><b>Updated:</b> Nattapong · <span>' + t.dueLabel + '</span></div>' +
+        '</div>' +
+        '<div class="participants-teaser">' +
+          '<span>' + ICONS.user + ' ' + t.participantsLabel + '</span>' +
+          '<span style="font-weight:600;text-transform:none;letter-spacing:0">Nattapong P.</span>' +
+        '</div>'
+      );
+    }
+
+    function renderLeftBadges(t, includeInlinePriority) {
+      var isDraft = state.lifecycle === "draft";
+      var html = '<span class="pill-id">ISSUE-031</span>';
+      if (isDraft) {
+        html += '<span class="pill-draft">' + t.draftBadge + '</span>';
+      }
+      html +=
+        '<span class="pill-level" title="' + t.levelName + '">' +
+          ICONS.layers +
+          '<span class="pill-level-text">' + t.levelName + '</span>' +
+        '</span>';
+      if (includeInlinePriority) {
+        html +=
+          '<span class="prio-pill has-tip prio-' + state.priority + '" tabindex="0" data-tip="priority">' +
+            '<span class="prio-dot" aria-hidden="true"></span>' +
+            '<span>' + state.priority + '</span>' +
+          '</span>';
+      }
+      return html;
+    }
+
+    function renderTopRightActions(t, useShortLabel) {
+      var showPub = canPublish();
+      var showDel = canDelete();
+      if (!showPub && !showDel) return "";
+
+      var isDraft = state.lifecycle === "draft";
+      var pubTipKey = isDraft ? "publish" : "setDraft";
+      var pubLabel = isDraft ? t.publishLabel : t.setDraftLabel;
+      var pubShort = isDraft ? t.publishShort : t.setDraftShort;
+      var pubClass = isDraft ? "is-publish" : "is-set-draft";
+      var pubIcon = isDraft ? ICONS.send : ICONS.pencil;
+
+      var html = '<div class="top-actions">';
+      if (showPub) {
+        html +=
+          '<button type="button" class="act-btn ' + (useShortLabel ? 'with-label ' : 'icon-only ') + pubClass + '" ' +
+            'data-action="toggle-publish" aria-label="' + pubLabel + '" data-tip="' + pubTipKey + '">' +
+            pubIcon +
+            (useShortLabel ? '<span>' + pubShort + '</span>' : '') +
+          '</button>';
+      }
+      if (showPub && showDel) {
+        html += '<span class="act-divider" aria-hidden="true"></span>';
+      }
+      if (showDel) {
+        html +=
+          '<button type="button" class="act-btn icon-only is-delete" ' +
+            'data-action="delete-issue" aria-label="' + t.deleteLabel + '" data-tip="delete">' +
+            ICONS.trash2 +
+          '</button>';
+      }
+      html += '</div>';
+      return html;
+    }
+
+    function renderBeforeCard(t) {
+      var isDraft = state.lifecycle === "draft";
+      var showPub = canPublish();
+      var showDel = canDelete();
+      var pubLabel = isDraft ? t.publishLabel : t.setDraftLabel;
+      var pubTipKey = isDraft ? "publish" : "setDraft";
+      var pubIcon = isDraft ? ICONS.send : ICONS.pencil;
+
+      var row3 = "";
+      if (showPub || showDel) {
+        row3 = '<div class="row3-before">';
+        if (showPub) {
+          row3 +=
+            '<button type="button" class="btn-row3 pub" data-action="toggle-publish" data-tip="' + pubTipKey + '">' +
+              pubIcon + '<span>' + pubLabel + '</span>' +
+            '</button>';
+        }
+        if (showDel) {
+          row3 +=
+            '<button type="button" class="btn-row3 del" data-action="delete-issue" data-tip="delete">' +
+              ICONS.trash2 + '<span>' + t.deleteLabel + '</span>' +
+            '</button>';
+        }
+        row3 += '</div>';
+      }
+
+      return (
+        '<div>' +
+          '<div class="row1-before">' +
+            '<div class="row1-before-left">' + renderLeftBadges(t, false) + '</div>' +
+            '<span class="prio-pill has-tip prio-' + state.priority + '" tabindex="0" data-tip="priority">' +
+              '<span>' + state.priority + '</span>' +
+            '</span>' +
+          '</div>' +
+          '<div class="issue-title">' + t.issueTitle + '</div>' +
+          row3 +
+          renderMetadataGrid(t) +
+        '</div>'
+      );
+    }
+
+    function renderOptionACard(t) {
+      var isDraft = state.lifecycle === "draft";
+      var contextText = isDraft ? t.metaContextDraft : t.metaContextPublished;
+      return (
+        '<div>' +
+          '<div class="row1-compact">' +
+            '<div class="row1-left-wrap" id="optALeftWrap">' + renderLeftBadges(t, false) + '</div>' +
+            renderTopRightActions(t, false) +
+          '</div>' +
+          '<div class="issue-title">' + t.issueTitle + '</div>' +
+          '<div class="prio-summary-strip">' +
+            '<span class="prio-pill has-tip prio-' + state.priority + '" tabindex="0" data-tip="priority">' +
+              ICONS.flag +
+              '<span>' + t.priorityPrefix + ' ' + state.priority + '</span>' +
+            '</span>' +
+            '<span class="meta-hint-pill">' + ICONS.clock + '<span>' + contextText + '</span></span>' +
+          '</div>' +
+          renderMetadataGrid(t) +
+        '</div>'
+      );
+    }
+
+    function renderOptionBCard(t) {
+      return (
+        '<div>' +
+          '<div class="row1-compact">' +
+            '<div class="row1-left-wrap" id="optBLeftWrap">' + renderLeftBadges(t, true) + '</div>' +
+            renderTopRightActions(t, true) +
+          '</div>' +
+          '<div class="issue-title">' + t.issueTitle + '</div>' +
+          renderMetadataGrid(t) +
+        '</div>'
+      );
+    }
+
+    function renderTooltipRefGrid() {
+      var pairs = [
+        { key: "setDraft", labelEn: "Action 1 · Published State", labelTh: "ปุ่มที่ 1 · สถานะเผยแพร่แล้ว" },
+        { key: "publish", labelEn: "Action 1 · Draft State", labelTh: "ปุ่มที่ 1 · สถานะฉบับร่าง" },
+        { key: "delete", labelEn: "Action 2 · Delete Issue", labelTh: "ปุ่มที่ 2 · ลบประเด็น" },
+        { key: "priority", labelEn: "Relocated Priority Pill", labelTh: "ป้ายระดับความสำคัญที่ย้ายตำแหน่ง" }
+      ];
+
+      var html = "";
+      pairs.forEach(function (p) {
+        var thTip = COPY.th.tips[p.key];
+        var enTip = COPY.en.tips[p.key];
+        html +=
+          '<div class="tooltip-pair-card">' +
+            '<div class="tooltip-pair-label">' +
+              '<span>' + (state.lang === "th" ? p.labelTh : p.labelEn) + '</span>' +
+            '</div>' +
+            '<div class="tooltip-static">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:2px">' +
+                '<div class="rt-title">' + thTip.title + '</div>' +
+                '<span class="lang-badge">TH</span>' +
+              '</div>' +
+              '<div class="rt-desc">' + thTip.desc + '</div>' +
+              '<div class="rt-hint">' + ICONS.lightbulb + '<span>' + thTip.hint + '</span></div>' +
+            '</div>' +
+            '<div class="tooltip-static">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:2px">' +
+                '<div class="rt-title">' + enTip.title + '</div>' +
+                '<span class="lang-badge">EN</span>' +
+              '</div>' +
+              '<div class="rt-desc">' + enTip.desc + '</div>' +
+              '<div class="rt-hint">' + ICONS.lightbulb + '<span>' + enTip.hint + '</span></div>' +
+            '</div>' +
+          '</div>';
+      });
+      document.getElementById("tooltipRefGrid").innerHTML = html;
+    }
+
+    function updateTelemetry(cardEl, bodyEl, teleEl, wrapEl, isBefore) {
+      var innerW = bodyEl.clientWidth - 24;
+      var overflow = bodyEl.scrollWidth > bodyEl.clientWidth;
+      var wrapLines = 1;
+      if (wrapEl && wrapEl.children.length > 0) {
+        var firstTop = wrapEl.children[0].getBoundingClientRect().top;
+        for (var i = 1; i < wrapEl.children.length; i++) {
+          if (Math.abs(wrapEl.children[i].getBoundingClientRect().top - firstTop) > 8) {
+            wrapLines = 2;
+            break;
+          }
+        }
+      }
+
+      var statusHtml = overflow
+        ? '<span class="telemetry-warn">Overflow detected</span>'
+        : '<span class="telemetry-ok">' + ICONS.check + '<span>' + (state.lang === "th" ? "ไม่ล้นขอบ (0px)" : "No overflow (0px)") + '</span></span>';
+
+      var rowInfo;
+      if (isBefore) {
+        rowInfo = state.lang === "th" ? "3 แถว (+ปุ่มแถว 3)" : "3 rows (+Row 3 actions)";
+      } else if (wrapLines === 1) {
+        rowInfo = state.lang === "th" ? "Row 1: 1 บรรทัด" : "Row 1: Single line";
+      } else {
+        rowInfo = state.lang === "th" ? "Row 1: Wrap 2 บรรทัด (ไม่ล้น)" : "Row 1: Clean 2-line wrap";
+      }
+
+      teleEl.innerHTML =
+        statusHtml +
+        '<span class="telemetry-dim">' + rowInfo + ' · ' + innerW + 'px inner</span>';
+    }
+
+    function renderAll() {
+      var t = COPY[state.lang];
+      document.documentElement.lang = state.lang;
+
+      // Update static i18n text
+      document.querySelectorAll("[data-i18n]").forEach(function (el) {
+        var k = el.getAttribute("data-i18n");
+        if (t[k] !== undefined) el.textContent = t[k];
+      });
+
+      // Update control pressed states
+      document.querySelectorAll('[data-ctrl="lang"]').forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b.getAttribute("data-val") === state.lang));
+      });
+      document.querySelectorAll('[data-ctrl="state"]').forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b.getAttribute("data-val") === state.lifecycle));
+      });
+      document.querySelectorAll('[data-ctrl="priority"]').forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b.getAttribute("data-val") === state.priority));
+      });
+      document.querySelectorAll('[data-ctrl="perms"]').forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b.getAttribute("data-val") === state.perms));
+      });
+      document.querySelectorAll('[data-ctrl="width"]').forEach(function (b) {
+        b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-val")) === state.width));
+      });
+
+      // Apply drawer width to Option A & Option B
+      var cardA = document.getElementById("cardOptionA");
+      var cardB = document.getElementById("cardOptionB");
+      cardA.classList.toggle("is-360", state.width === 360);
+      cardB.classList.toggle("is-360", state.width === 360);
+      document.querySelectorAll("[data-width-badge]").forEach(function (el) {
+        el.textContent = state.width + "px";
+      });
+
+      // Render panel headers
+      var headerHtml = renderPanelHeader(t);
+      document.querySelectorAll("[data-panel-header]").forEach(function (el) {
+        el.innerHTML = headerHtml;
+      });
+
+      // Render card bodies
+      var bodyBefore = document.getElementById("bodyBefore");
+      var bodyA = document.getElementById("bodyOptionA");
+      var bodyB = document.getElementById("bodyOptionB");
+      bodyBefore.innerHTML = renderBeforeCard(t);
+      bodyA.innerHTML = renderOptionACard(t);
+      bodyB.innerHTML = renderOptionBCard(t);
+
+      // Render tooltip reference strip & notes
+      renderTooltipRefGrid();
+      document.getElementById("notesList").innerHTML = t.notes.map(function (item) {
+        return "<li>" + item.replace(/\{level\}/g, state.priority) + "</li>";
+      }).join("");
+
+      // Measure live layout telemetry after DOM paint
+      requestAnimationFrame(function () {
+        updateTelemetry(document.getElementById("cardBefore"), bodyBefore, document.getElementById("teleBefore"), null, true);
+        updateTelemetry(cardA, bodyA, document.getElementById("teleOptionA"), document.getElementById("optALeftWrap"), false);
+        updateTelemetry(cardB, bodyB, document.getElementById("teleOptionB"), document.getElementById("optBLeftWrap"), false);
+      });
+    }
+
+    /* ------------------------------------------------------------
+       Floating Frosted-Glass <RichTooltip /> Positioning
+       ------------------------------------------------------------ */
+    var ft = document.getElementById("floatingTooltip");
+    var ftTitle = document.getElementById("ftTitle");
+    var ftDesc = document.getElementById("ftDesc");
+    var ftHintText = document.getElementById("ftHintText");
+    var tipTimer = null;
+    var activeTipTrigger = null;
+
+    function hideTooltip() {
+      if (tipTimer) {
+        clearTimeout(tipTimer);
+        tipTimer = null;
+      }
+      activeTipTrigger = null;
+      ft.classList.remove("is-open");
+      ft.setAttribute("aria-hidden", "true");
+    }
+
+    function positionTooltip(trigger) {
+      var rect = trigger.getBoundingClientRect();
+      var tipW = 256;
+      var gap = 8;
+
+      ft.style.top = "-9999px";
+      ft.style.left = "-9999px";
+      ft.classList.add("is-open");
+      var tipH = ft.offsetHeight || 86;
+
+      // Prefer aligning right edge with trigger when near right side of drawer, else left-align
+      var left = rect.right - tipW;
+      if (left < 12) left = rect.left;
+      if (left + tipW > window.innerWidth - 12) left = window.innerWidth - tipW - 12;
+
+      var top = rect.bottom + gap;
+      if (top + tipH > window.innerHeight - 12) {
+        top = rect.top - tipH - gap;
+      }
+      if (top < 12) top = 12;
+
+      ft.style.left = Math.round(left) + "px";
+      ft.style.top = Math.round(top) + "px";
+      ft.setAttribute("aria-hidden", "false");
+    }
+
+    function showTooltipFor(trigger, immediate) {
+      var key = trigger.getAttribute("data-tip");
+      if (!key) return;
+      var tip = COPY[state.lang].tips[key];
+      if (!tip) return;
+
+      if (tipTimer) clearTimeout(tipTimer);
+      activeTipTrigger = trigger;
+
+      var renderTip = function () {
+        if (activeTipTrigger !== trigger) return;
+        ftTitle.textContent = tip.title;
+        ftDesc.textContent = tip.desc;
+        ftHintText.textContent = tip.hint;
+        positionTooltip(trigger);
+      };
+
+      if (immediate) renderTip();
+      else tipTimer = setTimeout(renderTip, 90);
+    }
+
+    document.addEventListener("mouseover", function (e) {
+      var trigger = e.target.closest("[data-tip]");
+      if (!trigger) {
+        if (activeTipTrigger) hideTooltip();
+        return;
+      }
+      if (trigger !== activeTipTrigger) showTooltipFor(trigger, false);
+    });
+
+    document.addEventListener("mouseout", function (e) {
+      if (!activeTipTrigger) return;
+      var rel = e.relatedTarget;
+      if (!rel || !activeTipTrigger.contains(rel)) {
+        var nextTrigger = rel && rel.closest ? rel.closest("[data-tip]") : null;
+        if (!nextTrigger) hideTooltip();
+      }
+    });
+
+    document.addEventListener("focusin", function (e) {
+      var trigger = e.target.closest("[data-tip]");
+      if (trigger) showTooltipFor(trigger, true);
+    });
+
+    document.addEventListener("focusout", function () {
+      hideTooltip();
+    });
+
+    window.addEventListener("scroll", hideTooltip, true);
+    window.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") hideTooltip();
+    });
+
+    /* ------------------------------------------------------------
+       Toast Feedback & Control Handlers
+       ------------------------------------------------------------ */
+    var toastTimer = null;
+    function showToast(msg) {
+      var el = document.getElementById("toastBanner");
+      el.innerHTML = ICONS.lightbulb + '<span>' + msg + '</span>';
+      el.classList.add("is-visible");
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () {
+        el.classList.remove("is-visible");
+      }, 2400);
+    }
+
+    document.addEventListener("click", function (e) {
+      var ctrlBtn = e.target.closest("[data-ctrl]");
+      if (ctrlBtn) {
+        hideTooltip();
+        var ctrl = ctrlBtn.getAttribute("data-ctrl");
+        var val = ctrlBtn.getAttribute("data-val");
+        if (ctrl === "width") state.width = Number(val);
+        else state[ctrl] = val;
+        renderAll();
+        return;
+      }
+
+      var lockBtn = e.target.closest("[data-toggle-lock]");
+      if (lockBtn) {
+        hideTooltip();
+        state.locked = !state.locked;
+        renderAll();
+        return;
+      }
+
+      var actionBtn = e.target.closest("[data-action]");
+      if (actionBtn) {
+        hideTooltip();
+        var action = actionBtn.getAttribute("data-action");
+        var t = COPY[state.lang];
+        if (action === "toggle-publish") {
+          state.lifecycle = state.lifecycle === "published" ? "draft" : "published";
+          renderAll();
+          showToast(state.lifecycle === "draft" ? t.toastDraft : t.toastPublished);
+        } else if (action === "delete-issue") {
+          showToast(t.toastDelete);
+        }
+      }
+    });
+
+    window.addEventListener("resize", function () {
+      var bodyBefore = document.getElementById("bodyBefore");
+      var cardA = document.getElementById("cardOptionA");
+      var bodyA = document.getElementById("bodyOptionA");
+      var cardB = document.getElementById("cardOptionB");
+      var bodyB = document.getElementById("bodyOptionB");
+      updateTelemetry(document.getElementById("cardBefore"), bodyBefore, document.getElementById("teleBefore"), null, true);
+      updateTelemetry(cardA, bodyA, document.getElementById("teleOptionA"), document.getElementById("optALeftWrap"), false);
+      updateTelemetry(cardB, bodyB, document.getElementById("teleOptionB"), document.getElementById("optBLeftWrap"), false);
+    });
+
+    renderAll();
+  })();
+</script>
+</body>
+</html>

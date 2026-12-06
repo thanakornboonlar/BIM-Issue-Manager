@@ -8069,3 +8069,65 @@ test("team_directory.json AutoAssignRules round-trip through exporter, parser an
   assert.equal(desktop.summary.clashAutoAssignRules[0].defaultPriority, "Critical");
   assert.equal(dedup.matchClashAutoAssignRule("ST VS AR level 3", desktop.summary.clashAutoAssignRules)?.assignee, "Somchai");
 });
+
+test("getPriorityTheme returns dotClass and badgeClass with Normal fallback", () => {
+  const statusTheme = loadTsModule("src/lib/status-theme.ts", { "./types": {} });
+  assert.deepEqual(statusTheme.getPriorityTheme("Critical"), statusTheme.ISSUE_PRIORITY_THEME.Critical);
+  assert.deepEqual(statusTheme.getPriorityTheme("High"), statusTheme.ISSUE_PRIORITY_THEME.High);
+  assert.deepEqual(statusTheme.getPriorityTheme("Normal"), statusTheme.ISSUE_PRIORITY_THEME.Normal);
+  assert.deepEqual(statusTheme.getPriorityTheme("Low"), statusTheme.ISSUE_PRIORITY_THEME.Low);
+  assert.equal(statusTheme.getPriorityTheme("Critical").dotClass, "bg-bim-danger");
+  assert.equal(statusTheme.getPriorityTheme("High").dotClass, "bg-bim-warn");
+  assert.equal(statusTheme.getPriorityTheme("Normal").dotClass, "bg-bim-ink3");
+  assert.equal(statusTheme.getPriorityTheme("Low").dotClass, "bg-slate-400");
+  assert.deepEqual(statusTheme.getPriorityTheme(undefined), statusTheme.ISSUE_PRIORITY_THEME.Normal);
+  assert.deepEqual(statusTheme.getPriorityTheme(null), statusTheme.ISSUE_PRIORITY_THEME.Normal);
+  assert.deepEqual(statusTheme.getPriorityTheme("Unknown"), statusTheme.ISSUE_PRIORITY_THEME.Normal);
+});
+
+test("parseClashDescription parses Navisworks clash summary and returns null for plain text", () => {
+  const issueDesc = loadTsModule("src/lib/issue-description.ts");
+  const sample = "Clash Test: CT16_ARC_Wall vs MEP_Conduit (ท่อ ชนกับ ผนัง) Location: C.F-C.1 : ระดับฐานราก Penetration: 24.0 mm Side A: Default Wall · Walls · ITG_T5C_AR_ALL_V26.nwc · #9931331 Side B: Conduit without Fittings · Conduits · ITG_T5C_EE_ALL_V26.nwc · #1684603";
+  const parsed = issueDesc.parseClashDescription(sample);
+  assert.ok(parsed);
+  assert.equal(parsed.testName, "CT16_ARC_Wall vs MEP_Conduit");
+  assert.equal(parsed.location, "C.F-C.1 : ระดับฐานราก");
+  assert.equal(parsed.penetration, "24.0 mm");
+  assert.equal(parsed.sideA, "Default Wall · Walls · ITG_T5C_AR_ALL_V26.nwc · #9931331");
+  assert.equal(parsed.sideB, "Conduit without Fittings · Conduits · ITG_T5C_EE_ALL_V26.nwc · #1684603");
+
+  assert.equal(issueDesc.parseClashDescription("ท่อเดินชนผนังบริเวณ Grid C.F-C.1"), null);
+  assert.equal(issueDesc.parseClashDescription("Clash Test: note without metrics"), null);
+  assert.equal(issueDesc.parseClashDescription(""), null);
+  assert.equal(issueDesc.isLongPlainDescription("Short note"), false);
+  assert.equal(issueDesc.isLongPlainDescription("Line 1\nLine 2\nLine 3"), true);
+});
+
+test("formatSectionBoxToolbarSuffix handles building mode, offsets, and bilingual labels", () => {
+  const sec = loadTsModule("src/lib/section-box-utils.ts");
+  assert.equal(sec.SECTION_BOX_BUILDING_MARGIN_M, 0.5);
+  assert.equal(sec.formatSectionBoxToolbarSuffix("off", false, true), "");
+  assert.equal(sec.formatSectionBoxToolbarSuffix("building", false, true), ": ทั้งอาคาร");
+  assert.equal(sec.formatSectionBoxToolbarSuffix("building", false, false), ": Building");
+  assert.equal(sec.formatSectionBoxToolbarSuffix("building", true, true), ": Custom");
+  assert.equal(sec.formatSectionBoxToolbarSuffix("3m", false, true), ": ±3m");
+  assert.equal(sec.formatSectionBoxToolbarSuffix("fit", false, false), ": Fit");
+});
+
+test("formatCompactModelLabels trims shared prefix and suffix segments across sibling models", () => {
+  const pill = loadTsModule("src/lib/model-pill-label.ts");
+  assert.deepEqual(
+    pill.formatCompactModelLabels([
+      "ITG-T5C-EE-ALL-V26",
+      "ITG-T5C-SN-ALL-V26",
+      "ITG-T5C-AR-ALL-V26",
+      "ITG-T5C-ST-ALL-V26",
+    ]),
+    ["EE", "SN", "AR", "ST"]
+  );
+  assert.deepEqual(pill.formatCompactModelLabels(["ITG-T5C-EE-ALL-V26"]), ["ITG-T5C-EE-ALL-V26"]);
+  assert.deepEqual(
+    pill.formatCompactModelLabels(["BuildingA_MEP", "BuildingB_ARC"]),
+    ["BuildingA_MEP", "BuildingB_ARC"]
+  );
+});

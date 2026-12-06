@@ -8,6 +8,8 @@ export interface SplitButtonItem {
   value: string;
   label: string;
   icon?: React.ReactNode;
+  dividerBefore?: boolean;
+  tooltip?: { title: string; description: string; hint: string };
 }
 
 interface SplitButtonProps {
@@ -92,32 +94,36 @@ export function SplitButton({
       </RichTooltip>
 
       {open && (
-        <div className="absolute left-0 top-9 z-40 w-52 overflow-hidden rounded-lg border border-bim-lineStrong bg-white/95 p-1 text-xs shadow-xl backdrop-blur-md">
+        <div className="absolute left-0 top-9 z-40 w-56 overflow-hidden rounded-lg border border-bim-lineStrong bg-white/95 p-1 text-xs shadow-xl backdrop-blur-md">
           {items.map((item) => {
             const isSelected = selectedValue === item.value;
+            const tipTitle = item.tooltip?.title ?? item.label;
+            const tipDesc = item.tooltip?.description ?? (isTH ? "ใช้โหมดนี้กับเครื่องมือปัจจุบัน" : "Apply this mode to the current tool.");
+            const tipHint = item.tooltip?.hint ?? (isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused.");
             return (
-              <RichTooltip layout="contents" key={item.value} title={item.label}
-                description={isTH ? "ใช้โหมดนี้กับเครื่องมือปัจจุบัน" : "Apply this mode to the current tool."}
-                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectItem(item.value);
-                    setOpen(false);
-                  }}
-                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left font-semibold transition-colors ${
-                    isSelected
-                      ? "bg-bim-brandSoft text-bim-brandDark"
-                      : "text-bim-ink hover:bg-bim-surfaceAlt"
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1.5 truncate">
-                    {item.icon}
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {isSelected && <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />}
-                </button>
-              </RichTooltip>
+              <React.Fragment key={item.value}>
+                {item.dividerBefore && <div className="my-1 h-px bg-bim-line" />}
+                <RichTooltip layout="contents" title={tipTitle} description={tipDesc} hint={tipHint}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectItem(item.value);
+                      setOpen(false);
+                    }}
+                    className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left font-semibold transition-colors ${
+                      isSelected
+                        ? "bg-bim-brandSoft text-bim-brandDark"
+                        : "text-bim-ink hover:bg-bim-surfaceAlt"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5 truncate">
+                      {item.icon}
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {isSelected && <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />}
+                  </button>
+                </RichTooltip>
+              </React.Fragment>
             );
           })}
           {offLabel && onOffClick && (

@@ -302,3 +302,19 @@ export function getSectionBoxFaceSignedOffsetFromBaseCenter(
       return roundOffset(baseMidZ - activeBox.min.z);
   }
 }
+
+export type SectionBoxMode = "off" | "1.5m" | "3m" | "5m" | "fit" | "building" | "pose";
+
+export const SECTION_BOX_BUILDING_MARGIN_M = 0.5;
+
+export function formatSectionBoxToolbarSuffix(
+  mode: SectionBoxMode,
+  hasOffsets: boolean,
+  isTH: boolean
+): string {
+  if (mode === "off") return "";
+  if (mode === "pose" || hasOffsets) return ": Custom";
+  if (mode === "fit") return ": Fit";
+  if (mode === "building") return isTH ? ": ทั้งอาคาร" : ": Building";
+  return `: ±${mode}`;
+}

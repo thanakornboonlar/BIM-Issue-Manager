@@ -13,11 +13,12 @@ import { issueMediaSource } from "@/lib/issue-media-client";
 import { IssueMediaImage } from "@/components/ui/IssueMediaImage";
 import {
   ArrowDown, ArrowUp,
-  Check, ChevronLeft,
-  ChevronRight, RotateCcw, X, Clock, Eye, Layers, MapPin, Pencil, Plus, Target, User, UserPlus, Users, AlertTriangle, Camera, Lock, ShieldCheck,
+  Check, ChevronDown, ChevronLeft,
+  ChevronRight, ChevronUp, RotateCcw, X, Clock, Eye, Layers, MapPin, Pencil, Plus, Target, User, UserPlus, Users, AlertTriangle, Camera, Lock, ShieldCheck,
   PanelLeftClose, PanelLeftOpen, PanelRightOpen, Send, Trash2, Unlock
 } from "lucide-react";
-import { getStatusBadgeClass, ISSUE_STATUS_THEME } from "@/lib/status-theme";
+import { getPriorityTheme, getStatusBadgeClass, ISSUE_STATUS_THEME } from "@/lib/status-theme";
+import { isLongPlainDescription, parseClashDescription } from "@/lib/issue-description";
 import { CompactStatusFilter } from "@/components/ui/CompactStatusFilter";
 import { IssueCardContextMenu } from "@/components/ui/IssueCardContextMenu";
 import { OutlinedSelect } from "@/components/ui/OutlinedSelect";
@@ -172,6 +173,10 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   const deleteDialogTitle = useId();
   const deleteDialogDescription = useId();
   const [issueToDelete, setIssueToDelete] = useState<BimIssueModel | null>(null);
+  const [descExpanded, setDescExpanded] = useState(false);
+  useEffect(() => {
+    setDescExpanded(false);
+  }, [selectedIssue?.id]);
   useEffect(() => {
     if (!isActive) deleteDialog.current?.close();
   }, [isActive]);
@@ -181,6 +186,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     ? (isTH ? "เผยแพร่" : "Publish")
     : (isTH ? "เปลี่ยนเป็นฉบับร่าง" : "Set as draft");
   const issueActionClass = "inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:cursor-not-allowed disabled:opacity-50";
+  const issueIconActionClass = "inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:cursor-not-allowed disabled:opacity-50";
   const api=useRef<ClashViewportApi|null>(null);
   const [clashOpen,setClashOpen]=useState(false),[testId,setTestId]=useState("");
   const [highlight,setHighlight]=useState<ClashHighlight|null>(null);
@@ -1071,57 +1077,184 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             ) : selectedIssue ? (
               <>
                 <div>
-                  <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5">
-                      <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-bim-brandDark">
+                  <div className="mb-1 flex items-start justify-between gap-1.5">
+                    <div className="flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                      <span className="shrink-0 rounded-full bg-bim-brandSoft px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-bim-brandDark">
                         {selectedIssue.displayId}
                       </span>
                       {selectedIssue.isPublished === false && (
-                        <span className="rounded-full bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-bold text-bim-ink2">{draftLabel}</span>
+                        <span className="shrink-0 rounded-full border border-bim-line bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-bold text-bim-ink2">{draftLabel}</span>
                       )}
                       {selectedIssue.level && (
-                        <span className="rounded-full bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-bold text-bim-ink2">
-                          <Layers size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {selectedIssue.level}
+                        <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-bold text-bim-ink2">
+                          <Layers size={13} strokeWidth={1.85} className="shrink-0" aria-hidden />
+                          <span className="truncate">{selectedIssue.level}</span>
                         </span>
                       )}
+                      <RichTooltip
+                        layout="contents"
+                        title={isTH ? "ระดับความสำคัญของประเด็น" : "Issue Priority"}
+                        description={isTH ? "ใช้จัดลำดับความเร่งด่วนในการแก้ไขข้าม Navisworks, Revit และ Web Portal" : "Indicates resolution urgency across Navisworks, Revit, and the Web Portal."}
+                        hint={isTH ? "สามารถกรองตามความสำคัญได้ที่แถบด้านซ้าย" : "Filter by priority in the left sidebar."}
+                      >
+                        <span
+                          tabIndex={0}
+                          className={`inline-flex shrink-0 cursor-help items-center gap-1 rounded-full px-2 py-0.5 text-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${getPriorityTheme(selectedIssue.priority).badgeClass}`}
+                        >
+                          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${getPriorityTheme(selectedIssue.priority).dotClass}`} aria-hidden />
+                          <span>{selectedIssue.priority}</span>
+                        </span>
+                      </RichTooltip>
                     </div>
-                    <span className="rounded-full bg-bim-surfaceAlt px-2 py-0.5 text-[10px] font-semibold text-bim-ink2">
-                      {selectedIssue.priority}
-                    </span>
+                    {(canToggleIssuePublish(selectedIssue) || canDeleteIssue(selectedIssue)) && (
+                      <div className="flex shrink-0 items-center gap-1" aria-busy={lifecycleBusy}>
+                        {canToggleIssuePublish(selectedIssue) && (
+                          <RichTooltip
+                            layout="contents"
+                            align="right"
+                            title={togglePublicationLabel}
+                            description={isTH ? "ซิงก์การเปลี่ยนสถานะการเผยแพร่ไปยัง Cloud" : "Sync this publication change to the cloud."}
+                            hint={isTH ? "รายการจะแสดงตามตัวกรองการเผยแพร่" : "The issue list follows the publication filter."}
+                          >
+                            <button
+                              type="button"
+                              disabled={lifecycleBusy}
+                              aria-label={togglePublicationLabel}
+                              onClick={() => void handleToggleIssuePublish(selectedIssue.id)}
+                              className={`${issueIconActionClass} ${
+                                selectedIssue.isPublished === false
+                                  ? "border-bim-brand/40 bg-bim-brandSoft text-bim-brandDark hover:border-bim-brand hover:bg-bim-brand hover:text-white"
+                                  : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-warn/60 hover:bg-bim-warnSoft hover:text-bim-warn"
+                              }`}
+                            >
+                              {selectedIssue.isPublished === false
+                                ? <Send size={14} strokeWidth={1.85} aria-hidden />
+                                : <Pencil size={14} strokeWidth={1.85} aria-hidden />}
+                            </button>
+                          </RichTooltip>
+                        )}
+                        {canToggleIssuePublish(selectedIssue) && canDeleteIssue(selectedIssue) && (
+                          <span className="h-4 w-px shrink-0 bg-bim-line" aria-hidden />
+                        )}
+                        {canDeleteIssue(selectedIssue) && (
+                          <RichTooltip
+                            layout="contents"
+                            align="right"
+                            title={deleteLabel}
+                            description={isTH ? "เปิดหน้าต่างยืนยันการลบประเด็นข้ามระบบ" : "Open the confirmation to delete this issue across apps."}
+                            hint={isTH ? "ตรวจสอบรหัสประเด็นในหน้าต่างยืนยัน" : "Review the issue ID in the confirmation."}
+                          >
+                            <button
+                              type="button"
+                              disabled={lifecycleBusy}
+                              aria-label={deleteLabel}
+                              onClick={() => {
+                                setIssueToDelete(selectedIssue);
+                                deleteDialog.current?.showModal();
+                              }}
+                              className={`${issueIconActionClass} border-bim-lineStrong bg-bim-surface text-bim-ink3 hover:border-bim-danger/50 hover:bg-bim-dangerSoft hover:text-bim-danger`}
+                            >
+                              <Trash2 size={14} strokeWidth={1.85} aria-hidden />
+                            </button>
+                          </RichTooltip>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="text-sm font-bold text-bim-ink">{selectedIssue.title}</div>
-                  {(canToggleIssuePublish(selectedIssue) || canDeleteIssue(selectedIssue)) && (
-                    <div className="mt-2 flex flex-wrap gap-1.5" aria-busy={lifecycleBusy}>
-                      {canToggleIssuePublish(selectedIssue) && (
-                        <RichTooltip layout="contents" title={togglePublicationLabel}
-                          description={isTH ? "ซิงก์การเปลี่ยนสถานะการเผยแพร่ไปยัง Cloud" : "Sync this publication change to the cloud."}
-                          hint={isTH ? "รายการจะแสดงตามตัวกรองการเผยแพร่" : "The issue list follows the publication filter."}>
-                          <button type="button" disabled={lifecycleBusy} onClick={() => void handleToggleIssuePublish(selectedIssue.id)}
-                            className={`${issueActionClass} border-bim-lineStrong text-bim-ink2 hover:border-bim-brand hover:text-bim-brand`}>
-                            {selectedIssue.isPublished === false ? <Send size={14} aria-hidden /> : <Pencil size={14} aria-hidden />}
-                            {togglePublicationLabel}
-                          </button>
-                        </RichTooltip>
-                      )}
-                      {canDeleteIssue(selectedIssue) && (
-                        <RichTooltip layout="contents" title={deleteLabel}
-                          description={isTH ? "เปิดหน้าต่างยืนยันการลบประเด็นข้ามระบบ" : "Open the confirmation to delete this issue across apps."}
-                          hint={isTH ? "ตรวจสอบรหัสประเด็นในหน้าต่างยืนยัน" : "Review the issue ID in the confirmation."}>
-                          <button type="button" disabled={lifecycleBusy} onClick={() => {
-                            setIssueToDelete(selectedIssue);
-                            deleteDialog.current?.showModal();
-                          }} className={`${issueActionClass} border-bim-lineStrong text-bim-ink2 hover:border-bim-danger hover:bg-bim-dangerSoft hover:text-bim-danger`}>
-                            <Trash2 size={14} aria-hidden /> {deleteLabel}
-                          </button>
-                        </RichTooltip>
-                      )}
-                    </div>
-                  )}
-                  {selectedIssue.description && (
-                    <div className="mt-1 rounded bg-bim-surfaceAlt px-2 py-1.5 text-[11px] text-bim-ink2">
-                      {selectedIssue.description}
-                    </div>
-                  )}
+                  {selectedIssue.description && (() => {
+                    const clashDesc = parseClashDescription(selectedIssue.description);
+                    if (clashDesc) {
+                      return (
+                        <div className="mt-1.5 rounded-md border border-bim-line bg-bim-canvas px-2 py-1.5 text-[11px] text-bim-ink2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                              {clashDesc.penetration && (
+                                <span className="shrink-0 rounded bg-bim-dangerSoft px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-bim-danger">
+                                  {clashDesc.penetration}
+                                </span>
+                              )}
+                              <span className="truncate font-medium text-bim-ink2" title={clashDesc.testName}>
+                                {clashDesc.testName}
+                              </span>
+                            </div>
+                            <RichTooltip
+                              layout="contents"
+                              align="right"
+                              title={descExpanded ? (isTH ? "ย่อรายละเอียด Clash" : "Collapse clash details") : (isTH ? "ดูรายละเอียด Clash" : "Expand clash details")}
+                              description={descExpanded
+                                ? (isTH ? "ซ่อนข้อมูล Side A และ Side B เพื่อประหยัดพื้นที่" : "Hide Side A and Side B details to keep the header compact.")
+                                : (isTH ? "แสดงข้อมูล Side A, Side B และตำแหน่งอ้างอิง" : "Show Side A, Side B, and reference details.")}
+                              hint={isTH ? "คลิกเพื่อสลับการแสดงผล" : "Click to toggle."}
+                            >
+                              <button
+                                type="button"
+                                aria-expanded={descExpanded}
+                                onClick={() => setDescExpanded((prev) => !prev)}
+                                className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-[11px] font-semibold text-bim-brand hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                              >
+                                <span>{descExpanded ? (isTH ? "ย่อ" : "Less") : (isTH ? "รายละเอียด" : "Details")}</span>
+                                {descExpanded ? <ChevronUp size={13} strokeWidth={2} aria-hidden /> : <ChevronDown size={13} strokeWidth={2} aria-hidden />}
+                              </button>
+                            </RichTooltip>
+                          </div>
+                          {descExpanded && (
+                            <div className="mt-1.5 space-y-0.5 border-t border-bim-line pt-1.5 text-[10.5px] leading-snug text-bim-ink2">
+                              {clashDesc.sideA && (
+                                <div className="break-words">
+                                  <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-bim-danger align-middle" aria-hidden />
+                                  <b className="text-bim-ink">Side A:</b> {clashDesc.sideA}
+                                </div>
+                              )}
+                              {clashDesc.sideB && (
+                                <div className="break-words">
+                                  <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-emerald-600 align-middle" aria-hidden />
+                                  <b className="text-bim-ink">Side B:</b> {clashDesc.sideB}
+                                </div>
+                              )}
+                              {clashDesc.location && (
+                                <div className="break-words">
+                                  <b className="text-bim-ink">Location:</b> {clashDesc.location}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    const isLong = isLongPlainDescription(selectedIssue.description);
+                    return (
+                      <div className="mt-1.5 rounded-md border border-bim-line bg-bim-canvas px-2 py-1.5 text-[11px] text-bim-ink2">
+                        <div className={descExpanded || !isLong ? "whitespace-pre-line leading-snug" : "line-clamp-2 whitespace-pre-line leading-snug"}>
+                          {selectedIssue.description}
+                        </div>
+                        {isLong && (
+                          <div className="mt-1 flex justify-end">
+                            <RichTooltip
+                              layout="contents"
+                              align="right"
+                              title={descExpanded ? (isTH ? "ย่อคำอธิบาย" : "Collapse description") : (isTH ? "ดูคำอธิบายทั้งหมด" : "Show full description")}
+                              description={descExpanded
+                                ? (isTH ? "ย่อข้อความกลับเหลือ 2 บรรทัด" : "Collapse text back to two lines.")
+                                : (isTH ? "ขยายข้อความคำอธิบายทั้งหมดของประเด็นนี้" : "Expand the full description text for this issue.")}
+                              hint={isTH ? "คลิกเพื่อสลับการแสดงผล" : "Click to toggle."}
+                            >
+                              <button
+                                type="button"
+                                aria-expanded={descExpanded}
+                                onClick={() => setDescExpanded((prev) => !prev)}
+                                className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] font-semibold text-bim-brand hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                              >
+                                <span>{descExpanded ? (isTH ? "ย่อ" : "Less") : (isTH ? "ดูทั้งหมด" : "More")}</span>
+                                {descExpanded ? <ChevronUp size={13} strokeWidth={2} aria-hidden /> : <ChevronDown size={13} strokeWidth={2} aria-hidden />}
+                              </button>
+                            </RichTooltip>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <div className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-1 rounded border border-bim-line bg-bim-surfaceAlt px-2 py-1.5 text-[10.5px] text-bim-ink2">
                     <div className="truncate">
                       <b>Location:</b> {selectedIssue.location || "—"}
