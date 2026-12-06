@@ -309,7 +309,7 @@ export default function TrackAViewport({
   );
   const [sectionBaseBox, setSectionBaseBox] = useState<BoxBounds3 | null>(null);
   const [sectionBoxStep, setSectionBoxStep] = useState<number>(SECTION_BOX_DEFAULT_STEP);
-  const [sectionHudCollapsed, setSectionHudCollapsed] = useState<boolean>(false);
+  const [sectionHudCollapsed, setSectionHudCollapsed] = useState<boolean>(true);
   const [showSectionHandles, setShowSectionHandles] = useState<boolean>(true);
   const [hoveredSectionFace, setHoveredSectionFace] = useState<SectionBoxFace | null>(null);
   const [draggingSectionFace, setDraggingSectionFace] = useState<SectionBoxFace | null>(null);

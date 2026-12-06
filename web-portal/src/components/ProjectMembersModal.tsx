@@ -190,13 +190,10 @@ export function ProjectMembersModal({
   const [loadingMemberProfile, setLoadingMemberProfile] = useState(false);
   const [savingMemberProfile, setSavingMemberProfile] = useState(false);
   const [drawerError, setDrawerError] = useState("");
-  const [directoryDraft, setDirectoryDraft] = useState<{
-    email: string; displayName: string; directoryRole: string; department: string; disciplineCode: string;
-  } | null>(null);
-  const [savingDirectory, setSavingDirectory] = useState(false);
-  const [directoryError, setDirectoryError] = useState(false);
+  const [editDirRole, setEditDirRole] = useState("");
+  const [editDepartment, setEditDepartment] = useState("");
+  const [editDisciplineCode, setEditDisciplineCode] = useState("");
   const roleListId = useId();
-  const directoryHeadingId = useId();
   const directoryByEmail = useMemo(() => new Map(cloudDirectory?.members.map(
     (member) => [member.email, member]
   )), [cloudDirectory]);
@@ -217,8 +214,6 @@ export function ProjectMembersModal({
 
   useEffect(() => {
     if (!isOpen) {
-      setDirectoryDraft(null);
-      setDirectoryError(false);
       setEditingMember(null);
       setPendingSuspendMember(null);
       setDrawerError("");
@@ -249,6 +244,17 @@ export function ProjectMembersModal({
 
   if (!isOpen) return null;
 
+  const canEditDirectoryForMember = (member: ProjectMemberRecord): boolean => {
+    const pst = resolveMemberPresenceState(member);
+    const anySusp = pst === "suspended_project" || pst === "suspended_global";
+    return Boolean(
+      cloudDirectory?.canEdit &&
+      onUpdateDirectoryMember &&
+      directoryByEmail.has(normalizeEmail(member.email)) &&
+      !anySusp
+    );
+  };
+
   const openMemberProfileDrawer = async (member: ProjectMemberRecord) => {
     const access = canModifyTargetMember(
       currentUser,
@@ -257,15 +263,17 @@ export function ProjectMembersModal({
       member.email,
       superAdminEmails
     );
-    if (!access.allowed) {
+    const canEditDir = canEditDirectoryForMember(member);
+    if (!access.allowed && !canEditDir) {
       setFeedbackMsg({
         kind: "err",
         text: isTH
-          ? "สิทธิ์ Super Admin อยู่เหนือ TeamAdmin — ไม่สามารถแก้ไขโปรไฟล์ของ Super Admin ได้"
+          ? "สิทธิ์ Super Admin อยู่เหนือ TeamAdmin — ไม่สามารถแก้ไขข้อมูลของ Super Admin ได้"
           : access.reason ?? "Action blocked.",
       });
       return;
     }
+    const cloudDirEntry = directoryByEmail.get(normalizeEmail(member.email));
     setEditingMember(member);
     setEditStatus(member.status);
     setEditUserId(member.userId ?? null);
@@ -277,9 +285,12 @@ export function ProjectMembersModal({
     setEditNotifPrefs(
       member.notifPrefs ? { ...member.notifPrefs } : { ...DEFAULT_USER_NOTIF_PREFS }
     );
+    setEditDirRole(cloudDirEntry?.directoryRole ?? member.directoryRole ?? "");
+    setEditDepartment(cloudDirEntry?.department ?? member.department ?? "");
+    setEditDisciplineCode(cloudDirEntry?.disciplineCode ?? member.disciplineCode ?? "");
     setDrawerError("");
 
-    if (!supabaseReady || !authAccessToken) return;
+    if (!access.allowed || !supabaseReady || !authAccessToken) return;
 
     setLoadingMemberProfile(true);
     try {
@@ -345,16 +356,17 @@ export function ProjectMembersModal({
       editingMember.email,
       superAdminEmails
     );
-    if (!access.allowed) {
+    const canEditDir = canEditDirectoryForMember(editingMember);
+    if (!access.allowed && !canEditDir) {
       setDrawerError(
         isTH
-          ? "สิทธิ์ Super Admin อยู่เหนือ TeamAdmin — ไม่สามารถแก้ไขโปรไฟล์ของ Super Admin ได้"
+          ? "สิทธิ์ Super Admin อยู่เหนือ TeamAdmin — ไม่สามารถแก้ไขข้อมูลของ Super Admin ได้"
           : access.reason ?? "Action blocked."
       );
       return;
     }
-    const cleanName = editDisplayName.trim();
-    if (!cleanName) {
+
+    if (access.allowed && !editDisplayName.trim()) {
       setDrawerError(
         isTH ? "กรุณากรอกชื่อแสดงผล (Display Name)" : "Display name is required."
       );
@@ -364,36 +376,70 @@ export function ProjectMembersModal({
     setSavingMemberProfile(true);
     setDrawerError("");
     try {
-      const input: MemberProfileUpdateInput = {
-        projectId: project.id,
-        email: editingMember.email,
-        userId: editUserId ?? editingMember.userId ?? null,
-        displayName: cleanName.slice(0, 80),
-        jobRole: editJobRole.trim().slice(0, 80),
-        company: editCompany.trim().slice(0, 120),
-        avatarTone: editAvatarTone,
-        defaultLang: editDefaultLang,
-        notifPrefs: { ...editNotifPrefs },
-      };
+      let savedName = editDisplayName.trim() || editingMember.displayName;
 
-      const result = onUpdateMemberProfile
-        ? await onUpdateMemberProfile(input)
-        : { ok: false, error: "Profile update handler is not configured." };
+      if (access.allowed) {
+        const cleanName = editDisplayName.trim();
+        const input: MemberProfileUpdateInput = {
+          projectId: project.id,
+          email: editingMember.email,
+          userId: editUserId ?? editingMember.userId ?? null,
+          displayName: cleanName.slice(0, 80),
+          jobRole: editJobRole.trim().slice(0, 80),
+          company: editCompany.trim().slice(0, 120),
+          avatarTone: editAvatarTone,
+          defaultLang: editDefaultLang,
+          notifPrefs: { ...editNotifPrefs },
+        };
 
-      if (!result.ok) {
-        setDrawerError(
-          result.error ||
-            (isTH ? "บันทึกโปรไฟล์สมาชิกไม่สำเร็จ" : "Failed to update member profile.")
-        );
-        return;
+        const result = onUpdateMemberProfile
+          ? await onUpdateMemberProfile(input)
+          : { ok: false, error: "Profile update handler is not configured." };
+
+        if (!result.ok) {
+          setDrawerError(
+            result.error ||
+              (isTH ? "บันทึกโปรไฟล์สมาชิกไม่สำเร็จ" : "Failed to update member profile.")
+          );
+          return;
+        }
+        savedName = result.profile?.displayName || input.displayName;
       }
 
-      const savedName = result.profile?.displayName || input.displayName;
+      if (canEditDir && onUpdateDirectoryMember) {
+        const prevEntry = directoryByEmail.get(normalizeEmail(editingMember.email));
+        const nextRole = editDirRole.trim();
+        const nextDept = editDepartment.trim();
+        const nextCode = editDisciplineCode.trim().toUpperCase();
+        const dirChanged =
+          !access.allowed ||
+          (prevEntry?.directoryRole ?? "") !== nextRole ||
+          (prevEntry?.department ?? "") !== nextDept ||
+          (prevEntry?.disciplineCode ?? "") !== nextCode;
+
+        if (dirChanged) {
+          const dirOk = await onUpdateDirectoryMember(project.id, {
+            email: editingMember.email,
+            directoryRole: nextRole,
+            department: nextDept,
+            disciplineCode: nextCode,
+          });
+          if (!dirOk) {
+            setDrawerError(
+              isTH
+                ? "บันทึกโปรไฟล์แล้ว แต่บันทึกข้อมูลทีมในโปรเจกต์ไม่สำเร็จ กรุณาลองอีกครั้ง"
+                : "Could not save project team directory. Try again."
+            );
+            return;
+          }
+        }
+      }
+
       setFeedbackMsg({
         kind: "ok",
         text: isTH
-          ? `บันทึกโปรไฟล์ของ "${savedName}" (${editingMember.email}) เรียบร้อยแล้ว`
-          : `Saved profile for "${savedName}" (${editingMember.email}).`,
+          ? `บันทึกข้อมูลของ "${savedName}" (${editingMember.email}) เรียบร้อยแล้ว`
+          : `Saved member settings for "${savedName}" (${editingMember.email}).`,
       });
       setEditingMember(null);
     } catch (err) {
@@ -401,8 +447,8 @@ export function ProjectMembersModal({
         err instanceof Error
           ? err.message
           : isTH
-            ? "เกิดข้อผิดพลาดระหว่างบันทึกโปรไฟล์สมาชิก"
-            : "Unexpected error updating member profile."
+            ? "เกิดข้อผิดพลาดระหว่างบันทึกข้อมูลสมาชิก"
+            : "Unexpected error updating member."
       );
     } finally {
       setSavingMemberProfile(false);
@@ -1297,39 +1343,25 @@ export function ProjectMembersModal({
                                 </RichTooltip>
                               ) : (
                                 <>
-                                  {cloudDirectory?.canEdit && onUpdateDirectoryMember &&
-                                    directoryByEmail.has(normalizeEmail(m.email)) && !isAnySuspended && (
-                                    <RichTooltip align="right" layout="contents"
-                                      title={isTH ? "แก้ไขข้อมูลทีมในโปรเจกต์" : "Edit project directory entry"}
-                                      description={isTH ? "ตั้งตำแหน่ง แผนก และรหัสสาขางานสำหรับโปรเจกต์นี้" : "Set the member’s position, department, and discipline code for this project."}
-                                      hint={isTH ? "ข้อมูลนี้ซิงก์กับ Navisworks และ Revit" : "These fields sync with Navisworks and Revit."}>
-                                      <button type="button"
-                                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong px-2 text-[11px] font-semibold text-bim-ink2 hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-                                        onClick={() => {
-                                          setDirectoryError(false);
-                                          setDirectoryDraft({ email: m.email, displayName: m.displayName,
-                                            directoryRole: m.directoryRole ?? "", department: m.department ?? "",
-                                            disciplineCode: m.disciplineCode ?? "" });
-                                        }}>
-                                        <Pencil className="h-3 w-3" aria-hidden="true" />
-                                        {isTH ? "ข้อมูลทีม" : "Project directory"}
-                                      </button>
-                                    </RichTooltip>
-                                  )}
-                                  {rowAccess.allowed && (
+                                  {(rowAccess.allowed || canEditDirectoryForMember(m)) && (
                                     <RichTooltip
                                       align="right"
+                                      layout="contents"
                                       title={
                                         isTH
-                                          ? "แก้ไขโปรไฟล์สมาชิก"
-                                          : "Edit Member Profile"
+                                          ? "แก้ไขข้อมูลสมาชิกและทีมโปรเจกต์"
+                                          : "Edit Member & Project Info"
                                       }
                                       description={
-                                        isTH
-                                          ? "ปรับชื่อแสดงผล, ตำแหน่ง/สายงาน, บริษัท, สี Avatar, ภาษาเริ่มต้น และการแจ้งเตือนให้สมาชิกคนนี้"
-                                          : "Update Display Name, Discipline, Company, Avatar color, Language, and Notifications for this member."
+                                        canEditDirectoryForMember(m)
+                                          ? isTH
+                                            ? "ปรับโปรไฟล์ผู้ใช้ พร้อมตำแหน่ง แผนก และรหัสสาขาสำหรับโปรเจกต์นี้ (ซิงก์ Navisworks/Revit)"
+                                            : "Update user profile alongside position, department, and discipline code for this project."
+                                          : isTH
+                                            ? "ปรับชื่อแสดงผล, ตำแหน่ง/สายงาน, บริษัท, สี Avatar, ภาษาเริ่มต้น และการแจ้งเตือน"
+                                            : "Update Display Name, Discipline, Company, Avatar color, Language, and Notifications."
                                       }
-                                      hint={isTH ? "กดบันทึกในแผงแก้ไขเพื่อใช้ข้อมูลใหม่" : "Save in the drawer to apply the profile changes."}
+                                      hint={isTH ? "เปิดแผงแก้ไขข้อมูลแบบรวมในหน้าเดียว" : "Opens a single unified editor drawer."}
                                     >
                                       <button
                                         type="button"
@@ -1341,7 +1373,7 @@ export function ProjectMembersModal({
                                         }`}
                                       >
                                         <Pencil className="h-3 w-3 shrink-0" strokeWidth={2} />
-                                        <span>{isTH ? "แก้ไขโปรไฟล์" : "Edit Profile"}</span>
+                                        <span>{isTH ? "แก้ไขข้อมูล" : "Edit Member"}</span>
                                       </button>
                                     </RichTooltip>
                                   )}
@@ -1785,92 +1817,24 @@ export function ProjectMembersModal({
           </div>
         )}
 
-        {directoryDraft && cloudDirectory?.canEdit && onUpdateDirectoryMember && (
-          <div className="absolute inset-0 z-20 flex justify-end bg-bim-ink/35">
-            <form role="dialog" aria-modal="true" aria-labelledby={directoryHeadingId}
-              className="flex h-full w-full max-w-[440px] flex-col gap-3 overflow-auto border-l border-bim-lineStrong bg-bim-surface p-4 shadow-2xl"
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !savingDirectory) {
-                  event.stopPropagation();
-                  setDirectoryDraft(null);
-                }
-              }}
-              onSubmit={async (event) => {
-                event.preventDefault();
-                if (savingDirectory) return;
-                setSavingDirectory(true);
-                setDirectoryError(false);
-                const { email, directoryRole, department, disciplineCode } = directoryDraft;
-                try {
-                  if (await onUpdateDirectoryMember(project.id, { email, directoryRole, department, disciplineCode })) {
-                    setDirectoryDraft(null);
-                    setFeedbackMsg({ kind: "ok", text: isTH ? "บันทึกข้อมูลทีมแล้ว" : "Project directory updated." });
-                  } else {
-                    setDirectoryError(true);
-                  }
-                } finally {
-                  setSavingDirectory(false);
-                }
-              }}>
-              <div>
-                <h2 id={directoryHeadingId} className="text-sm font-bold text-bim-ink">{isTH ? "แก้ไขข้อมูลทีมในโปรเจกต์" : "Edit project directory entry"}</h2>
-                <p className="text-xs text-bim-ink2">{directoryDraft.displayName} · {directoryDraft.email}</p>
-              </div>
-              <fieldset disabled={savingDirectory} className="grid gap-3 text-xs font-semibold text-bim-ink">
-                <label className="grid gap-1">{isTH ? "ตำแหน่งงาน" : "Position / Role"}
-                  <input autoFocus list={roleListId} maxLength={180} value={directoryDraft.directoryRole}
-                    className="h-9 rounded-md border border-bim-lineStrong px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-                    onChange={(event) => setDirectoryDraft({ ...directoryDraft, directoryRole: event.target.value })} />
-                </label>
-                <datalist id={roleListId}>
-                  {[...new Set(cloudDirectory.rolePresets.map((preset) => preset.role))]
-                    .map((role) => <option key={role} value={role} />)}
-                </datalist>
-                <label className="grid gap-1">{isTH ? "แผนก / บริษัท" : "Department"}
-                  <input maxLength={180} value={directoryDraft.department}
-                    className="h-9 rounded-md border border-bim-lineStrong px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-                    onChange={(event) => setDirectoryDraft({ ...directoryDraft, department: event.target.value })} />
-                </label>
-                <label className="grid gap-1">{isTH ? "รหัสสาขางาน" : "Discipline code"}
-                  <input maxLength={32} placeholder="BIM / MEP / ST / AR" value={directoryDraft.disciplineCode}
-                    className="h-9 rounded-md border border-bim-lineStrong px-2 font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-                    onChange={(event) => setDirectoryDraft({ ...directoryDraft, disciplineCode: event.target.value.toUpperCase() })} />
-                </label>
-              </fieldset>
-              {directoryError && <p role="alert" className="text-xs text-bim-danger">
-                {isTH ? "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง" : "Could not save the project directory. Try again."}</p>}
-              <div className="mt-auto flex justify-end gap-2">
-                <RichTooltip layout="contents" title={isTH ? "ยกเลิก" : "Cancel"}
-                  description={isTH ? "ปิดแผงและทิ้งการแก้ไขในครั้งนี้" : "Close the drawer and discard these edits."}
-                  hint={isTH ? "กด Escape เพื่อปิด" : "Press Escape to close."}>
-                  <button type="button" disabled={savingDirectory} onClick={() => setDirectoryDraft(null)}
-                    className="h-9 cursor-pointer rounded-md border border-bim-lineStrong px-3 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:opacity-50">
-                    {isTH ? "ยกเลิก" : "Cancel"}
-                  </button>
-                </RichTooltip>
-                <RichTooltip layout="contents" title={isTH ? "บันทึก" : "Save"}
-                  description={isTH ? "อัปเดตข้อมูลของสมาชิกในโปรเจกต์นี้" : "Update this member’s information for the current project."}
-                  hint={isTH ? "กด Enter เพื่อบันทึก" : "Press Enter to save."}>
-                  <button type="submit" disabled={savingDirectory}
-                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-3 text-xs font-semibold text-white hover:bg-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:opacity-50">
-                    {savingDirectory ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <Save className="h-3.5 w-3.5" />}
-                    {isTH ? "บันทึก" : "Save"}
-                  </button>
-                </RichTooltip>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* Slide-Over Member Profile Editor Drawer (Super Admin & TeamAdmin for non-Super-Admin targets) */}
+        {/* Unified Slide-Over Member Profile & Project Directory Drawer */}
         {editingMember &&
-          canModifyTargetMember(
+          (canModifyTargetMember(
             currentUser,
             project.id,
             members,
             editingMember.email,
             superAdminEmails
-          ).allowed && (
+          ).allowed || canEditDirectoryForMember(editingMember)) && (() => {
+          const canEditProfileSection = canModifyTargetMember(
+            currentUser,
+            project.id,
+            members,
+            editingMember.email,
+            superAdminEmails
+          ).allowed;
+          const canEditDirSection = canEditDirectoryForMember(editingMember);
+          return (
           <div
             className="absolute inset-0 z-20 flex justify-end bg-bim-ink/35 backdrop-blur-[1.5px]"
             onClick={() => {
@@ -1884,7 +1848,7 @@ export function ProjectMembersModal({
               onSubmit={(e) => void handleSaveMemberProfile(e)}
               onClick={(e) => e.stopPropagation()}
               className="flex h-full w-full max-w-[440px] flex-col border-l border-bim-lineStrong bg-bim-surface shadow-2xl"
-              aria-label={isTH ? "แก้ไขโปรไฟล์สมาชิก" : "Edit Member Profile"}
+              aria-label={isTH ? "แก้ไขข้อมูลสมาชิกและทีมโปรเจกต์" : "Edit Member & Project Info"}
             >
               {/* Drawer Header */}
               <div className="flex items-center justify-between gap-2 border-b border-bim-line bg-bim-surfaceAlt px-4 py-3">
@@ -1898,7 +1862,7 @@ export function ProjectMembersModal({
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="truncate text-[13px] font-bold text-bim-ink">
-                        {isTH ? "แก้ไขโปรไฟล์สมาชิก" : "Edit Member Profile"}
+                        {isTH ? "แก้ไขข้อมูลสมาชิก" : "Edit Member Settings"}
                       </span>
                       <span
                         className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${
@@ -1954,6 +1918,8 @@ export function ProjectMembersModal({
                   </div>
                 )}
 
+                {canEditProfileSection && (
+                <>
                 <div
                   className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-[11px] font-medium ${
                     isDrawerInvited
@@ -2161,6 +2127,63 @@ export function ProjectMembersModal({
                     </label>
                   </div>
                 </div>
+                </>
+                )}
+
+                {/* Unified Section 2: Project Team Directory (Navisworks / Revit Sync) */}
+                {canEditDirSection && (
+                  <div className="rounded-lg border border-sky-200 bg-sky-50/40 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-bim-brandDark">
+                        <Users className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                        <span>{isTH ? "ข้อมูลทีมโปรเจกต์ (ซิงก์ Navisworks / Revit)" : "Project Team Directory (Navisworks / Revit)"}</span>
+                      </div>
+                      <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-bim-brandDark border border-sky-200">
+                        {project.projectCode}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-bim-ink2">
+                      {isTH
+                        ? "ใช้แสดงรายชื่อผู้รับผิดชอบ ตำแหน่ง และรหัสสาขาภายในโปรเจกต์นี้ข้าม Web, Navisworks และ Revit"
+                        : "Defines position, department, and discipline code synced across Web, Navisworks, and Revit for this project."}
+                    </p>
+                    <fieldset disabled={savingMemberProfile} className="grid grid-cols-1 gap-2.5 text-xs font-semibold text-bim-ink sm:grid-cols-2">
+                      <label className="grid gap-1 sm:col-span-2">
+                        <span className="text-[10.5px] font-bold text-bim-ink2">{isTH ? "ตำแหน่งงานในโปรเจกต์" : "Project Position / Role"}</span>
+                        <input
+                          list={roleListId}
+                          maxLength={180}
+                          value={editDirRole}
+                          className="h-9 rounded-lg border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+                          onChange={(event) => setEditDirRole(event.target.value)}
+                        />
+                      </label>
+                      <datalist id={roleListId}>
+                        {[...new Set((cloudDirectory?.rolePresets ?? []).map((preset) => preset.role))]
+                          .map((role) => <option key={role} value={role} />)}
+                      </datalist>
+                      <label className="grid gap-1">
+                        <span className="text-[10.5px] font-bold text-bim-ink2">{isTH ? "แผนก / สังกัด" : "Department"}</span>
+                        <input
+                          maxLength={180}
+                          value={editDepartment}
+                          className="h-9 rounded-lg border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+                          onChange={(event) => setEditDepartment(event.target.value)}
+                        />
+                      </label>
+                      <label className="grid gap-1">
+                        <span className="text-[10.5px] font-bold text-bim-ink2">{isTH ? "รหัสสาขางาน (Code)" : "Discipline Code"}</span>
+                        <input
+                          maxLength={32}
+                          placeholder="BIM / MEP / ST / AR"
+                          value={editDisciplineCode}
+                          className="h-9 rounded-lg border border-bim-lineStrong bg-bim-surface px-2.5 font-mono text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+                          onChange={(event) => setEditDisciplineCode(event.target.value.toUpperCase())}
+                        />
+                      </label>
+                    </fieldset>
+                  </div>
+                )}
               </div>
 
               {/* Drawer Footer */}
@@ -2199,15 +2222,16 @@ export function ProjectMembersModal({
                           ? "กำลังบันทึก..."
                           : "Saving..."
                         : isTH
-                          ? "บันทึกโปรไฟล์สมาชิก"
-                          : "Save Member Profile"}
+                          ? "บันทึกข้อมูล"
+                          : "Save Changes"}
                     </span>
                   </button>
                 </RichTooltip>
               </div>
             </form>
           </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );
