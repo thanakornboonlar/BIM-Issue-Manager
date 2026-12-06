@@ -3531,11 +3531,6 @@ export default function TrackAViewport({
               )}
             </div>
           )}
-          {loadingMsg && (
-            <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
-              {loadingMsg}
-            </span>
-          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -4506,10 +4501,24 @@ export default function TrackAViewport({
           />
         )}
 
-        {measureDistM != null && (
-          <div className="absolute left-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-bim-warn/40 bg-white/85 px-3 py-1 text-xs font-bold text-bim-warn shadow backdrop-blur-md">
-            <Ruler className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-            <span className="font-mono tabular-nums">{measureDistM} m</span>
+        {(measureDistM != null || loadingMsg) && (
+          <div className="pointer-events-none absolute left-3 top-3 z-20 flex max-w-[calc(100%-76px)] flex-wrap items-center gap-2">
+            {measureDistM != null && (
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-bim-warn/40 bg-white/85 px-3 py-1 text-xs font-bold text-bim-warn shadow backdrop-blur-md">
+                <Ruler className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                <span className="font-mono tabular-nums">{measureDistM} m</span>
+              </div>
+            )}
+            {loadingMsg && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="inline-flex max-w-full items-center gap-2 rounded-full border border-bim-brand/30 bg-white/90 px-3 py-1 text-xs font-semibold text-bim-brandDark shadow-md backdrop-blur-md"
+              >
+                <Loader2 className="h-3.5 w-3.5 shrink-0 text-bim-brand motion-safe:animate-spin" strokeWidth={2.2} aria-hidden />
+                <span className="truncate">{loadingMsg}</span>
+              </div>
+            )}
           </div>
         )}
 
@@ -4536,15 +4545,6 @@ export default function TrackAViewport({
             handleZoomExtents();
           }}
         />
-
-        {loadingMsg && (
-          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-4">
-            <div className="inline-flex items-center gap-2 rounded-full border border-bim-brand/30 bg-white/90 px-4 py-2 text-xs font-semibold text-bim-brandDark shadow-md backdrop-blur-md">
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-bim-brand" strokeWidth={2.2} />
-              <span>{loadingMsg}</span>
-            </div>
-          </div>
-        )}
 
         {!hasRealIfcModels && !loadingMsg && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
