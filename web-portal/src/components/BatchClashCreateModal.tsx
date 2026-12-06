@@ -4,10 +4,15 @@ import { createPortal } from "react-dom";
 import { CalendarDays, Check, Eye, EyeOff, Flag, Layers, Sparkles, Tag, User, Users, Wrench } from "lucide-react";
 import { RichTooltip } from "@/components/ui/RichTooltip";
 import { ClashButton, type Language } from "./ClashControls";
-import { ISSUE_TYPE_SUGGESTIONS, ROOT_CAUSE_PRESETS } from "./CreateIssueModal";
+import {
+  ISSUE_STATUS_OPTIONS,
+  ISSUE_SUBTYPE_SUGGESTIONS,
+  ISSUE_TYPE_SUGGESTIONS,
+  ROOT_CAUSE_PRESETS,
+} from "./CreateIssueModal";
 import type { MemberPickerOption } from "@/lib/clash-workspace";
 import type { BatchClashIssueOverrides } from "@/lib/clash-dedup";
-import type { IssuePriority } from "@/lib/types";
+import type { IssuePriority, IssueStatus } from "@/lib/types";
 
 const PRIORITIES: IssuePriority[] = ["Low", "Normal", "High", "Critical"];
 const inputClass =
@@ -24,6 +29,19 @@ export interface BatchClashCreatePreview {
   ruleMatchedCount: number;
   /** Clash test name shown in the header. */
   testName: string;
+  /** Group targets included in the batch (1 group = 1 issue). */
+  groupCount?: number;
+  /** Standalone row targets included in the batch. */
+  singleCount?: number;
+  /** Default subtype resolved from the clash test type. */
+  defaultSubtype?: string;
+  /** Preview summary of targets that will become new issues. */
+  items?: Array<{
+    title: string;
+    isGroup: boolean;
+    memberCount: number;
+    hasReportImage: boolean;
+  }>;
 }
 
 /**
@@ -55,9 +73,12 @@ export function BatchClashCreateModal({
   const [assignee, setAssignee] = useState("");
   const [priorityMode, setPriorityMode] = useState<BatchClashIssueOverrides["priorityMode"]>("rule");
   const [priority, setPriority] = useState<IssuePriority>("Normal");
+  const [status, setStatus] = useState<IssueStatus>("Open");
+  const [startDate, setStartDate] = useState("");
   const [watchers, setWatchers] = useState<string[]>([]);
   const [dueDate, setDueDate] = useState("");
   const [issueType, setIssueType] = useState("Clash");
+  const [issueSubtype, setIssueSubtype] = useState(preview.defaultSubtype ?? "");
   const [rootCause, setRootCause] = useState("");
   const [isPublished, setIsPublished] = useState(true);
 
@@ -132,9 +153,12 @@ export function BatchClashCreateModal({
             assignee: assigneeMode === "fixed" ? assignee.trim() : undefined,
             priorityMode,
             priority: priorityMode === "fixed" ? priority : undefined,
+            status,
+            startDate: startDate || undefined,
             watchers,
             dueDate: dueDate || undefined,
             issueType: issueType.trim() || undefined,
+            issueSubtype: issueSubtype.trim() || undefined,
             rootCause: rootCause.trim() || undefined,
             isPublished,
           });
@@ -142,6 +166,11 @@ export function BatchClashCreateModal({
       >
         <datalist id="batch-clash-issue-types">
           {ISSUE_TYPE_SUGGESTIONS.map((item) => (
+            <option key={item} value={item} />
+          ))}
+        </datalist>
+        <datalist id="batch-clash-issue-subtypes">
+          {ISSUE_SUBTYPE_SUGGESTIONS.map((item) => (
             <option key={item} value={item} />
           ))}
         </datalist>
@@ -159,6 +188,22 @@ export function BatchClashCreateModal({
           <div>
             <p className="font-mono text-xl font-bold tabular-nums text-bim-brandDark">{preview.createCount}</p>
             <p className="text-[11px] font-semibold text-bim-ink2">{th ? "จะสร้างใหม่" : "Will be created"}</p>
+            {((preview.groupCount ?? 0) > 0 || (preview.singleCount ?? 0) > 0) && (
+              <p className="text-[10.5px] text-bim-ink3">
+                (
+                {[
+                  (preview.groupCount ?? 0) > 0
+                    ? `${preview.groupCount} ${th ? "กลุ่ม" : preview.groupCount === 1 ? "group" : "groups"}`
+                    : "",
+                  (preview.singleCount ?? 0) > 0
+                    ? `${preview.singleCount} ${th ? "เดี่ยว" : "single"}`
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join(" + ")}
+                )
+              </p>
+            )}
           </div>
           <div>
             <p className="font-mono text-xl font-bold tabular-nums text-bim-ink3">{preview.skipCount}</p>
@@ -169,6 +214,42 @@ export function BatchClashCreateModal({
             <p className="text-[11px] font-semibold text-bim-ink2">{th ? "ตรงกับ Auto-Assign Rule" : "Match Auto-Assign Rules"}</p>
           </div>
         </section>
+
+        {preview.items && preview.items.length > 0 && (
+          <div className="grid gap-1">
+            <div className="text-[11px] font-semibold text-bim-ink2">
+              {th ? "รายการที่จะสร้างประเด็นใหม่:" : "Issues to create:"}
+            </div>
+            <div className="max-h-36 divide-y divide-bim-line overflow-y-auto rounded border border-bim-line bg-bim-surface text-xs">
+              {preview.items.map((item, idx) => (
+                <div key={idx} className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-bim-ink">{item.title}</div>
+                    <div className="font-mono text-[10.5px] text-bim-ink3">
+                      {item.isGroup
+                        ? th
+                          ? `clash-group · รวม ${item.memberCount} จุดชน${item.hasReportImage ? " · ใช้ภาพ JPG กลุ่ม" : ""}`
+                          : `clash-group · ${item.memberCount} clashes${item.hasReportImage ? " · group JPG" : ""}`
+                        : th
+                          ? "clash · รายการเดี่ยว"
+                          : "clash · single"}
+                    </div>
+                  </div>
+                  <span
+                    className={
+                      "shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-semibold " +
+                      (item.isGroup
+                        ? "bg-bim-brandSoft text-bim-brandDark"
+                        : "bg-bim-surfaceAlt text-bim-ink2")
+                    }
+                  >
+                    {item.isGroup ? (th ? "กลุ่ม" : "Group") : (th ? "เดี่ยว" : "Single")}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <fieldset className="grid gap-1.5">
           <legend className="mb-1 inline-flex items-center gap-1 text-xs font-medium text-bim-ink2">
@@ -308,6 +389,26 @@ export function BatchClashCreateModal({
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <label className="grid gap-1 text-xs font-medium text-bim-ink2">
+            <span>{th ? "สถานะเริ่มต้น" : "Initial status"}</span>
+            <select
+              aria-label={th ? "สถานะเริ่มต้น" : "Initial status"}
+              className={inputClass}
+              value={status}
+              onChange={(e) => setStatus(e.target.value as IssueStatus)}
+            >
+              {ISSUE_STATUS_OPTIONS.map((st) => (
+                <option key={st} value={st}>{st}</option>
+              ))}
+            </select>
+          </label>
+          <label className="grid gap-1 text-xs font-medium text-bim-ink2">
+            <span className="inline-flex items-center gap-1">
+              <CalendarDays className="h-3.5 w-3.5 text-bim-ink3" aria-hidden />
+              {th ? "วันที่เริ่ม" : "Start date"}
+            </span>
+            <input type="date" className={inputClass} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+          </label>
+          <label className="grid gap-1 text-xs font-medium text-bim-ink2">
             <span className="inline-flex items-center gap-1">
               <CalendarDays className="h-3.5 w-3.5 text-bim-ink3" aria-hidden />
               {th ? "กำหนดส่ง" : "Due date"}
@@ -320,6 +421,18 @@ export function BatchClashCreateModal({
               {th ? "ประเภทประเด็น" : "Issue type"}
             </span>
             <input list="batch-clash-issue-types" className={inputClass} value={issueType} onChange={(e) => setIssueType(e.target.value)} />
+          </label>
+          <label className="grid gap-1 text-xs font-medium text-bim-ink2">
+            <span className="inline-flex items-center gap-1">
+              <Tag className="h-3.5 w-3.5 text-bim-ink3" aria-hidden />
+              {th ? "ประเภทย่อย (Subtype)" : "Subtype"}
+            </span>
+            <input
+              list="batch-clash-issue-subtypes"
+              className={inputClass}
+              value={issueSubtype}
+              onChange={(e) => setIssueSubtype(e.target.value)}
+            />
           </label>
           <label className="grid gap-1 text-xs font-medium text-bim-ink2">
             <span className="inline-flex items-center gap-1">

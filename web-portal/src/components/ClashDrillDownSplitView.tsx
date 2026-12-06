@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useMemo, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, FileDown, MoreHorizontal, RotateCcw } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, FileDown, ListChecks, MoreHorizontal, RotateCcw, X } from "lucide-react";
 import { clashReference } from "@/lib/clash-dedup";
 import { groupClashes, type GroupMode } from "@/lib/clash-geometry";
 import { clashStatuses, findClashReportGroup, type ClashReportGroup, type ClashResult, type ClashTest } from "@/lib/clash-xml-parser";
@@ -65,6 +65,7 @@ export function ClashDrillDownSplitView({
       rows.some((r) => r.groupGuid || r.groupName) ? "Report groups" : "Ungrouped",
     ),
     [checked, setChecked] = useState<string[]>([]),
+    [checkedGroups, setCheckedGroups] = useState<string[]>([]),
     [collapsed, setCollapsed] = useState<string[]>([]);
   const [menu, setMenu] = useState<{ target: ClashTarget; x: number; y: number } | null>(null),
     [resultSort, setResultSort] = useState<ClashResultSortState | null>(null);
@@ -89,6 +90,57 @@ export function ClashDrillDownSplitView({
     [rows, resultSort, current, issueIds, test.priorityRank],
   );
   const groups = useMemo(() => groupClashes(sorted, mode), [sorted, mode]);
+  const groupEntries = useMemo(
+    () =>
+      Array.from(groups, ([k, items]) => {
+        const first = items[0];
+        const gMeta =
+          mode === "Report groups"
+            ? findClashReportGroup(reportGroups, test.guid, first.groupGuid, first.groupName)
+            : undefined;
+        const target: ClashTarget = {
+          row: {
+            ...first,
+            name: gMeta?.name || first.groupName || k,
+            level: gMeta?.level || first.level,
+            gridLocation: gMeta?.gridLocation || first.gridLocation,
+            assignedTo: gMeta?.assignedTo || first.assignedTo,
+            pointMeters: gMeta?.pointMeters ?? first.pointMeters,
+            penetrationMeters: gMeta?.penetrationMeters ?? first.penetrationMeters,
+            sides: gMeta?.sides.length ? gMeta.sides : first.sides,
+            beforeImage: gMeta?.beforeImage || first.beforeImage,
+            groupGuid:
+              mode === "Report groups" && (first.groupGuid || gMeta?.guid)
+                ? first.groupGuid || gMeta?.guid
+                : ensureGuid(
+                    test.guid +
+                      mode +
+                      items
+                        .map((r) => r.id)
+                        .sort()
+                        .join("|"),
+                    "group",
+                  ),
+          },
+          group: true,
+          members: items,
+        };
+        const isRealGroup =
+          mode !== "Ungrouped" &&
+          (mode !== "Report groups" || Boolean(first.groupGuid || first.groupName));
+        const groupGuard = isRealGroup ? guard(target) : {};
+        return {
+          key: k,
+          items,
+          gMeta,
+          target,
+          isRealGroup,
+          linkedGroupIssue: groupGuard.duplicate,
+          groupTombstone: groupGuard.tombstone,
+        };
+      }),
+    [groups, mode, reportGroups, test.guid, guard],
+  );
   const handleSort = (key: ClashResultSortKey) =>
     setResultSort((currentSort) => nextClashResultSort(currentSort, key));
   const sortColumnLabel = (key: ClashResultSortKey): Label => {
@@ -113,7 +165,92 @@ export function ClashDrillDownSplitView({
         return ["Distance from pin", "ระยะจากหมุด"];
     }
   };
-  const selected = rows.filter((r) => checked.includes(r.id)).map((row) => ({ row }));
+  const checkedGroupSet = useMemo(() => new Set(checkedGroups), [checkedGroups]);
+  const checkedRowSet = useMemo(() => new Set(checked), [checked]);
+  const checkedGroupEntries = useMemo(
+    () => groupEntries.filter((entry) => entry.isRealGroup && checkedGroupSet.has(entry.key)),
+    [groupEntries, checkedGroupSet],
+  );
+  const childIdsInCheckedGroups = useMemo(
+    () => new Set(checkedGroupEntries.flatMap((entry) => entry.items.map((r) => r.id))),
+    [checkedGroupEntries],
+  );
+  const selectedStandaloneRows = useMemo(
+    () =>
+      rows
+        .filter((r) => checkedRowSet.has(r.id) && !childIdsInCheckedGroups.has(r.id))
+        .map((row) => ({ row })),
+    [rows, checkedRowSet, childIdsInCheckedGroups],
+  );
+  const selectedTargets: ClashTarget[] = useMemo(
+    () => [...checkedGroupEntries.map((entry) => entry.target), ...selectedStandaloneRows],
+    [checkedGroupEntries, selectedStandaloneRows],
+  );
+  const selected = useMemo(
+    () => rows.filter((r) => checkedRowSet.has(r.id)).map((row) => ({ row })),
+    [rows, checkedRowSet],
+  );
+  const selectableGroupKeys = useMemo(
+    () =>
+      groupEntries
+        .filter((entry) => entry.isRealGroup && !entry.linkedGroupIssue && !entry.groupTombstone)
+        .map((entry) => entry.key),
+    [groupEntries],
+  );
+  const selectableStandaloneRowIds = useMemo(
+    () =>
+      groupEntries
+        .filter((entry) => !entry.isRealGroup)
+        .flatMap((entry) => entry.items)
+        .filter((r) => {
+          const g = guard({ row: r });
+          return !g.duplicate && !g.tombstone;
+        })
+        .map((r) => r.id),
+    [groupEntries, guard],
+  );
+  const totalSelectableCount = selectableGroupKeys.length + selectableStandaloneRowIds.length;
+  const selectedSelectableCount =
+    selectableGroupKeys.filter((k) => checkedGroupSet.has(k)).length +
+    selectableStandaloneRowIds.filter((id) => checkedRowSet.has(id)).length;
+  const allSelectableChecked = totalSelectableCount > 0 && selectedSelectableCount === totalSelectableCount;
+  const someSelectableChecked = selectedSelectableCount > 0 && !allSelectableChecked;
+  const groupSelCount = checkedGroupEntries.length;
+  const singleSelCount = selectedStandaloneRows.length;
+  const coveredClashesCount = selectedTargets.reduce((sum, t) => sum + (t.members?.length ?? 1), 0);
+  const batchCreateLabel: Label = [
+    selectedTargets.length === 0
+      ? "Batch create (0)"
+      : groupSelCount > 0 && singleSelCount > 0
+        ? `Batch create (${groupSelCount} ${groupSelCount === 1 ? "group" : "groups"} + ${singleSelCount} ${singleSelCount === 1 ? "item" : "items"})`
+        : groupSelCount > 0
+          ? `Batch create (${groupSelCount} ${groupSelCount === 1 ? "group" : "groups"})`
+          : `Batch create (${singleSelCount})`,
+    selectedTargets.length === 0
+      ? "สร้างเป็นชุด (0)"
+      : groupSelCount > 0 && singleSelCount > 0
+        ? `สร้างเป็นชุด (${groupSelCount} กลุ่ม + ${singleSelCount} รายการ)`
+        : groupSelCount > 0
+          ? `สร้างเป็นชุด (${groupSelCount} กลุ่ม)`
+          : `สร้างเป็นชุด (${singleSelCount})`,
+  ];
+  const selectAllUnlinked = () => {
+    setCheckedGroups(selectableGroupKeys);
+    setChecked(selectableStandaloneRowIds);
+  };
+  const clearAllSelection = () => {
+    setCheckedGroups([]);
+    setChecked([]);
+  };
+  const toggleGroupSelection = (groupKey: string, items: ClashResult[], checkedNext: boolean) => {
+    if (checkedNext) {
+      const childSet = new Set(items.map((item) => item.id));
+      setCheckedGroups((prev) => (prev.includes(groupKey) ? prev : [...prev, groupKey]));
+      setChecked((prev) => prev.filter((id) => !childSet.has(id)));
+    } else {
+      setCheckedGroups((prev) => prev.filter((k) => k !== groupKey));
+    }
+  };
   const entries: ClashAction[] = [];
   if (menu) {
     const { target } = menu,
@@ -129,10 +266,10 @@ export function ClashDrillDownSplitView({
         run: () => onCreate([target], false),
       },
       {
-        label: ["Batch create (" + selected.length + ")", "สร้างเป็นชุด (" + selected.length + ")"],
-        description: ["Skip linked and deleted clashes.", "ข้าม Clash ที่เชื่อมแล้วหรือเคยลบ"],
-        disabled: busy || !selected.length,
-        run: () => onCreate(selected, true),
+        label: batchCreateLabel,
+        description: ["Create one issue per selected group or clash, skipping linked and deleted items.", "สร้าง 1 ประเด็นต่อ 1 กลุ่มหรือรายการที่เลือก ข้ามรายการซ้ำและที่เคยลบ"],
+        disabled: busy || !selectedTargets.length,
+        run: () => onCreate(selectedTargets, true),
       },
       {
         label: ["Open linked issue", "เปิดประเด็นที่เชื่อม"],
@@ -305,7 +442,11 @@ export function ClashDrillDownSplitView({
             className="h-8 rounded border"
             aria-label={th ? "จัดกลุ่ม" : "Grouping"}
             value={mode}
-            onChange={(e) => setMode(e.target.value as GroupMode)}
+            onChange={(e) => {
+              setMode(e.target.value as GroupMode);
+              setCheckedGroups([]);
+              setChecked([]);
+            }}
           >
             {(["Ungrouped", "Level + Grid", "Side A Element", "Proximity", "Report groups"] as const).map(
               (m, i) => (
@@ -337,10 +478,40 @@ export function ClashDrillDownSplitView({
         ))}
         <ClashButton
           lang={lang}
-          label={["Batch create (" + selected.length + ")", "สร้างเป็นชุด (" + selected.length + ")"]}
-          description={["Create issues for checked results.", "สร้างประเด็นจากรายการที่เลือก"]}
-          disabled={busy || !selected.length}
-          onClick={() => onCreate(selected, true)}
+          label={
+            mode === "Ungrouped"
+              ? ["Select unlinked", "เลือกทุกรายการที่ยังไม่สร้าง"]
+              : ["Select unlinked groups", "เลือกทุกกลุ่มที่ยังไม่สร้าง"]
+          }
+          description={[
+            "Select all groups and standalone clashes without an existing or deleted issue (1 group = 1 issue).",
+            "เลือกทุกกลุ่มและรายการอิสระที่ยังไม่เชื่อมประเด็นและไม่เคยถูกลบ (1 กลุ่ม = 1 ประเด็น)",
+          ]}
+          disabled={busy || totalSelectableCount === 0}
+          onClick={selectAllUnlinked}
+        >
+          <ListChecks size={14} />
+        </ClashButton>
+        {selectedTargets.length > 0 && (
+          <ClashButton
+            lang={lang}
+            label={["Clear", "ล้างที่เลือก"]}
+            description={["Clear all checked groups and results.", "ล้างการเลือกกลุ่มและรายการทั้งหมด"]}
+            disabled={busy}
+            onClick={clearAllSelection}
+          >
+            <X size={14} />
+          </ClashButton>
+        )}
+        <ClashButton
+          lang={lang}
+          label={batchCreateLabel}
+          description={[
+            "Create issues for checked groups (1 group = 1 issue) and results.",
+            "สร้างประเด็นจากกลุ่มที่เลือก (1 กลุ่ม = 1 ประเด็น) และรายการที่ติ๊กไว้",
+          ]}
+          disabled={busy || !selectedTargets.length}
+          onClick={() => onCreate(selectedTargets, true)}
         />
         <ClashButton
           lang={lang}
@@ -351,12 +522,57 @@ export function ClashDrillDownSplitView({
           <FileDown size={14} />
         </ClashButton>
       </div>
+      {selectedTargets.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-bim-brand/30 bg-bim-brandSoft px-2.5 py-1.5 text-[11px] text-bim-brandDark">
+          <span className="font-semibold">
+            {th
+              ? `เลือกอยู่ ${[
+                  groupSelCount > 0 ? `${groupSelCount} กลุ่ม` : "",
+                  singleSelCount > 0 ? `${singleSelCount} รายการ` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" + ")} (ครอบคลุม ${coveredClashesCount} จุดชน) → จะสร้าง ${selectedTargets.length} ประเด็น BIM`
+              : `Selected ${[
+                  groupSelCount > 0 ? `${groupSelCount} ${groupSelCount === 1 ? "group" : "groups"}` : "",
+                  singleSelCount > 0 ? `${singleSelCount} ${singleSelCount === 1 ? "item" : "items"}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" + ")} (${coveredClashesCount} clashes covered) → Will create ${selectedTargets.length} BIM issue${selectedTargets.length === 1 ? "" : "s"}`}
+          </span>
+          <span className="font-mono text-[10.5px]">
+            {groupSelCount > 0 ? "clash-group:... (Navisworks parity)" : "clash:..."}
+          </span>
+        </div>
+      )}
       <div className="min-h-20 flex-1 overflow-auto">
         <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left">
           <thead className="sticky top-0 z-20 bg-bim-surfaceAlt text-[11px] font-bold text-bim-ink2">
             <tr>
-              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-bim-line bg-bim-surfaceAlt p-1">
-                <span className="sr-only">{th ? "เลือก" : "Select"}</span>
+              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-bim-line bg-bim-surfaceAlt p-1 text-center">
+                <ClashTip
+                  lang={lang}
+                  label={
+                    mode === "Ungrouped"
+                      ? ["Select all unlinked", "เลือกทั้งหมดที่ยังไม่สร้างประเด็น"]
+                      : ["Select all unlinked groups", "เลือกทุกกลุ่มที่ยังไม่สร้างประเด็น"]
+                  }
+                  description={[
+                    "Toggle selection of all groups and standalone clashes that have not been linked or deleted.",
+                    "สลับเลือกทุกกลุ่มและรายการอิสระที่ยังไม่เชื่อมประเด็นและไม่เคยถูกลบ",
+                  ]}
+                >
+                  <input
+                    ref={(el) => {
+                      if (el) el.indeterminate = someSelectableChecked;
+                    }}
+                    type="checkbox"
+                    aria-label={th ? "เลือกทั้งหมดที่ยังไม่สร้างประเด็น" : "Select all unlinked"}
+                    disabled={totalSelectableCount === 0}
+                    checked={allSelectableChecked}
+                    onChange={(e) => (e.target.checked ? selectAllUnlinked() : clearAllSelection())}
+                    className="cursor-pointer accent-bim-brand align-middle"
+                  />
+                </ClashTip>
               </th>
               <ClashSortableTh
                 lang={lang}
@@ -427,52 +643,48 @@ export function ClashDrillDownSplitView({
               </th>
             </tr>
           </thead>
-          {Array.from(groups, ([k, items]) => {
-            const first = items[0],
-              gMeta =
-                mode === "Report groups"
-                  ? findClashReportGroup(reportGroups, test.guid, first.groupGuid, first.groupName)
-                  : undefined,
-              group: ClashTarget = {
-                row: {
-                  ...first,
-                  name: gMeta?.name || first.groupName || k,
-                  level: gMeta?.level || first.level,
-                  gridLocation: gMeta?.gridLocation || first.gridLocation,
-                  assignedTo: gMeta?.assignedTo || first.assignedTo,
-                  pointMeters: gMeta?.pointMeters ?? first.pointMeters,
-                  penetrationMeters: gMeta?.penetrationMeters ?? first.penetrationMeters,
-                  sides: gMeta?.sides.length ? gMeta.sides : first.sides,
-                  beforeImage: gMeta?.beforeImage || first.beforeImage,
-                  groupGuid:
-                    mode === "Report groups" && (first.groupGuid || gMeta?.guid)
-                      ? first.groupGuid || gMeta?.guid
-                      : ensureGuid(
-                          test.guid +
-                            mode +
-                            items
-                              .map((r) => r.id)
-                              .sort()
-                              .join("|"),
-                          "group",
-                        ),
-                },
-                group: true,
-                members: items,
-              };
-            const isRealGroup =
-              mode !== "Ungrouped" &&
-              (mode !== "Report groups" || Boolean(first.groupGuid || first.groupName));
-            const linkedGroupIssue = isRealGroup ? guard(group).duplicate : undefined;
+          {groupEntries.map(({ key: k, items, gMeta, target: group, isRealGroup, linkedGroupIssue, groupTombstone }) => {
+            const groupChecked = isRealGroup && checkedGroupSet.has(k);
+            const groupDisabled = Boolean(linkedGroupIssue || groupTombstone);
             return (
               <tbody key={k}>
                 {isRealGroup && (
                   <tr
-                    className="cursor-pointer bg-bim-surfaceAlt hover:bg-bim-line/70"
+                    className={
+                      "cursor-pointer hover:bg-bim-line/70 " +
+                      (groupChecked ? "bg-bim-brandSoft" : "bg-bim-surfaceAlt")
+                    }
                     onClick={() => onSelect(group.row, items)}
                     onContextMenu={(e) => open(e, group)}
                   >
-                    <td colSpan={10}>
+                    <td className="p-1 text-center" onClick={(e) => e.stopPropagation()}>
+                      <ClashTip
+                        lang={lang}
+                        label={
+                          groupDisabled
+                            ? ["Group already handled", "กลุ่มนี้เชื่อมหรือเคยลบแล้ว"]
+                            : ["Select group (1 group = 1 issue)", "เลือกกลุ่มนี้ (1 กลุ่ม = 1 ประเด็น)"]
+                        }
+                        description={[
+                          groupDisabled
+                            ? "Already linked to an issue or previously deleted."
+                            : "Create a single BIM issue representing this entire clash group.",
+                          groupDisabled
+                            ? "กลุ่มนี้มีประเด็นเชื่อมอยู่แล้ว หรือเคยถูกลบไปแล้ว"
+                            : "สร้าง 1 ประเด็น BIM สำหรับกลุ่มนี้ (รวม Element สมาชิกทุกจุดในกลุ่ม)",
+                        ]}
+                      >
+                        <input
+                          aria-label={(th ? "เลือกกลุ่ม " : "Select group ") + group.row.name}
+                          type="checkbox"
+                          disabled={groupDisabled}
+                          checked={groupChecked}
+                          onChange={(e) => toggleGroupSelection(k, items, e.target.checked)}
+                          className="cursor-pointer accent-bim-brand align-middle disabled:cursor-not-allowed disabled:opacity-40"
+                        />
+                      </ClashTip>
+                    </td>
+                    <td colSpan={9}>
                       <ClashTip
                         lang={lang}
                         label={["Expand / collapse", "ขยาย / ย่อ"]}
@@ -490,9 +702,25 @@ export function ClashDrillDownSplitView({
                           {collapsed.includes(k) ? "+" : "−"} {group.row.name} ({items.length})
                         </button>
                       </ClashTip>{" "}
-                      {linkedGroupIssue?.displayId && (
-                        <span className="rounded bg-bim-brandSoft px-1.5 py-0.5 font-mono text-[10px] font-bold text-bim-brandDark">
+                      {linkedGroupIssue?.displayId ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onLinked(linkedGroupIssue.id);
+                          }}
+                          className="cursor-pointer rounded bg-bim-brandSoft px-1.5 py-0.5 font-mono text-[10px] font-bold text-bim-brandDark underline"
+                        >
                           #{linkedGroupIssue.displayId}
+                        </button>
+                      ) : groupTombstone ? (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          {th ? "เคยลบ" : "Deleted"}
+                        </span>
+                      ) : null}
+                      {groupChecked && (
+                        <span className="ml-1 rounded bg-bim-brand px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                          {th ? "1 กลุ่ม = 1 ประเด็น" : "1 group = 1 issue"}
                         </span>
                       )}
                       {gMeta?.beforeImage && (
@@ -518,35 +746,66 @@ export function ClashDrillDownSplitView({
                 {!collapsed.includes(k) &&
                   items.map((r) => {
                     const { duplicate, tombstone } = guard({ row: r });
+                    const rowChecked = !groupChecked && checkedRowSet.has(r.id);
+                    const rowDisabled = groupChecked || Boolean(duplicate || tombstone);
                     return (
                       <tr
                         key={r.id}
-                        className={"cursor-pointer [&>td]:border-t [&>td]:border-bim-line " + (current?.id === r.id ? "bg-bim-brandSoft" : "")}
+                        className={
+                          "cursor-pointer [&>td]:border-t [&>td]:border-bim-line " +
+                          (current?.id === r.id
+                            ? "bg-bim-brandSoft"
+                            : groupChecked
+                              ? "bg-bim-brandSoft/30 text-bim-ink2"
+                              : "")
+                        }
                         onClick={() => onSelect(r)}
                         onContextMenu={(e) => open(e, { row: r })}
                       >
-                        <td>
-                          <ClashTip
-                            lang={lang}
-                            label={["Select result", "เลือกรายการ"]}
-                            description={[
-                              "Include this result in batch actions.",
-                              "รวมรายการนี้ในคำสั่งแบบกลุ่ม",
-                            ]}
-                          >
-                            <input
-                              aria-label={r.name}
-                              type="checkbox"
-                              checked={checked.includes(r.id)}
-                              onChange={(e) =>
-                                setChecked(
-                                  e.target.checked ? [...checked, r.id] : checked.filter((v) => v !== r.id),
-                                )
-                              }
-                            />
-                          </ClashTip>
+                        <td className="text-center" onClick={(e) => e.stopPropagation()}>
+                          {groupChecked ? (
+                            <ClashTip
+                              lang={lang}
+                              label={["Included in checked group", "รวมในกลุ่มที่เลือกแล้ว"]}
+                              description={[
+                                "Uncheck the parent group row above if you want to pick individual clashes instead.",
+                                "หากต้องการเลือกแยกเป็นรายจุด ให้เอาติ๊กที่แถวหัวกลุ่มด้านบนออกก่อน",
+                              ]}
+                            >
+                              <span className="inline-block font-bold text-bim-brandDark">↳</span>
+                            </ClashTip>
+                          ) : (
+                            <ClashTip
+                              lang={lang}
+                              label={["Select result", "เลือกรายการ"]}
+                              description={[
+                                "Include this result in batch actions.",
+                                "รวมรายการนี้ในคำสั่งแบบกลุ่ม",
+                              ]}
+                            >
+                              <input
+                                aria-label={r.name}
+                                type="checkbox"
+                                disabled={rowDisabled}
+                                checked={rowChecked}
+                                onChange={(e) =>
+                                  setChecked(
+                                    e.target.checked ? [...checked, r.id] : checked.filter((v) => v !== r.id),
+                                  )
+                                }
+                                className="cursor-pointer accent-bim-brand align-middle disabled:cursor-not-allowed disabled:opacity-40"
+                              />
+                            </ClashTip>
+                          )}
                         </td>
-                        <td className="p-1">{r.name}</td>
+                        <td className={"p-1 " + (isRealGroup ? "pl-4" : "")}>
+                          <span>{r.name}</span>
+                          {groupChecked && (
+                            <span className="ml-1.5 text-[10.5px] font-medium text-bim-brandDark">
+                              {th ? "(รวมในกลุ่มแล้ว)" : "(In group)"}
+                            </span>
+                          )}
+                        </td>
                         <td>
                           <ClashTip
                             lang={lang}

@@ -16,7 +16,9 @@ import {
   clashGuard,
   clashReference,
   countLinkedClashIssues,
+  formatClashIssueDescription,
   resolveClashIssueAssignment,
+  resolveClashIssueSubtype,
   sideRefs,
   type BatchClashIssueOverrides,
 } from "@/lib/clash-dedup";
@@ -388,27 +390,6 @@ export function ClashDetectionWorkspace({
   function guard(t: ClashTarget, added: BimIssueModel[] = []) {
     return clashGuard(ref(t), refs(t), t.row.pointMeters, [...issues, ...added], deleted);
   }
-  function formatClashDescription(tName: string, r: ClashResult) {
-    const lines = [`Clash Test: ${tName} (${r.name})`];
-    if (r.gridLocation || r.level) {
-      lines.push(`Location: ${[r.gridLocation, r.level].filter(Boolean).join(" : ")}`);
-    }
-    if (r.penetrationMeters != null) {
-      lines.push(`Penetration: ${(r.penetrationMeters * 1000).toFixed(1)} mm`);
-    }
-    r.sides.forEach((s, idx) => {
-      const tag = idx === 0 ? "Side A" : "Side B";
-      const parts = [s.name, s.category, s.model, s.elementId ? `#${s.elementId}` : ""].filter(Boolean);
-      if (parts.length) lines.push(`${tag}: ${parts.join(" · ")}`);
-    });
-    if (r.comments?.length) {
-      lines.push("Navisworks Log:");
-      r.comments.forEach((c) => {
-        lines.push(`- [${c.createdAt || "-"}] ${c.user}: ${c.body}`);
-      });
-    }
-    return lines.join("\n");
-  }
   function resolveGroupMeta(t: ClashTarget): ClashReportGroup | undefined {
     if (!t.group || !data?.reportGroups.length) return undefined;
     return findClashReportGroup(data.reportGroups, t.row.testGuid, t.row.groupGuid, t.row.name);
@@ -424,15 +405,28 @@ export function ClashDetectionWorkspace({
     if (!test || !targets.length || creating.current) return;
     let skipCount = 0;
     let ruleMatchedCount = 0;
+    let groupCount = 0;
+    let singleCount = 0;
+    const previewItems: NonNullable<BatchClashCreatePreview["items"]> = [];
     for (const t of targets) {
       const { duplicate, tombstone } = guard(t);
       if (duplicate || tombstone) {
         skipCount++;
         continue;
       }
+      const gMeta = resolveGroupMeta(t);
+      const isGroup = Boolean(t.group);
+      if (isGroup) groupCount++;
+      else singleCount++;
+      previewItems.push({
+        title: `${test.name.split("_")[0]} · ${gMeta?.name || t.row.name}`,
+        isGroup,
+        memberCount: (t.members ?? [t.row]).length,
+        hasReportImage: Boolean(gMeta?.beforeImage || t.row.beforeImage),
+      });
       const assignment = resolveClashIssueAssignment({
         clashTestName: test.name,
-        clashAssignee: resolveGroupMeta(t)?.assignedTo || t.row.assignedTo,
+        clashAssignee: gMeta?.assignedTo || t.row.assignedTo,
         fallbackPriority: testPriority(test),
         rules: autoAssignRules,
       });
@@ -440,7 +434,17 @@ export function ClashDetectionWorkspace({
     }
     setBatchRequest({
       targets,
-      preview: { total: targets.length, createCount: targets.length - skipCount, skipCount, ruleMatchedCount, testName: test.name },
+      preview: {
+        total: targets.length,
+        createCount: targets.length - skipCount,
+        skipCount,
+        ruleMatchedCount,
+        testName: test.name,
+        groupCount,
+        singleCount,
+        defaultSubtype: resolveClashIssueSubtype(test.testType),
+        items: previewItems,
+      },
     });
   }
   async function create(targets: ClashTarget[], batch: boolean, overrides?: BatchClashIssueOverrides) {
@@ -538,6 +542,12 @@ export function ClashDetectionWorkspace({
             priority: assignment.priorityFromRule ? assignment.priority : undefined,
           };
         }
+        const defaultSubtype = resolveClashIssueSubtype(test.testType);
+        const effectiveSubtype = (
+          overrides?.issueSubtype !== undefined ? overrides.issueSubtype : defaultSubtype
+        ).trim();
+        const isGroupTarget = Boolean(t.group);
+        const memberCount = (t.members ?? [r]).length;
         drafts.push(
           newSpatialIssue(p, capture, {
             sourceType: "Clash",
@@ -545,12 +555,19 @@ export function ClashDetectionWorkspace({
             clashTestName: test.name,
             title: `${test.name.split("_")[0]} · ${r.name}`,
             issueType: overrides?.issueType || "Clash",
+            status: overrides?.status || "Open",
             priority: assignment.priority,
             level: r.level || spatial.level,
             location: r.gridLocation || spatial.gridLocation,
             assignee: assignment.assignee,
-            description: formatClashDescription(test.name, r),
+            description: formatClashIssueDescription(
+              test.name,
+              r,
+              isGroupTarget ? { isGroup: true, memberCount } : undefined,
+            ),
             elementRefs: itemRefs,
+            ...(effectiveSubtype ? { issueSubtype: effectiveSubtype } : {}),
+            ...(overrides?.startDate ? { startDate: overrides.startDate } : {}),
             ...(overrides?.watchers?.length ? { watchers: [...overrides.watchers] } : {}),
             ...(overrides?.dueDate ? { dueDate: overrides.dueDate } : {}),
             ...(overrides?.rootCause ? { rootCause: overrides.rootCause } : {}),

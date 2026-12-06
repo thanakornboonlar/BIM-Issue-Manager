@@ -1,4 +1,4 @@
-import type { BimIssueModel, ClashAutoAssignRuleModel, DeletedSourceTombstone, IssueElementRef, IssuePriority } from "./types";
+import type { BimIssueModel, ClashAutoAssignRuleModel, DeletedSourceTombstone, IssueElementRef, IssuePriority, IssueStatus } from "./types";
 import type { ClashResult, ClashTest, Point } from "./clash-xml-parser";
 
 const GUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -239,6 +239,45 @@ export function matchClashAutoAssignRule(
   return null;
 }
 
+export function resolveClashIssueSubtype(testType?: string | null): string {
+  const raw = (testType ?? "").trim();
+  const key = raw.toLowerCase().replace(/[\s_-]+/g, "");
+  if (key === "hard" || key === "hardconservative" || key === "hardclash") return "Hard Clash";
+  if (key === "clearance") return "Clearance";
+  if (key === "duplicate" || key === "duplicates") return "Duplicate";
+  return raw;
+}
+
+export function formatClashIssueDescription(
+  testName: string,
+  row: ClashResult,
+  groupInfo?: { isGroup: boolean; memberCount: number },
+): string {
+  const header =
+    groupInfo?.isGroup && groupInfo.memberCount > 0
+      ? `Clash Test: ${testName} (Group · ${groupInfo.memberCount} clashes)`
+      : `Clash Test: ${testName} (${row.name})`;
+  const lines = [header];
+  if (row.gridLocation || row.level) {
+    lines.push(`Location: ${[row.gridLocation, row.level].filter(Boolean).join(" : ")}`);
+  }
+  if (row.penetrationMeters != null) {
+    lines.push(`Penetration: ${(row.penetrationMeters * 1000).toFixed(1)} mm`);
+  }
+  row.sides.forEach((s, idx) => {
+    const tag = idx === 0 ? "Side A" : "Side B";
+    const parts = [s.name, s.category, s.model, s.elementId ? `#${s.elementId}` : ""].filter(Boolean);
+    if (parts.length) lines.push(`${tag}: ${parts.join(" · ")}`);
+  });
+  if (row.comments?.length) {
+    lines.push("Navisworks Log:");
+    row.comments.forEach((c) => {
+      lines.push(`- [${c.createdAt || "-"}] ${c.user}: ${c.body}`);
+    });
+  }
+  return lines.join("\n");
+}
+
 /** Shared defaults chosen in the Batch Clash → Issue pre-fill modal. */
 export interface BatchClashIssueOverrides {
   /** "rule" = clash assignee, else the matching Auto-Assign Rule (recommended); "fixed" = one assignee for all. */
@@ -247,9 +286,12 @@ export interface BatchClashIssueOverrides {
   /** "rule" = matching rule's default priority, else the clash test priority; "fixed" = one priority for all. */
   priorityMode: "rule" | "fixed";
   priority?: IssuePriority;
+  status?: IssueStatus;
+  startDate?: string;
   watchers?: string[];
   dueDate?: string;
   issueType?: string;
+  issueSubtype?: string;
   rootCause?: string;
   /** Published (true) or Draft (false, R15) for every created issue. */
   isPublished?: boolean;

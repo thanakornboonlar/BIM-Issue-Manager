@@ -6,7 +6,7 @@ import { Check, PenLine, Plus, RotateCcw, Sparkles, User, Users, X } from "lucid
 import { ClashButton, tr, type Language } from "./ClashControls";
 import { ImageMarkupEditor } from "./ui/ImageMarkupEditor";
 import type { MemberPickerOption } from "@/lib/clash-workspace";
-import type { BimIssueModel, IssuePriority } from "@/lib/types";
+import type { BimCustomFieldDefinition, BimIssueModel, IssuePriority, IssueStatus } from "@/lib/types";
 
 /** Values a clash draft received from a matching Auto-Assign Rule (shown until the user edits them). */
 export interface ClashAutoAssignPrefill {
@@ -24,6 +24,23 @@ export const ISSUE_TYPE_SUGGESTIONS = [
   "Model Error",
   "Safety",
   "RFI",
+];
+
+export const ISSUE_SUBTYPE_SUGGESTIONS = [
+  "Hard Clash",
+  "Clearance",
+  "Duplicate",
+  "Soft Clash",
+  "Design Coordination",
+  "Constructability",
+];
+
+export const ISSUE_STATUS_OPTIONS: IssueStatus[] = [
+  "Open",
+  "InProgress",
+  "Pending",
+  "InReview",
+  "Closed",
 ];
 
 export const ROOT_CAUSE_PRESETS = [
@@ -44,6 +61,7 @@ export function CreateIssueModal({
   alternateSnapshot,
   memberOptions = [],
   rootCauseOptions = [],
+  customFieldDefinitions = [],
   autoAssign,
 }: {
   draft: BimIssueModel;
@@ -54,6 +72,7 @@ export function CreateIssueModal({
   alternateSnapshot?: { labelEn: string; labelTh: string; dataUrl: string };
   memberOptions?: MemberPickerOption[];
   rootCauseOptions?: string[];
+  customFieldDefinitions?: BimCustomFieldDefinition[];
   autoAssign?: ClashAutoAssignPrefill;
 }) {
   const [issue, setIssue] = useState(draft),
@@ -162,8 +181,33 @@ export function CreateIssueModal({
     setWatcherInput("");
   };
 
+  const activeCustomFields = useMemo(
+    () =>
+      (customFieldDefinitions ?? [])
+        .filter((f) => f.isActive && f.id.trim())
+        .slice()
+        .sort((a, b) => a.displayOrder - b.displayOrder),
+    [customFieldDefinitions],
+  );
+
+  const setCustomFieldValue = (fieldId: string, rawVal: string) => {
+    const key = fieldId.trim().toLowerCase();
+    setIssue((prev) => {
+      const next = { ...(prev.customFieldValues ?? {}) };
+      if (rawVal === "") {
+        delete next[key];
+      } else {
+        next[key] = rawVal;
+      }
+      return {
+        ...prev,
+        customFieldValues: Object.keys(next).length > 0 ? next : undefined,
+      };
+    });
+  };
+
   const field = (
-    key: "title" | "issueType" | "dueDate",
+    key: "title" | "issueType" | "issueSubtype" | "startDate" | "dueDate" | "level" | "location",
     en: string,
     thai: string,
     type = "text",
@@ -173,7 +217,13 @@ export function CreateIssueModal({
       <input
         required={key === "title"}
         type={type}
-        list={key === "issueType" ? "create-issue-type-options" : undefined}
+        list={
+          key === "issueType"
+            ? "create-issue-type-options"
+            : key === "issueSubtype"
+              ? "create-issue-subtype-options"
+              : undefined
+        }
         className="h-9 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
         value={issue[key] ?? ""}
         onChange={(e) => setIssue({ ...issue, [key]: e.target.value })}
@@ -201,11 +251,28 @@ export function CreateIssueModal({
             const nextImages = issue.images.length
               ? [{ ...issue.images[0], dataUrl: chosenImage }, ...issue.images.slice(1)]
               : issue.images;
+            const cleanSubtype = issue.issueSubtype?.trim() || undefined;
+            const cleanStartDate = issue.startDate?.trim() || undefined;
+            const cleanedCustomFields = issue.customFieldValues
+              ? Object.fromEntries(
+                  Object.entries(issue.customFieldValues)
+                    .map(([k, v]) => [k.trim().toLowerCase(), v.trim()] as const)
+                    .filter(([k, v]) => k && v),
+                )
+              : undefined;
             await onSave({
               ...issue,
               title: issue.title.trim(),
               assignee: issue.assignee.trim(),
               rootCause: issue.rootCause.trim(),
+              level: issue.level.trim(),
+              location: issue.location.trim(),
+              issueSubtype: cleanSubtype,
+              startDate: cleanStartDate,
+              customFieldValues:
+                cleanedCustomFields && Object.keys(cleanedCustomFields).length > 0
+                  ? cleanedCustomFields
+                  : undefined,
               images: nextImages,
             });
           } catch (err) {
@@ -219,9 +286,34 @@ export function CreateIssueModal({
             <option key={item} value={item} />
           ))}
         </datalist>
-        <h2 id="create-issue-title" className="text-sm font-bold text-bim-ink">
-          {th ? "สร้างประเด็น BIM" : "Create BIM Issue"}
-        </h2>
+        <datalist id="create-issue-subtype-options">
+          {ISSUE_SUBTYPE_SUGGESTIONS.map((item) => (
+            <option key={item} value={item} />
+          ))}
+        </datalist>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="create-issue-title" className="text-sm font-bold text-bim-ink">
+            {th ? "สร้างประเด็น BIM" : "Create BIM Issue"}
+          </h2>
+          <RichTooltip
+            layout="contents"
+            title={th ? "บันทึกเป็นฉบับร่าง" : "Save as Draft"}
+            description={th
+              ? "ซ่อนประเด็นนี้จากผู้ร่วมทีมทั่วไปจนกว่าจะกดเผยแพร่ภายหลัง"
+              : "Keep this issue hidden from general team members until published later."}
+            hint={th ? "เหมือนช่อง Save as Draft ใน Navisworks" : "Matches Navisworks Save as Draft (unpublished)."}
+          >
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-bim-line bg-bim-canvas px-2 py-1 text-xs font-semibold text-amber-800">
+              <input
+                type="checkbox"
+                checked={issue.isPublished === false}
+                onChange={(e) => setIssue({ ...issue, isPublished: !e.target.checked })}
+                className="cursor-pointer accent-amber-600"
+              />
+              <span>{th ? "ฉบับร่าง (ยังไม่เผยแพร่)" : "Save as Draft (unpublished)"}</span>
+            </label>
+          </RichTooltip>
+        </div>
         <p>
           <span className="rounded-full bg-bim-brandSoft px-2 py-1 text-xs font-semibold text-bim-brandDark">
             {issue.sourceType === "Manual"
@@ -337,6 +429,21 @@ export function CreateIssueModal({
         {field("title", "Title", "ชื่อประเด็น")}
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {field("issueType", "Issue type", "ประเภทประเด็น")}
+          {field("issueSubtype", "Subtype", "ประเภทย่อย (Subtype)")}
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label className="grid gap-1 text-xs font-medium text-bim-ink2">
+            <span>{th ? "สถานะ (Status)" : "Status"}</span>
+            <select
+              className="h-9 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+              value={issue.status}
+              onChange={(e) => setIssue({ ...issue, status: e.target.value as IssueStatus })}
+            >
+              {ISSUE_STATUS_OPTIONS.map((v) => (
+                <option key={v} value={v}>{v}</option>
+              ))}
+            </select>
+          </label>
           <label className="grid gap-1 text-xs font-medium text-bim-ink2">
             <span className="inline-flex items-center gap-1.5">
               {th ? "ความสำคัญ" : "Priority"}
@@ -383,7 +490,6 @@ export function CreateIssueModal({
           </div>
 
           <div className="grid content-start gap-2">
-            {field("dueDate", "Due date", "กำหนดส่ง", "date")}
             <div className="grid gap-1 text-xs font-medium text-bim-ink2">
               <span>{th ? "สาเหตุ (Root Cause)" : "Root Cause"}</span>
               <select
@@ -409,6 +515,12 @@ export function CreateIssueModal({
               />
             </div>
           </div>
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {field("startDate", "Start date", "วันที่เริ่ม", "date")}
+          {field("dueDate", "Due date", "กำหนดส่ง", "date")}
+          {field("level", "Level", "ชั้น / ระดับ")}
+          {field("location", "Location (Grid)", "ตำแหน่ง (Grid)")}
         </div>
 
         <div className="grid gap-1.5 rounded border border-bim-line bg-bim-canvas p-2.5 text-xs">
@@ -505,6 +617,69 @@ export function CreateIssueModal({
             onChange={(e) => setIssue({ ...issue, description: e.target.value })}
           />
         </label>
+        {activeCustomFields.length > 0 && (
+          <div className="grid gap-2 rounded border border-bim-line bg-bim-canvas p-2.5 text-xs">
+            <div className="font-semibold text-bim-ink2">
+              {th ? "ฟิลด์กำหนดเองจาก Desktop (Custom Fields)" : "Custom Fields"}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {activeCustomFields.map((cf) => {
+                const key = cf.id.trim().toLowerCase();
+                const val = issue.customFieldValues?.[key] ?? "";
+                const fType = (cf.fieldType ?? "").trim().toLowerCase();
+                const options = (cf.optionsText ?? "")
+                  .split(/[\r\n|;]+/)
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                const labelText = cf.isRequired ? `${cf.name} *` : cf.name;
+                if (fType === "checkbox" || fType === "bool" || fType === "boolean") {
+                  return (
+                    <label key={cf.id} className="inline-flex h-9 cursor-pointer items-center gap-2 rounded border border-bim-line bg-bim-surface px-2.5 text-xs font-medium text-bim-ink2">
+                      <input
+                        type="checkbox"
+                        required={cf.isRequired}
+                        checked={val.toLowerCase() === "true"}
+                        onChange={(e) => setCustomFieldValue(cf.id, e.target.checked ? "true" : "")}
+                        className="cursor-pointer accent-bim-brand"
+                      />
+                      <span>{labelText}</span>
+                    </label>
+                  );
+                }
+                if ((fType === "dropdown" || fType === "list" || fType === "select") && options.length > 0) {
+                  return (
+                    <label key={cf.id} className="grid gap-1 text-xs font-medium text-bim-ink2">
+                      <span>{labelText}</span>
+                      <select
+                        required={cf.isRequired}
+                        className="h-9 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+                        value={val}
+                        onChange={(e) => setCustomFieldValue(cf.id, e.target.value)}
+                      >
+                        <option value="">{th ? "— เลือก —" : "— Select —"}</option>
+                        {options.map((opt) => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                }
+                return (
+                  <label key={cf.id} className="grid gap-1 text-xs font-medium text-bim-ink2">
+                    <span>{labelText}</span>
+                    <input
+                      type={fType === "date" ? "date" : "text"}
+                      required={cf.isRequired}
+                      className="h-9 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+                      value={val}
+                      onChange={(e) => setCustomFieldValue(cf.id, e.target.value)}
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
         {error && <p role="alert" className="text-xs font-semibold text-red-700">{error}</p>}
         <footer className="flex justify-end gap-2 pt-1">
           <ClashButton

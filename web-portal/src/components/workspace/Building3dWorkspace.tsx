@@ -1039,6 +1039,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             autoAssign={draft.autoAssign}
             memberOptions={memberPickerOptions}
             rootCauseOptions={rootCauseOptions}
+            customFieldDefinitions={activeBuilding.lastSync?.customFields}
             onCancel={()=>setDraft(null)}
             onSave={issue=>saveIssues([issue],draft.confirmedDeletion)}
           />

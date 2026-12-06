@@ -8210,3 +8210,101 @@ test("computeClashMarkerVisuals & buildClashCrosshairVertices keep 3D clash targ
   assert.equal(viewportSource.includes("SphereGeometry(0.16, 16, 12)"), false);
   assert.ok(viewportSource.includes("computeClashMarkerVisuals"));
 });
+
+test("clash-dedup subtype & group description helpers and UI Navisworks parity round-trip", async () => {
+  const issueDesc = loadTsModule("src/lib/issue-description.ts");
+
+  // 1. resolveClashIssueSubtype mirrors Navisworks ClashIntegrationService.ResolveIssueSubtype
+  assert.equal(dedup.resolveClashIssueSubtype("hard"), "Hard Clash");
+  assert.equal(dedup.resolveClashIssueSubtype("hard_conservative"), "Hard Clash");
+  assert.equal(dedup.resolveClashIssueSubtype("Hard Clash"), "Hard Clash");
+  assert.equal(dedup.resolveClashIssueSubtype("clearance"), "Clearance");
+  assert.equal(dedup.resolveClashIssueSubtype("duplicate"), "Duplicate");
+  assert.equal(dedup.resolveClashIssueSubtype("Custom Rule"), "Custom Rule");
+  assert.equal(dedup.resolveClashIssueSubtype(""), "");
+
+  // 2. formatClashIssueDescription produces Group · N clashes header and parses cleanly
+  const sampleRow = {
+    id: "r1",
+    name: "Clash 101",
+    testGuid: "11111111-1111-1111-1111-111111111111",
+    groupGuid: "22222222-2222-2222-2222-222222222222",
+    status: "New",
+    level: "FL02",
+    gridLocation: "C.H-C.1",
+    assignedTo: "",
+    foundAt: "",
+    penetrationMeters: 0.024,
+    sides: [
+      { key: "a", model: "ST.ifc", name: "Slab 200", category: "Floors", elementId: 1001 },
+      { key: "b", model: "MEP.ifc", name: "Pipe 100", category: "Pipes", elementId: 2002 },
+    ],
+  };
+  const groupDesc = dedup.formatClashIssueDescription("CT11_STR_Slab vs MEP_Pipe", sampleRow, {
+    isGroup: true,
+    memberCount: 2,
+  });
+  assert.ok(groupDesc.startsWith("Clash Test: CT11_STR_Slab vs MEP_Pipe (Group · 2 clashes)"));
+  const parsedGroupDesc = issueDesc.parseClashDescription(groupDesc);
+  assert.ok(parsedGroupDesc);
+  assert.equal(parsedGroupDesc.testName, "CT11_STR_Slab vs MEP_Pipe");
+  assert.equal(parsedGroupDesc.penetration, "24.0 mm");
+
+  const singleDesc = dedup.formatClashIssueDescription("CT11_STR_Slab vs MEP_Pipe", sampleRow);
+  assert.ok(singleDesc.startsWith("Clash Test: CT11_STR_Slab vs MEP_Pipe (Clash 101)"));
+
+  // 3. End-to-end .bimsync round-trip for a Web-created Clash Group Draft issue with Subtype, StartDate & CustomFieldValues
+  const cfId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const clashGroupIssue = {
+    id: "33333333-3333-4333-8333-333333333333",
+    displayId: "ISSUE-055",
+    title: "CT11 · New Group",
+    description: groupDesc,
+    issueType: "Clash",
+    issueSubtype: dedup.resolveClashIssueSubtype("hard"),
+    status: "InProgress",
+    priority: "High",
+    assignee: "Wichai",
+    watchers: ["Suda"],
+    startDate: "2026-12-06",
+    dueDate: "2026-12-20",
+    level: "WHEEL TRUCK LOADING",
+    location: "C.H-C.1",
+    rootCause: "Design Conflict",
+    isPublished: false,
+    coordinateMode: "Shared",
+    sourceType: "Clash",
+    sourceReference: dedup.clashReference("CT11_STR_Slab vs MEP_Pipe", sampleRow, true),
+    clashTestName: "CT11_STR_Slab vs MEP_Pipe",
+    elementRefs: dedup.sideRefs(sampleRow),
+    images: [],
+    timeline: [],
+    createdBy: "Web Lead",
+    updatedBy: "Web Lead",
+    updatedAtUtc: "2026-12-06T12:00:00.000Z",
+    customFieldValues: { [cfId]: "Zone-B" },
+  };
+  const bytes = await bimsyncExporter.exportBimsyncArchive([clashGroupIssue], {}, []);
+  const xml = await (await JSZip.loadAsync(bytes)).file("sync-manifest.xml").async("string");
+  assert.ok(xml.includes("<SourceReference>ClashGroup/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222</SourceReference>"));
+  assert.ok(xml.includes("<IssueSubtype>Hard Clash</IssueSubtype>"));
+  assert.ok(xml.includes("<StartDate>2026-12-06</StartDate>"));
+  assert.ok(xml.includes("<IsPublished>false</IsPublished>"));
+
+  const roundTripped = (await bimsyncParser.parseBimsyncArchive(bytes, [], [], false)).issues[0];
+  assert.equal(roundTripped.status, "InProgress");
+  assert.equal(roundTripped.issueSubtype, "Hard Clash");
+  assert.equal(roundTripped.startDate, "2026-12-06");
+  assert.equal(roundTripped.isPublished, false);
+  assert.equal(roundTripped.level, "WHEEL TRUCK LOADING");
+  assert.equal(roundTripped.location, "C.H-C.1");
+  assert.deepEqual(roundTripped.customFieldValues, { [cfId]: "Zone-B" });
+
+  // 4. Component source regression assertions for group checkboxes & Navisworks fields
+  const splitSrc = fs.readFileSync(path.join(rootDir, "src", "components", "ClashDrillDownSplitView.tsx"), "utf8");
+  const modalSrc = fs.readFileSync(path.join(rootDir, "src", "components", "CreateIssueModal.tsx"), "utf8");
+  assert.ok(splitSrc.includes("checkedGroups") && splitSrc.includes("toggleGroupSelection"));
+  for (const token of ["issueSubtype", "startDate", "isPublished", "customFieldDefinitions", 'field("level"', 'field("location"']) {
+    assert.ok(modalSrc.includes(token), `CreateIssueModal missing expected parity token: ${token}`);
+  }
+});
