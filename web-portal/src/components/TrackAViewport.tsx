@@ -34,12 +34,15 @@ import {
   Eye,
   EyeOff,
   Grid3x3,
+  Hand,
   Layers,
   Loader2,
   MapPin,
   Maximize2,
   MoreVertical,
+  MousePointer2,
   RefreshCw,
+  Rotate3d,
   RotateCcw,
   Ruler,
   Scissors,
@@ -88,6 +91,20 @@ import { newSpatialIssue } from "@/lib/clash-workspace";
 import { clashViewpoint, spatialLocation, type ClashBatch } from "@/lib/clash-geometry";
 import type { Point } from "@/lib/clash-xml-parser";
 import { ClashButton } from "./ClashControls";
+import {
+  computeDepthAwareDolly,
+  dragToOrbitAngles,
+  isNdcInView,
+  orbitAroundOffAxisPivot,
+  selectOrbitPivot,
+  type Vec3 as NavVec3,
+} from "@/lib/navis-orbit-math";
+
+/** Navisworks Navigation Bar modes for the left mouse button. */
+type NavMode = "select" | "orbit" | "pan";
+/** Closest the orbit target may sit ahead of the camera (m); also the minimum wheel-zoom depth. */
+const NAV_MIN_TARGET_DIST = 0.6;
+const toNavVec = (v: { x: number; y: number; z: number }): NavVec3 => ({ x: v.x, y: v.y, z: v.z });
 
 interface TrackAViewportProps {
   clashApiRef?: React.RefObject<ClashViewportApi | null>;
@@ -295,6 +312,7 @@ export default function TrackAViewport({
   const [isolateMode, setIsolateMode] = useState<"off" | "dim" | "hide">("off");
   const isolateOn = isolateMode !== "off";
   const [measureOn, setMeasureOn] = useState(false);
+  const [navMode, setNavMode] = useState<NavMode>("select");
   const [measurePts, setMeasurePts] = useState<THREE.Vector3[]>([]);
   const [measureDistM, setMeasureDistM] = useState<number | null>(null);
   const [pickedElement, setPickedElement] = useState<IfcElementIndexEntry | null>(null);
@@ -400,6 +418,12 @@ export default function TrackAViewport({
   const rightDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const selectedMeshCenterRef = useRef<THREE.Vector3 | null>(null);
   const pivotMarkerRef = useRef<THREE.Mesh | null>(null);
+  /** Live interaction flags read by the once-initialized pointer handlers. */
+  const navInteractionRef = useRef<{ navMode: NavMode; placing: boolean; measureOn: boolean }>({
+    navMode: "select",
+    placing: false,
+    measureOn: false,
+  });
   const pressedKeysRef = useRef<Set<string>>(new Set());
   const viewCubeTransformRef = useRef<HTMLDivElement | null>(null);
   const cameraAnimRef = useRef<{
@@ -988,10 +1012,12 @@ export default function TrackAViewport({
     container.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.08;
+    // Crisp 1:1 manual navigation like Navisworks / Revit: releasing the mouse stops instantly.
+    // Smooth easing is kept only for fly-to / presets / focus (cameraAnimRef tweens).
+    controls.enableDamping = false;
     controls.screenSpacePanning = true;
-    controls.zoomToCursor = true;
+    // Wheel zoom is handled by the depth-aware dolly below (OrbitControls only keeps touch pinch).
+    controls.zoomToCursor = false;
     controls.minPolarAngle = 0.05;
     controls.maxPolarAngle = Math.PI - 0.05;
     controls.mouseButtons = {
@@ -1024,15 +1050,95 @@ export default function TrackAViewport({
       }
     };
 
+    // True off-axis pivot orbit (Navisworks): camera + target rotate rigidly around the pivot, so
+    // starting a drag never re-aims the camera. OrbitControls never sees these gestures.
+    let orbitDrag: { pointerId: number; lastX: number; lastY: number; pivot: THREE.Vector3 } | null = null;
+
+    const beginPivotOrbit = (e: PointerEvent) => {
+      if (!controls.enabled) return false;
+      const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
+      const selected = selectedMeshCenterRef.current;
+      const selectedInView = selected ? isNdcInView(toNavVec(selected.clone().project(camera))) : false;
+      let centerHit: NavVec3 | null = null;
+      if (!hit && !selectedInView) {
+        const rect = dom.getBoundingClientRect();
+        const c = raycastSurfaceAtClient(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        centerHit = c ? toNavVec(c.point) : null;
+      }
+      const choice = selectOrbitPivot({
+        cursorHit: hit ? toNavVec(hit.point) : null,
+        selectedCenter: selected ? toNavVec(selected) : null,
+        isSelectedInView: selectedInView,
+        screenCenterHit: centerHit,
+        fallbackTarget: toNavVec(controls.target),
+      });
+      orbitDrag = {
+        pointerId: e.pointerId,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        pivot: new THREE.Vector3(choice.point.x, choice.point.y, choice.point.z),
+      };
+      cameraAnimRef.current = null;
+      try {
+        dom.setPointerCapture(e.pointerId);
+      } catch {
+        /* Synthetic events cannot be captured. */
+      }
+      showPivotAt(orbitDrag.pivot);
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return true;
+    };
+
+    const onOrbitPointerMove = (e: PointerEvent) => {
+      const drag = orbitDrag;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      e.stopImmediatePropagation();
+      const dx = e.clientX - drag.lastX;
+      const dy = e.clientY - drag.lastY;
+      drag.lastX = e.clientX;
+      drag.lastY = e.clientY;
+      if (!dx && !dy) return;
+      const { deltaAzimuth, deltaElevation } = dragToOrbitAngles(dx, dy, dom.clientHeight);
+      const next = orbitAroundOffAxisPivot({
+        cameraPos: toNavVec(camera.position),
+        target: toNavVec(controls.target),
+        pivot: toNavVec(drag.pivot),
+        deltaAzimuth,
+        deltaElevation,
+        minPolar: controls.minPolarAngle,
+        maxPolar: controls.maxPolarAngle,
+      });
+      camera.position.set(next.cameraPos.x, next.cameraPos.y, next.cameraPos.z);
+      controls.target.set(next.target.x, next.target.y, next.target.z);
+      controls.update();
+      needsRenderRef.current = true;
+    };
+
+    const endPivotOrbit = (e?: PointerEvent) => {
+      const drag = orbitDrag;
+      if (!drag || (e && e.pointerId !== drag.pointerId)) return;
+      orbitDrag = null;
+      try {
+        dom.releasePointerCapture(drag.pointerId);
+      } catch {
+        /* Already released. */
+      }
+      hidePivot();
+    };
+    const onOrbitBlur = () => endPivotOrbit();
+
     const onPointerDownCapture = (e: PointerEvent) => {
       setContextMenu(null);
       if (cameraAnimRef.current) {
         cameraAnimRef.current = null;
-        controls.enableDamping = true;
       }
 
       if (e.button === 0) {
         leftDownPosRef.current = { x: e.clientX, y: e.clientY };
+        const nav = navInteractionRef.current;
+        // Orbit mode: left-drag orbits around the surface under the cursor (Navigation Bar parity).
+        if (nav.navMode === "orbit" && !nav.placing && !nav.measureOn) beginPivotOrbit(e);
         return;
       }
 
@@ -1048,42 +1154,15 @@ export default function TrackAViewport({
         }
         lastMiddleDownRef.current = now;
 
-        // OrbitControls natively flips MIDDLE (MOUSE.PAN) -> ROTATE when shiftKey is held!
-        // Never mutate controls.mouseButtons.MIDDLE to ROTATE on shiftKey, or OrbitControls double-flips back to PAN.
-        if (e.shiftKey) {
-          if (selectedMeshCenterRef.current) {
-            controls.target.copy(selectedMeshCenterRef.current);
-            showPivotAt(selectedMeshCenterRef.current);
-          } else {
-            const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
-            if (hit) {
-              controls.target.copy(hit.point);
-              showPivotAt(hit.point);
-            } else {
-              showPivotAt(controls.target);
-            }
-          }
-        }
+        // Shift + Middle = constrained orbit around the cursor pivot; plain Middle stays OrbitControls pan.
+        if (e.shiftKey) beginPivotOrbit(e);
         return;
       }
 
       if (e.button === 2) {
         rightDownPosRef.current = { x: e.clientX, y: e.clientY };
-        // OrbitControls natively flips RIGHT (MOUSE.PAN) -> ROTATE when shiftKey is held.
-        if (e.shiftKey) {
-          if (selectedMeshCenterRef.current) {
-            controls.target.copy(selectedMeshCenterRef.current);
-            showPivotAt(selectedMeshCenterRef.current);
-          } else {
-            const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
-            if (hit) {
-              controls.target.copy(hit.point);
-              showPivotAt(hit.point);
-            } else {
-              showPivotAt(controls.target);
-            }
-          }
-        }
+        // Shift + Right = constrained orbit; plain Right stays pan / context menu.
+        if (e.shiftKey) beginPivotOrbit(e);
       }
     };
 
@@ -1093,12 +1172,48 @@ export default function TrackAViewport({
     const onAuxClick = (e: MouseEvent) => {
       if (e.button === 1) e.preventDefault();
     };
-    const onWheelCloseMenu = () => {
+    // Depth-aware cursor dolly: replaces OrbitControls.zoomToCursor, which stalls near its target.
+    const wheelRay = new THREE.Raycaster();
+    const wheelNdc = new THREE.Vector2();
+    let wheelDepthCache: { x: number; y: number; at: number; hitDistance: number | null } | null = null;
+    const onWheelDolly = (e: WheelEvent) => {
       setContextMenu(null);
-      if (cameraAnimRef.current) {
-        cameraAnimRef.current = null;
-        controls.enableDamping = true;
-      }
+      cameraAnimRef.current = null;
+      if (!controls.enabled) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const rect = dom.getBoundingClientRect();
+      wheelNdc.set(
+        ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+        -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+      );
+      wheelRay.setFromCamera(wheelNdc, camera);
+      const now = performance.now();
+      const cache = wheelDepthCache;
+      // Reuse the last depth for a fast notch burst at the same cursor spot (one raycast per gesture).
+      const hitDistance =
+        cache && now - cache.at < 90 && Math.hypot(e.clientX - cache.x, e.clientY - cache.y) < 4
+          ? cache.hitDistance
+          : raycastSurfaceAtClient(e.clientX, e.clientY)?.distance ?? null;
+      const scaleByMode = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? Math.max(1, dom.clientHeight) : 1;
+      const next = computeDepthAwareDolly({
+        cameraPos: toNavVec(camera.position),
+        target: toNavVec(controls.target),
+        cursorRayDir: toNavVec(wheelRay.ray.direction),
+        hitDistance,
+        wheelDelta: e.deltaY * scaleByMode,
+        minTargetDist: NAV_MIN_TARGET_DIST,
+      });
+      camera.position.set(next.cameraPos.x, next.cameraPos.y, next.cameraPos.z);
+      controls.target.set(next.target.x, next.target.y, next.target.z);
+      controls.update();
+      needsRenderRef.current = true;
+      wheelDepthCache = {
+        x: e.clientX,
+        y: e.clientY,
+        at: now,
+        hitDistance: hitDistance != null ? Math.max(0, hitDistance - next.moveDistance) : null,
+      };
     };
     const onContextMenu = (e: MouseEvent) => {
       e.preventDefault();
@@ -1145,17 +1260,27 @@ export default function TrackAViewport({
     dom.addEventListener("pointerdown", onPointerDownCapture, { capture: true });
     dom.addEventListener("mousedown", onMouseDownBlockMiddle);
     dom.addEventListener("auxclick", onAuxClick);
-    dom.addEventListener("wheel", onWheelCloseMenu, { passive: true });
+    dom.addEventListener("wheel", onWheelDolly, { capture: true, passive: false });
+    dom.addEventListener("pointermove", onOrbitPointerMove, { capture: true });
+    dom.addEventListener("pointerup", endPivotOrbit, { capture: true });
+    dom.addEventListener("pointercancel", endPivotOrbit, { capture: true });
+    window.addEventListener("blur", onOrbitBlur);
     dom.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("pointerup", hidePivot);
     window.addEventListener("blur", hidePivot);
 
-    // Navisworks Green Orbit Pivot Sphere Indicator
+    // Orbit pivot marker: orange core with a sky-blue halo at the real pivot (never moves the camera).
     const pivotSphere = new THREE.Mesh(
       new THREE.SphereGeometry(0.16, 16, 16),
-      new THREE.MeshBasicMaterial({ color: 0x16a34a, depthTest: false })
+      new THREE.MeshBasicMaterial({ color: 0xea580c, depthTest: false })
     );
     pivotSphere.renderOrder = 999;
+    const pivotHalo = new THREE.Mesh(
+      new THREE.SphereGeometry(0.3, 20, 20),
+      new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.28, depthTest: false, depthWrite: false })
+    );
+    pivotHalo.renderOrder = 998;
+    pivotSphere.add(pivotHalo);
     pivotSphere.visible = false;
     scene.add(pivotSphere);
     pivotMarkerRef.current = pivotSphere;
@@ -1295,7 +1420,6 @@ export default function TrackAViewport({
         camera.position.copy(controls.target).add(offset);
         if (t >= 1) {
           cameraAnimRef.current = null;
-          controls.enableDamping = true;
         }
       }
 
@@ -1304,7 +1428,6 @@ export default function TrackAViewport({
       let walked = false;
       if (keys.size > 0) {
         cameraAnimRef.current = null;
-        controls.enableDamping = true;
         const speed = 0.16;
         camera.getWorldDirection(walkForward);
         walkForward.y = 0;
@@ -1383,6 +1506,10 @@ export default function TrackAViewport({
       clashSideAMat.dispose();
       clashSideBMat.dispose();
       clashMarkerMat.dispose();
+      for (const marker of [pivotSphere, pivotHalo]) {
+        marker.geometry.dispose();
+        (marker.material as THREE.Material).dispose();
+      }
       if (previewPinMeshRef.current) {
         scene.remove(previewPinMeshRef.current);
         previewPinMeshRef.current.geometry.dispose();
@@ -1404,7 +1531,11 @@ export default function TrackAViewport({
       dom.removeEventListener("pointerdown", onPointerDownCapture, { capture: true });
       dom.removeEventListener("mousedown", onMouseDownBlockMiddle);
       dom.removeEventListener("auxclick", onAuxClick);
-      dom.removeEventListener("wheel", onWheelCloseMenu);
+      dom.removeEventListener("wheel", onWheelDolly, { capture: true });
+      dom.removeEventListener("pointermove", onOrbitPointerMove, { capture: true });
+      dom.removeEventListener("pointerup", endPivotOrbit, { capture: true });
+      dom.removeEventListener("pointercancel", endPivotOrbit, { capture: true });
+      window.removeEventListener("blur", onOrbitBlur);
       dom.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("pointerup", hidePivot);
       window.removeEventListener("blur", hidePivot);
@@ -3055,6 +3186,19 @@ export default function TrackAViewport({
     }
     requestRender();
   }, [draftPinPoint, originOffset, placing, requestRender, toScenePoint]);
+  // Navigation Bar mode → left mouse button: Select (pick), Orbit (pivot orbit, handled in the
+  // pointer capture listener) or Pan (OrbitControls pan). Pin placing / measuring keep left-click.
+  useEffect(() => {
+    navInteractionRef.current = { navMode, placing, measureOn };
+    const ctrl = controlsRef.current;
+    if (ctrl) {
+      ctrl.mouseButtons = {
+        ...ctrl.mouseButtons,
+        LEFT: navMode === "pan" && !placing && !measureOn ? THREE.MOUSE.PAN : null,
+      };
+    }
+  }, [navMode, placing, measureOn]);
+
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
 
@@ -3065,6 +3209,8 @@ export default function TrackAViewport({
       );
       if (moved > 5) return;
     }
+    // Orbit / Pan modes use the left button for navigation only (no accidental re-selection).
+    if (navMode !== "select" && !placing && !measureOn) return;
 
     const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
     if (!hit) {
@@ -3253,6 +3399,56 @@ export default function TrackAViewport({
               <span className="mx-0.5 h-4 w-px bg-bim-line" aria-hidden="true" />
             </>
           )}
+
+          <div
+            role="group"
+            aria-label={isTH ? "โหมดนำทาง 3D" : "3D navigation mode"}
+            className="inline-flex items-center gap-0.5 rounded-md border border-bim-lineStrong bg-bim-surface p-0.5"
+          >
+            {([
+              {
+                mode: "select" as const,
+                icon: MousePointer2,
+                title: isTH ? "โหมดเลือก (Select)" : "Select mode",
+                description: isTH
+                  ? "คลิกซ้ายเลือกชิ้นงาน · ลากปุ่มกลาง/ขวา = แพน · Shift + กลาง/ขวา = หมุนรอบจุดใต้เมาส์"
+                  : "Left-click selects elements · Middle/Right drag pans · Shift + Middle/Right orbits around the point under the cursor.",
+                hint: isTH ? "ดับเบิลคลิกปุ่มกลาง = ซูมเต็มโมเดล" : "Double-click the middle button to zoom extents.",
+              },
+              {
+                mode: "orbit" as const,
+                icon: Rotate3d,
+                title: isTH ? "โหมดหมุน (Orbit)" : "Orbit mode",
+                description: isTH
+                  ? "ลากคลิกซ้ายเพื่อหมุนรอบจุดที่เมาส์ชี้ เหมือน Navigation Bar ของ Navisworks (ตึกไม่เอียง)"
+                  : "Left-drag orbits around the surface under the cursor, like the Navisworks Navigation Bar (no roll).",
+                hint: isTH ? "หยุดลากแล้วกล้องหยุดทันที · ปุ่มกลาง/ขวายังแพนได้ตามปกติ" : "Stops the instant you release · Middle/Right still pan.",
+              },
+              {
+                mode: "pan" as const,
+                icon: Hand,
+                title: isTH ? "โหมดเลื่อน (Pan)" : "Pan mode",
+                description: isTH ? "ลากคลิกซ้ายเพื่อเลื่อนมุมมองขนานกับหน้าจอ" : "Left-drag pans the view parallel to the screen.",
+                hint: isTH ? "ล้อเมาส์ซูมตามความลึกใต้เคอร์เซอร์" : "The mouse wheel zooms by the depth under the cursor.",
+              },
+            ]).map(({ mode, icon: Icon, title, description, hint }) => (
+              <RichTooltip key={mode} title={title} description={description} hint={hint}>
+                <button
+                  type="button"
+                  aria-label={title}
+                  aria-pressed={navMode === mode}
+                  onClick={() => setNavMode(mode)}
+                  className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                    navMode === mode
+                      ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                      : "border-transparent text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} aria-hidden />
+                </button>
+              </RichTooltip>
+            ))}
+          </div>
 
           <SplitButton
             lang={lang}

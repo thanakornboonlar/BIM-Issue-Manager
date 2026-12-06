@@ -1,6 +1,6 @@
 import JSZip from "jszip";
 import { ensureGuid, isCanonicalGuid } from "./bimsync-exporter";
-import { webSourceReference } from "./clash-dedup";
+import { normalizeClashAutoAssignRules, webSourceReference } from "./clash-dedup";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { autoMatchIssueToRoom } from "./spatial-link";
 import type {
@@ -303,23 +303,35 @@ export async function parseBimsyncArchive(
     throw new Error("Invalid sync-manifest.xml root element.");
   }
 
-  // Optional team_directory.json bundled in .bimsync packages
+  // Optional team_directory.json bundled in .bimsync packages. Desktop writes camelCase keys
+  // (`members`, `displayName`, `autoAssignRules`); older Web exports wrote PascalCase.
   const teamMembers: TeamMemberModel[] = [];
+  let clashAutoAssignRules: ReturnType<typeof normalizeClashAutoAssignRules> | undefined;
   const dirFile = zip.file("team_directory.json");
   if (dirFile) {
     try {
-      const dirJson = JSON.parse(await dirFile.async("string"));
-      for (const m of asArray<Record<string, unknown>>(dirJson?.Members || dirJson?.members)) {
-        if (!m || !m.DisplayName) continue;
+      const dirJson = JSON.parse((await dirFile.async("string")).replace(/^\uFEFF/, "")) as Record<string, unknown>;
+      const key = (obj: Record<string, unknown>, name: string) => {
+        if (name in obj) return obj[name];
+        const lower = name.toLowerCase();
+        const match = Object.keys(obj).find((k) => k.toLowerCase() === lower);
+        return match === undefined ? undefined : obj[match];
+      };
+      for (const m of asArray<Record<string, unknown>>(key(dirJson, "members") as Record<string, unknown>[])) {
+        if (!m || typeof m !== "object") continue;
+        const displayName = String(key(m, "displayName") ?? "").trim();
+        if (!displayName) continue;
         teamMembers.push({
-          displayName: String(m.DisplayName),
-          email: String(m.Email ?? ""),
-          role: String(m.Role ?? ""),
-          department: String(m.Department ?? ""),
-          disciplineCode: String(m.DisciplineCode ?? ""),
-          isAdmin: Boolean(m.IsAdmin),
+          displayName,
+          email: String(key(m, "email") ?? ""),
+          role: String(key(m, "role") ?? ""),
+          department: String(key(m, "department") ?? ""),
+          disciplineCode: String(key(m, "disciplineCode") ?? ""),
+          isAdmin: key(m, "isAdmin") === true || String(key(m, "isAdmin") ?? "").toLowerCase() === "true",
         });
       }
+      const rawRules = key(dirJson, "autoAssignRules");
+      if (rawRules !== undefined) clashAutoAssignRules = normalizeClashAutoAssignRules(rawRules);
     } catch {
       // Ignore malformed optional team_directory.json
     }
@@ -557,6 +569,7 @@ export async function parseBimsyncArchive(
       tombstoneCount: tombstones.length,
       deletedSourceTombstones,
       ...(pkg.CustomFields !== undefined ? { customFields: parseCustomFieldDefinitions(pkg.CustomFields) } : {}),
+      ...(clashAutoAssignRules !== undefined ? { clashAutoAssignRules } : {}),
     },
     issues,
     teamMembers,

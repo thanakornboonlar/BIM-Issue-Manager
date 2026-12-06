@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using BIMIssueManager.AddIn.Domain;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Spatial
@@ -30,6 +32,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
 
         /// <summary>Vertical field of view in radians (perspective) or view height in document units (orthographic).</summary>
         public double HeightField { get; set; }
+
+        /// <summary>
+        /// True only when the source <see cref="IssueCameraPose"/> carried a finite, non-degenerate
+        /// section box; the Section* bounds below are then in active-document units.
+        /// </summary>
+        public bool HasSectionBox { get; set; }
+        public double SectionMinX { get; set; }
+        public double SectionMinY { get; set; }
+        public double SectionMinZ { get; set; }
+        public double SectionMaxX { get; set; }
+        public double SectionMaxY { get; set; }
+        public double SectionMaxZ { get; set; }
     }
 
     /// <summary>
@@ -102,6 +116,46 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             return false;
         }
 
+        /// <summary>
+        /// "Materialize Viewpoints" candidates: issues without a saved Navisworks viewpoint whose
+        /// CameraPose or canonical meter pin (Web Portal / Revit) resolves to a camera. Raw model pins
+        /// are not materialized. <paramref name="unresolvedCount"/> counts the remaining issues that
+        /// have no viewpoint and nothing to build one from.
+        /// </summary>
+        internal static IList<KeyValuePair<Issue, NavisworksCameraTarget>> SelectMaterializeCandidates(
+            IEnumerable<Issue> issues,
+            double metersPerUnit,
+            out int unresolvedCount)
+        {
+            var result = new List<KeyValuePair<Issue, NavisworksCameraTarget>>();
+            unresolvedCount = 0;
+            if (issues == null)
+            {
+                return result;
+            }
+
+            foreach (var issue in issues)
+            {
+                if (issue == null || HasSavedViewpointReference(issue))
+                {
+                    continue;
+                }
+
+                if (TryResolveFallbackCamera(issue, metersPerUnit, out var target)
+                    && (target.Source == IssueCameraFallbackSource.CameraPose
+                        || target.Source == IssueCameraFallbackSource.PinMeters))
+                {
+                    result.Add(new KeyValuePair<Issue, NavisworksCameraTarget>(issue, target));
+                }
+                else
+                {
+                    unresolvedCount++;
+                }
+            }
+
+            return result;
+        }
+
         /// <summary>Inverse of <see cref="NavisworksSpatialExtractor.BuildCameraPoseFromVectors"/>.</summary>
         internal static bool TryBuildFromCameraPose(IssueCameraPose pose, double metersPerUnit, out NavisworksCameraTarget target)
         {
@@ -145,7 +199,67 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                 IsPerspective = pose.IsPerspective,
                 HeightField = heightField
             };
+            TryAssignSectionBox(pose, metersPerUnit, target);
             return IsFiniteTarget(target);
+        }
+
+        /// <summary>
+        /// Converts the pose's canonical-meter section box to document units on <paramref name="target"/>.
+        /// A missing, non-finite or degenerate (min &gt;= max on any axis) box leaves
+        /// <see cref="NavisworksCameraTarget.HasSectionBox"/> false; the camera itself stays usable.
+        /// </summary>
+        internal static bool TryAssignSectionBox(IssueCameraPose pose, double metersPerUnit, NavisworksCameraTarget target)
+        {
+            if (target == null)
+            {
+                return false;
+            }
+
+            target.HasSectionBox = false;
+            if (pose == null || !pose.HasSectionBox || !IsValidScale(metersPerUnit))
+            {
+                return false;
+            }
+
+            var minX = pose.SectionBoxMinX.Value / metersPerUnit;
+            var minY = pose.SectionBoxMinY.Value / metersPerUnit;
+            var minZ = pose.SectionBoxMinZ.Value / metersPerUnit;
+            var maxX = pose.SectionBoxMaxX.Value / metersPerUnit;
+            var maxY = pose.SectionBoxMaxY.Value / metersPerUnit;
+            var maxZ = pose.SectionBoxMaxZ.Value / metersPerUnit;
+            if (!IssueCameraPose.IsFinite(minX) || !IssueCameraPose.IsFinite(minY) || !IssueCameraPose.IsFinite(minZ)
+                || !IssueCameraPose.IsFinite(maxX) || !IssueCameraPose.IsFinite(maxY) || !IssueCameraPose.IsFinite(maxZ)
+                || !(minX < maxX) || !(minY < maxY) || !(minZ < maxZ))
+            {
+                return false;
+            }
+
+            target.SectionMinX = minX;
+            target.SectionMinY = minY;
+            target.SectionMinZ = minZ;
+            target.SectionMaxX = maxX;
+            target.SectionMaxY = maxY;
+            target.SectionMaxZ = maxZ;
+            target.HasSectionBox = true;
+            return true;
+        }
+
+        /// <summary>
+        /// Navisworks <c>View.TrySetClippingPlanes</c> JSON for an axis-aligned section box
+        /// (ClipPlaneSet / OrientedBox3D, no rotation). Returns null when the target has no valid box.
+        /// </summary>
+        internal static string BuildSectionBoxClippingJson(NavisworksCameraTarget target)
+        {
+            if (target == null || !target.HasSectionBox)
+            {
+                return null;
+            }
+
+            string F(double v) => v.ToString("R", CultureInfo.InvariantCulture);
+            return "{\"Type\":\"ClipPlaneSet\",\"Version\":1,\"OrientedBox\":{\"Type\":\"OrientedBox3D\",\"Version\":1,"
+                + "\"Box\":[[" + F(target.SectionMinX) + "," + F(target.SectionMinY) + "," + F(target.SectionMinZ) + "],["
+                + F(target.SectionMaxX) + "," + F(target.SectionMaxY) + "," + F(target.SectionMaxZ) + "]],"
+                + "\"Rotation\":[0,0,0]},\"Enabled\":true}";
         }
 
         /// <summary>

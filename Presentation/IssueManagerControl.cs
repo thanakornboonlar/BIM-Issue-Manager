@@ -4749,6 +4749,11 @@ namespace BIMIssueManager.AddIn.Presentation
             teamDirectoryItem.ToolTipText = Loc.Get("Tip.Tools.TeamDirectory");
             teamDirectoryItem.Click += (sender, args) => OpenTeamDirectoryDialog();
 
+            var materializeText = (Loc.Get("Menu.Tools.MaterializeViewpoints") ?? string.Empty).Replace("&&", "&").Replace("&", "&&");
+            var materializeItem = _toolsMenu.Items.Add(materializeText);
+            materializeItem.ToolTipText = Loc.Get("Tip.Menu.Tools.MaterializeViewpoints");
+            materializeItem.Click += (sender, args) => MaterializeIssueViewpoints();
+
             _toolsMenu.Items.Add(new ToolStripSeparator());
 
             var backupItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Backup"));
@@ -9454,6 +9459,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     document.ActiveView.CopyViewpointFrom(viewpoint, ViewChange.JumpCut);
                 }
 
+                TryApplyFallbackSectionBox(document, target);
                 return true;
             }
             catch (ArgumentException)
@@ -9463,6 +9469,175 @@ namespace BIMIssueManager.AddIn.Presentation
             catch (InvalidOperationException)
             {
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Tools ▸ Materialize Viewpoints: turns Web Portal / Revit issues that only carry a CameraPose
+        /// or canonical pin into real Navisworks SavedViewpoints (same folder and naming as
+        /// "Save Viewpoint"), so they appear in the model tree, BCF and reports and survive in the .nwf.
+        /// </summary>
+        private void MaterializeIssueViewpoints()
+        {
+            if (_database == null || !EnsureDatabaseReady() || !EnsureDatabaseWritable())
+            {
+                return;
+            }
+
+            var document = GetActiveDocumentForModel();
+            if (document == null)
+            {
+                return;
+            }
+
+            var extension = Path.GetExtension(document.FileName) ?? string.Empty;
+            if (!string.Equals(extension, ".nwf", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(extension, ".nwd", StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Get("Materialize.RequiresNwf"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (document.ActiveView == null)
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text("Navisworks does not have an active view.", "ไม่พบมุมมองที่เปิดใช้งานใน Navisworks"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            IList<KeyValuePair<Issue, NavisworksCameraTarget>> candidates;
+            int unresolved;
+            try
+            {
+                var metersPerUnit = IssuePinOverlayStore.GetMetersPerUnit(document.Units);
+                candidates = IssueViewpointNavigation.SelectMaterializeCandidates(_database.GetAll(), metersPerUnit, out unresolved);
+            }
+            catch (Exception exception) when (IsViewpointOperationError(exception))
+            {
+                ShowViewpointError(exception);
+                return;
+            }
+
+            if (candidates.Count == 0)
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Format("Materialize.NoneFound", unresolved),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            if (MessageBox.Show(
+                    this,
+                    Loc.Format("Materialize.Confirm", candidates.Count, ViewpointLibrary.FolderName),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OKCancel,
+                    MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2) != DialogResult.OK)
+            {
+                return;
+            }
+
+            var created = 0;
+            var failed = 0;
+            string firstError = null;
+            var previousCursor = System.Windows.Forms.Cursor.Current;
+            System.Windows.Forms.Cursor.Current = Cursors.WaitCursor;
+            try
+            {
+                foreach (var candidate in candidates)
+                {
+                    var issue = candidate.Key;
+                    var target = candidate.Value;
+                    if (_database.IsReadOnly || document.IsClear || document.ActiveView == null)
+                    {
+                        failed++;
+                        continue;
+                    }
+
+                    try
+                    {
+                        using (var viewpoint = document.ActiveView.CreateViewpointCopy())
+                        {
+                            viewpoint.Position = new Point3D(target.PosX, target.PosY, target.PosZ);
+                            viewpoint.Rotation = new Rotation3D(target.RotX, target.RotY, target.RotZ, target.RotW);
+                            viewpoint.Projection = target.IsPerspective
+                                ? ViewpointProjection.Perspective
+                                : ViewpointProjection.Orthographic;
+                            viewpoint.HeightField = target.HeightField;
+                            // DocumentRecovery journals the write and persists ViewpointReference + UpdatedAtUtc.
+                            DocumentRecovery.Save(_database, document, issue, viewpoint, false, ViewpointLibrary.CreateIssueName(issue));
+                        }
+
+                        _nwfAutoSaveCoordinator?.MarkIssuePending(issue.Id);
+                        created++;
+                    }
+                    catch (Exception exception) when (IsViewpointOperationError(exception))
+                    {
+                        failed++;
+                        if (firstError == null)
+                        {
+                            firstError = exception.Message;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                System.Windows.Forms.Cursor.Current = previousCursor;
+            }
+
+            ReloadIssues();
+            if (created > 0)
+            {
+                _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                _cloudSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
+            }
+
+            var summary = Loc.Format("Materialize.Summary", created, unresolved, failed);
+            if (!string.IsNullOrWhiteSpace(firstError))
+            {
+                summary += Environment.NewLine + Environment.NewLine + firstError;
+            }
+
+            MessageBox.Show(
+                this,
+                summary,
+                Loc.Get("Common.AppTitle"),
+                MessageBoxButtons.OK,
+                failed > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+        }
+
+        /// <summary>
+        /// Best-effort: restores the CameraPose section box (Web Portal / Revit) on the active view.
+        /// Never fails the navigation — an invalid box or a host refusal just leaves clipping as-is.
+        /// </summary>
+        private static void TryApplyFallbackSectionBox(Document document, NavisworksCameraTarget target)
+        {
+            var json = IssueViewpointNavigation.BuildSectionBoxClippingJson(target);
+            if (json == null || document == null || document.IsClear || document.ActiveView == null)
+            {
+                return;
+            }
+
+            try
+            {
+                document.ActiveView.TrySetClippingPlanes(json);
+            }
+            catch (Exception exception)
+            {
+                System.Diagnostics.Debug.WriteLine("Section box fallback skipped: " + exception.Message);
             }
         }
 

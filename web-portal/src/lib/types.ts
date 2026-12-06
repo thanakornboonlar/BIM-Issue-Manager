@@ -351,6 +351,21 @@ export interface TeamMemberModel {
   isAdmin: boolean;
 }
 
+/**
+ * Desktop `ClashAutoAssignRule` (team_directory.json `autoAssignRules`): when a clash test name
+ * contains one of the `|` / `;` separated keywords, issues created from it get this assignee and
+ * default priority. Matched 1:1 with C# `ClashAutoAssignMatcher.Match` by `matchClashAutoAssignRule`.
+ */
+export interface ClashAutoAssignRuleModel {
+  id: string;
+  isActive: boolean;
+  pattern: string;
+  assignee: string;
+  /** Absent when the Desktop rule has no default priority. */
+  defaultPriority?: IssuePriority;
+  updatedAtUtc?: string;
+}
+
 export interface SyncImportSummary {
   deletedSourceTombstones?: DeletedSourceTombstone[];
   packageId: string;
@@ -365,6 +380,11 @@ export interface SyncImportSummary {
   tombstoneCount: number;
   /** Desktop custom field definitions from the last package, re-emitted on Web pushes (R1). */
   customFields?: BimCustomFieldDefinition[];
+  /**
+   * Clash auto-assign rules from the last bundled team_directory.json. `undefined` when no package
+   * carried the key (older Desktop builds), `[]` when the directory explicitly has no rules.
+   */
+  clashAutoAssignRules?: ClashAutoAssignRuleModel[];
 }
 
 export interface BuildingWorkspace {

@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { ClashDetectionWorkspace } from "@/components/ClashDetectionWorkspace";
-import { CreateIssueModal } from "@/components/CreateIssueModal";
+import { CreateIssueModal, type ClashAutoAssignPrefill } from "@/components/CreateIssueModal";
 import { assignDisplayIds, buildMemberPickerOptions, type ClashHighlight, type ClashViewportApi } from "@/lib/clash-workspace";
 import { buildMentionDirectory } from "@/lib/mention-directory";
 import type { ProjectMemberRecord } from "@/lib/auth-rbac";
@@ -182,7 +182,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   const api=useRef<ClashViewportApi|null>(null);
   const [clashOpen,setClashOpen]=useState(false),[testId,setTestId]=useState("");
   const [highlight,setHighlight]=useState<ClashHighlight|null>(null);
-  const [draft,setDraft]=useState<{issue:BimIssueModel;penetration?:number;confirmedDeletion?:string;alternateSnapshot?:{labelEn:string;labelTh:string;dataUrl:string}}|null>(null);
+  const [draft,setDraft]=useState<{issue:BimIssueModel;penetration?:number;confirmedDeletion?:string;alternateSnapshot?:{labelEn:string;labelTh:string;dataUrl:string};autoAssign?:ClashAutoAssignPrefill}|null>(null);
   const saving=useRef(false);
   const canCreate=!effectiveReadOnly && issueLoadState==="loaded";
   useEffect(()=>{if(!isActive || !canCreate){setDraft(null);setClashOpen(false);setHighlight(null);}},[isActive,canCreate]);
@@ -445,7 +445,10 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             canUploadCloud={canCreate}
             canDeleteCloud={canCreate && isProjectAdmin}
             lang={lang} api={api} issues={issues} deleted={activeBuilding.lastSync?.deletedSourceTombstones ?? []} active={reviewing && isActive}
-            testId={testId} onTest={setTestId} onExit={exitClash} onHighlight={setHighlight} onDraft={(issue,penetration,confirmedDeletion,alternateSnapshot)=>setDraft({issue,penetration,confirmedDeletion,alternateSnapshot})}
+            testId={testId} onTest={setTestId} onExit={exitClash} onHighlight={setHighlight} onDraft={(issue,penetration,confirmedDeletion,alternateSnapshot,autoAssign)=>setDraft({issue,penetration,confirmedDeletion,alternateSnapshot,autoAssign})}
+            autoAssignRules={activeBuilding.lastSync?.clashAutoAssignRules ?? []}
+            memberOptions={memberPickerOptions}
+            rootCauseOptions={rootCauseOptions}
             onSave={saveIssues} onLinked={id=>{exitClash();handleSelectIssueAndOpen(id);}}/>
         </div>}
         {/* LEFT: ISSUE LIST PANEL */}
@@ -883,6 +886,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             draft={draft.issue}
             penetration={draft.penetration}
             alternateSnapshot={draft.alternateSnapshot}
+            autoAssign={draft.autoAssign}
             memberOptions={memberPickerOptions}
             rootCauseOptions={rootCauseOptions}
             onCancel={()=>setDraft(null)}

@@ -7729,3 +7729,194 @@ test("R6 cloud readers keep existing models available before migration 013", asy
   assert.equal(result.models[0].originOffset, undefined);
   assert.deepEqual(selections.map(fields => fields.includes("origin_offset_json")), [true, false]);
 });
+
+// ── Web Orbit / Clash Auto-Assign / Viewpoint parity round ───────────────────────────────────
+const navisOrbit = loadTsModule("src/lib/navis-orbit-math.ts");
+const v3 = (x, y, z) => ({ x, y, z });
+const vsub = (a, b) => v3(a.x - b.x, a.y - b.y, a.z - b.z);
+const vlen = (a) => Math.hypot(a.x, a.y, a.z);
+const vnorm = (a) => { const l = vlen(a); return v3(a.x / l, a.y / l, a.z / l); };
+const vdot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+const vcross = (a, b) => v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+
+test("navis orbit: zero delta never moves the camera and an off-axis pivot keeps its distance", () => {
+  const cameraPos = v3(10, 6, 12);
+  const target = v3(0, 0, 0);
+  const pivot = v3(4, 1, -3); // deliberately off the view axis
+  const still = navisOrbit.orbitAroundOffAxisPivot({ cameraPos, target, pivot, deltaAzimuth: 0, deltaElevation: 0 });
+  assert.deepEqual(still.cameraPos, cameraPos, "no camera jump on pointer down");
+  assert.deepEqual(still.target, target, "target untouched");
+  assert.notEqual(still.cameraPos, cameraPos, "returns a copy, not the caller's vector");
+
+  const startDist = vlen(vsub(cameraPos, pivot));
+  let cam = cameraPos;
+  let tgt = target;
+  for (const [az, el] of [[0.3, 0.1], [-0.7, 0.2], [1.4, -0.35], [0.05, 0.05]]) {
+    const next = navisOrbit.orbitAroundOffAxisPivot({ cameraPos: cam, target: tgt, pivot, deltaAzimuth: az, deltaElevation: el });
+    cam = next.cameraPos;
+    tgt = next.target;
+    assert.ok(Math.abs(vlen(vsub(cam, pivot)) - startDist) < 1e-9, "camera stays on the pivot sphere");
+  }
+  // Camera and target rotate together: the view distance is rigid as well.
+  assert.ok(Math.abs(vlen(vsub(cam, tgt)) - vlen(vsub(cameraPos, target))) < 1e-9, "camera-target distance preserved");
+});
+
+test("navis orbit: turntable yaw introduces no roll and pitch clamps at the poles", () => {
+  const up = navisOrbit.WORLD_UP;
+  let cam = v3(8, 3, 8);
+  let tgt = v3(0, 1, 0);
+  for (let i = 0; i < 12; i++) {
+    const next = navisOrbit.orbitAroundOffAxisPivot({ cameraPos: cam, target: tgt, pivot: v3(1, 0, 2), deltaAzimuth: 0.4, deltaElevation: 0.05 });
+    cam = next.cameraPos;
+    tgt = next.target;
+    // No roll: the camera's right vector stays horizontal (perpendicular to world up).
+    const forward = vnorm(vsub(tgt, cam));
+    const right = vnorm(vcross(forward, up));
+    assert.ok(Math.abs(vdot(right, up)) < 1e-9, "right vector stays horizontal");
+  }
+
+  const minPolar = 0.05;
+  const maxPolar = Math.PI - 0.05;
+  const up90 = navisOrbit.orbitAroundOffAxisPivot({ cameraPos: v3(0, 2, 10), target: v3(0, 0, 0), pivot: v3(0, 0, 0), deltaAzimuth: 0, deltaElevation: 10, minPolar, maxPolar });
+  const polarTop = navisOrbit.polarAngleOf(up90.cameraPos, up90.target);
+  assert.ok(polarTop >= minPolar - 1e-9, `never flips over the top (polar ${polarTop})`);
+  const down90 = navisOrbit.orbitAroundOffAxisPivot({ cameraPos: v3(0, 2, 10), target: v3(0, 0, 0), pivot: v3(0, 0, 0), deltaAzimuth: 0, deltaElevation: -10, minPolar, maxPolar });
+  const polarBottom = navisOrbit.polarAngleOf(down90.cameraPos, down90.target);
+  assert.ok(polarBottom <= maxPolar + 1e-9, `never flips under the bottom (polar ${polarBottom})`);
+  assert.ok(Math.abs(down90.appliedElevation) < 10, "elevation was clamped");
+});
+
+test("navis dolly: zooming never stalls near the target and pushes the target forward", () => {
+  const minTargetDist = 0.6;
+  let cam = v3(0, 0, 10);
+  let tgt = v3(0, 0, 0);
+  let pushed = false;
+  for (let i = 0; i < 40; i++) {
+    const dir = vnorm(vsub(tgt, cam));
+    const next = navisOrbit.computeDepthAwareDolly({ cameraPos: cam, target: tgt, cursorRayDir: dir, wheelDelta: -240, minTargetDist });
+    assert.ok(next.moveDistance > 0, `step ${i} still moves the camera`);
+    assert.ok(next.moveDistance >= minTargetDist * 0.05, `step ${i} does not shrink towards zero`);
+    pushed ||= next.targetPushed;
+    assert.ok(vlen(vsub(next.target, next.cameraPos)) >= minTargetDist - 1e-9, "target stays at least minTargetDist ahead");
+    cam = next.cameraPos;
+    tgt = next.target;
+  }
+  assert.ok(pushed, "target was pushed forward once the camera reached it");
+  assert.ok(cam.z < 0, "camera flew past the original target instead of stalling");
+
+  // Depth under the cursor drives the step size: a near surface means small steps.
+  const near = navisOrbit.computeDepthAwareDolly({ cameraPos: v3(0, 0, 10), target: v3(0, 0, 0), cursorRayDir: v3(0, 0, -1), hitDistance: 2, wheelDelta: -100, minTargetDist });
+  const far = navisOrbit.computeDepthAwareDolly({ cameraPos: v3(0, 0, 10), target: v3(0, 0, 0), cursorRayDir: v3(0, 0, -1), hitDistance: 50, wheelDelta: -100, minTargetDist });
+  assert.ok(near.moveDistance < far.moveDistance, "near hit gives a finer step");
+  // Zoom in then out by the same delta returns to the start along the ray.
+  const back = navisOrbit.computeDepthAwareDolly({ cameraPos: far.cameraPos, target: far.target, cursorRayDir: v3(0, 0, -1), hitDistance: 50 - far.moveDistance, wheelDelta: 100, minTargetDist });
+  assert.ok(Math.abs(back.cameraPos.z - 10) < 1e-6, `zoom out mirrors zoom in (z=${back.cameraPos.z})`);
+});
+
+test("navis pivot: the point under the cursor beats an off-screen selection", () => {
+  const fallbackTarget = v3(0, 0, 0);
+  const selectedCenter = v3(50, 0, 50);
+  const cursorHit = v3(3, 1, 2);
+  assert.deepEqual(navisOrbit.selectOrbitPivot({ cursorHit, selectedCenter, isSelectedInView: false, fallbackTarget }),
+    { point: cursorHit, source: "cursor" });
+  assert.equal(navisOrbit.selectOrbitPivot({ cursorHit, selectedCenter, isSelectedInView: true, fallbackTarget }).source, "cursor");
+  assert.equal(navisOrbit.selectOrbitPivot({ selectedCenter, isSelectedInView: true, screenCenterHit: v3(1, 1, 1), fallbackTarget }).source, "selection");
+  assert.equal(navisOrbit.selectOrbitPivot({ selectedCenter, isSelectedInView: false, screenCenterHit: v3(1, 1, 1), fallbackTarget }).source, "screen-center");
+  assert.equal(navisOrbit.selectOrbitPivot({ selectedCenter, isSelectedInView: false, fallbackTarget }).source, "target");
+  assert.ok(navisOrbit.isNdcInView(v3(0.2, -0.9, 0.5)));
+  assert.ok(!navisOrbit.isNdcInView(v3(1.2, 0, 0.5)), "off to the side");
+  assert.ok(!navisOrbit.isNdcInView(v3(0, 0, 1.2)), "behind the camera");
+});
+
+test("clash auto-assign: '|' and ';' patterns, case-insensitive, inactive rules skipped, first match wins", () => {
+  const rules = [
+    { id: "r0", isActive: false, pattern: "MEP", assignee: "Inactive", defaultPriority: "Critical" },
+    { id: "r1", isActive: true, pattern: "  ", assignee: "Blank" },
+    { id: "r2", isActive: true, pattern: "ST vs AR | arch", assignee: "Somchai", defaultPriority: "High" },
+    { id: "r3", isActive: true, pattern: "mep;Duct", assignee: "Karn", defaultPriority: "Low" },
+    { id: "r4", isActive: true, pattern: "duct", assignee: "Later" },
+  ];
+  assert.equal(dedup.matchClashAutoAssignRule("01_st VS ar_Columns", rules)?.id, "r2");
+  assert.equal(dedup.matchClashAutoAssignRule("Architecture walls", rules)?.id, "r2");
+  assert.equal(dedup.matchClashAutoAssignRule("MEP_vs_ST", rules)?.id, "r3", "inactive r0 skipped");
+  assert.equal(dedup.matchClashAutoAssignRule("DUCTWORK", rules)?.id, "r3", "first match wins over r4");
+  assert.equal(dedup.matchClashAutoAssignRule("Plumbing", rules), null);
+  assert.equal(dedup.matchClashAutoAssignRule("", rules), null);
+  assert.equal(dedup.matchClashAutoAssignRule("MEP", null), null);
+
+  // Desktop camelCase JSON (string or ordinal priority, missing isActive = active).
+  const normalized = dedup.normalizeClashAutoAssignRules([
+    { id: "a", pattern: "MEP", assignee: "Karn", defaultPriority: "high" },
+    { Id: "b", IsActive: false, Pattern: "ST", Assignee: "Nok", DefaultPriority: 3 },
+    { id: "c", pattern: "AR", assignee: "Bee", defaultPriority: "" },
+  ]);
+  assert.equal(normalized[0].isActive, true);
+  assert.equal(normalized[0].defaultPriority, "High");
+  assert.equal(normalized[1].isActive, false);
+  assert.equal(normalized[1].defaultPriority, "Critical");
+  assert.equal(normalized[2].defaultPriority, undefined);
+});
+
+test("clash auto-assign: rules fill only an empty assignee; batch overrides win", () => {
+  const rules = [{ id: "r", isActive: true, pattern: "MEP", assignee: "Karn", defaultPriority: "High" }];
+  const fromRule = dedup.resolveClashIssueAssignment({ clashTestName: "MEP vs ST", clashAssignee: "", fallbackPriority: "Normal", rules });
+  assert.equal(fromRule.assignee, "Karn");
+  assert.equal(fromRule.priority, "High");
+  assert.ok(fromRule.assigneeFromRule && fromRule.priorityFromRule);
+
+  const existing = dedup.resolveClashIssueAssignment({ clashTestName: "MEP vs ST", clashAssignee: "Nok", fallbackPriority: "Normal", rules });
+  assert.equal(existing.assignee, "Nok", "clash report assignee kept");
+  assert.equal(existing.priority, "Normal");
+  assert.ok(!existing.assigneeFromRule && !existing.priorityFromRule);
+
+  const fixed = dedup.resolveClashIssueAssignment({ clashTestName: "MEP vs ST", fallbackPriority: "Normal", rules,
+    overrides: { assigneeMode: "fixed", assignee: "Bee", priorityMode: "fixed", priority: "Low" } });
+  assert.equal(fixed.assignee, "Bee");
+  assert.equal(fixed.priority, "Low");
+  assert.ok(!fixed.assigneeFromRule && !fixed.priorityFromRule);
+
+  const noMatch = dedup.resolveClashIssueAssignment({ clashTestName: "AR", fallbackPriority: "Low", rules });
+  assert.equal(noMatch.assignee, "");
+  assert.equal(noMatch.priority, "Low");
+});
+
+test("team_directory.json AutoAssignRules round-trip through exporter, parser and snapshot history", async () => {
+  const issue = round2Issue("6c0a8f5e-1a2b-4c3d-8e9f-0a1b2c3d4e5f", "ISSUE-001", { title: "Rule carrier" });
+  const members = [{ displayName: "Karn", email: "karn@example.com", role: "MEP", department: "", disciplineCode: "MEP", isAdmin: true }];
+  const rules = [
+    { id: "r1", isActive: true, pattern: "MEP|Duct", assignee: "Karn", defaultPriority: "High", updatedAtUtc: "2026-11-01T00:00:00.000Z" },
+    { id: "r2", isActive: false, pattern: "ST", assignee: "Nok" },
+  ];
+  const bytes = await bimsyncExporter.exportBimsyncArchive([issue], { clashAutoAssignRules: rules }, members);
+  const zip = await JSZip.loadAsync(bytes);
+  const dir = JSON.parse(await zip.file("team_directory.json").async("string"));
+  assert.equal(dir.AutoAssignRules.length, 2);
+  assert.equal(dir.AutoAssignRules[1].DefaultPriority, "", "missing priority exported as empty string");
+
+  const parsed = await bimsyncParser.parseBimsyncArchive(bytes);
+  assert.deepEqual(parsed.summary.clashAutoAssignRules.map((r) => [r.id, r.isActive, r.pattern, r.assignee, r.defaultPriority]),
+    [["r1", true, "MEP|Duct", "Karn", "High"], ["r2", false, "ST", "Nok", undefined]]);
+  assert.equal(parsed.teamMembers[0].displayName, "Karn");
+
+  // Backward compatibility: no rules key → summary has no clashAutoAssignRules, and history keeps the last rules.
+  const legacyBytes = await bimsyncExporter.exportBimsyncArchive([issue], {}, members);
+  const legacyDir = JSON.parse(await (await JSZip.loadAsync(legacyBytes)).file("team_directory.json").async("string"));
+  assert.equal("AutoAssignRules" in legacyDir, false, "no rules written when the summary never had any");
+  const legacy = await bimsyncParser.parseBimsyncArchive(legacyBytes);
+  assert.equal("clashAutoAssignRules" in legacy.summary, false);
+  const carried = issueSnapshotMerge.mergeSourceHistory(parsed.summary, legacy.issues, legacy);
+  assert.equal(carried.clashAutoAssignRules.length, 2, "package without rules keeps the previous rules");
+  const cleared = issueSnapshotMerge.mergeSourceHistory(parsed.summary, parsed.issues, { ...parsed, summary: { ...parsed.summary, clashAutoAssignRules: [] } });
+  assert.deepEqual(cleared.clashAutoAssignRules, [], "an explicit empty rule list clears the rules");
+
+  // Desktop camelCase team directory (members + autoAssignRules) parses too.
+  const desktopZip = await JSZip.loadAsync(legacyBytes);
+  desktopZip.file("team_directory.json", "﻿" + JSON.stringify({
+    members: [{ displayName: "Somchai", email: "s@example.com", role: "ST", disciplineCode: "ST", isAdmin: false }],
+    autoAssignRules: [{ id: "d1", isActive: true, pattern: "st vs ar", assignee: "Somchai", defaultPriority: "Critical" }],
+  }));
+  const desktop = await bimsyncParser.parseBimsyncArchive(await desktopZip.generateAsync({ type: "uint8array" }));
+  assert.equal(desktop.teamMembers[0].displayName, "Somchai");
+  assert.equal(desktop.summary.clashAutoAssignRules[0].defaultPriority, "Critical");
+  assert.equal(dedup.matchClashAutoAssignRule("ST VS AR level 3", desktop.summary.clashAutoAssignRules)?.assignee, "Somchai");
+});

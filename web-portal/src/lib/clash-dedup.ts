@@ -1,4 +1,4 @@
-import type { BimIssueModel, DeletedSourceTombstone, IssueElementRef } from "./types";
+import type { BimIssueModel, ClashAutoAssignRuleModel, DeletedSourceTombstone, IssueElementRef, IssuePriority } from "./types";
 import type { ClashResult, ClashTest, Point } from "./clash-xml-parser";
 
 const GUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -174,4 +174,119 @@ export function countLinkedClashIssues(
   }
 
   return new Map(Array.from(issueIdsByTest, ([testGuid, ids]) => [testGuid, ids.size]));
+}
+
+const ISSUE_PRIORITIES: readonly IssuePriority[] = ["Low", "Normal", "High", "Critical"];
+
+/** Mirrors C# `Enum.TryParse<IssuePriority>(raw, ignoreCase: true)` (names or 0–3 ordinals). */
+export function parseIssuePriority(raw: unknown): IssuePriority | undefined {
+  const text = String(raw ?? "").trim();
+  if (!text) return undefined;
+  if (/^\d+$/.test(text)) return ISSUE_PRIORITIES[Number(text)];
+  return ISSUE_PRIORITIES.find((p) => p.toLowerCase() === text.toLowerCase());
+}
+
+function readKeyIgnoreCase(obj: Record<string, unknown>, key: string): unknown {
+  if (key in obj) return obj[key];
+  const lower = key.toLowerCase();
+  for (const k of Object.keys(obj)) if (k.toLowerCase() === lower) return obj[k];
+  return undefined;
+}
+
+/** Normalizes raw `autoAssignRules` JSON (Desktop camelCase or Web PascalCase) into Web models. */
+export function normalizeClashAutoAssignRules(raw: unknown): ClashAutoAssignRuleModel[] {
+  if (!Array.isArray(raw)) return [];
+  const rules: ClashAutoAssignRuleModel[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const active = readKeyIgnoreCase(obj, "isActive");
+    const priority = parseIssuePriority(readKeyIgnoreCase(obj, "defaultPriority"));
+    const updatedAtUtc = String(readKeyIgnoreCase(obj, "updatedAtUtc") ?? "").trim();
+    rules.push({
+      id: String(readKeyIgnoreCase(obj, "id") ?? "").trim(),
+      // Desktop ReadBool(dict, "isActive", true): missing means active.
+      isActive: active == null ? true : active === true || String(active).toLowerCase() === "true",
+      pattern: String(readKeyIgnoreCase(obj, "pattern") ?? ""),
+      assignee: String(readKeyIgnoreCase(obj, "assignee") ?? ""),
+      ...(priority ? { defaultPriority: priority } : {}),
+      ...(updatedAtUtc ? { updatedAtUtc } : {}),
+    });
+  }
+  return rules;
+}
+
+/**
+ * 1:1 port of C# `ClashAutoAssignMatcher.Match`: first active rule (in order) whose `|` / `;`
+ * separated keywords (trimmed, empty skipped) occur in the clash test name, case-insensitively.
+ */
+export function matchClashAutoAssignRule(
+  clashTestName: string | null | undefined,
+  rules: readonly ClashAutoAssignRuleModel[] | null | undefined,
+): ClashAutoAssignRuleModel | null {
+  if (!clashTestName || !clashTestName.trim() || !rules) return null;
+  const haystack = clashTestName.toUpperCase();
+  for (const rule of rules) {
+    if (!rule || !rule.isActive || !rule.pattern || !rule.pattern.trim()) continue;
+    for (const keyword of rule.pattern.split(/[|;]/)) {
+      const kw = keyword.trim();
+      if (kw.length > 0 && haystack.includes(kw.toUpperCase())) return rule;
+    }
+  }
+  return null;
+}
+
+/** Shared defaults chosen in the Batch Clash → Issue pre-fill modal. */
+export interface BatchClashIssueOverrides {
+  /** "rule" = clash assignee, else the matching Auto-Assign Rule (recommended); "fixed" = one assignee for all. */
+  assigneeMode: "rule" | "fixed";
+  assignee?: string;
+  /** "rule" = matching rule's default priority, else the clash test priority; "fixed" = one priority for all. */
+  priorityMode: "rule" | "fixed";
+  priority?: IssuePriority;
+  watchers?: string[];
+  dueDate?: string;
+  issueType?: string;
+  rootCause?: string;
+  /** Published (true) or Draft (false, R15) for every created issue. */
+  isPublished?: boolean;
+}
+
+export interface ClashIssueAssignment {
+  assignee: string;
+  priority: IssuePriority;
+  rule: ClashAutoAssignRuleModel | null;
+  assigneeFromRule: boolean;
+  priorityFromRule: boolean;
+}
+
+/**
+ * Assignee / priority for an issue created from a clash: a fixed batch value wins; otherwise the
+ * clash's own assignee is kept and, only when it is empty, the matching Auto-Assign Rule fills the
+ * assignee and its default priority (the clash test priority is the fallback).
+ */
+export function resolveClashIssueAssignment(input: {
+  clashTestName: string;
+  clashAssignee?: string | null;
+  fallbackPriority: IssuePriority;
+  rules?: readonly ClashAutoAssignRuleModel[] | null;
+  overrides?: Pick<BatchClashIssueOverrides, "assigneeMode" | "assignee" | "priorityMode" | "priority"> | null;
+}): ClashIssueAssignment {
+  const rule = matchClashAutoAssignRule(input.clashTestName, input.rules);
+  const clashAssignee = (input.clashAssignee ?? "").trim();
+  const fixedAssignee = input.overrides?.assigneeMode === "fixed" ? (input.overrides.assignee ?? "").trim() : "";
+  const ruleApplies = Boolean(rule) && !clashAssignee && !fixedAssignee;
+  const ruleAssignee = ruleApplies ? (rule!.assignee ?? "").trim() : "";
+  const assignee = fixedAssignee || clashAssignee || ruleAssignee;
+
+  const fixedPriority = input.overrides?.priorityMode === "fixed" ? input.overrides.priority : undefined;
+  const rulePriority = ruleApplies || (rule && input.overrides?.assigneeMode === "fixed") ? rule?.defaultPriority : undefined;
+  const priority = fixedPriority ?? rulePriority ?? input.fallbackPriority;
+  return {
+    assignee,
+    priority,
+    rule,
+    assigneeFromRule: Boolean(ruleAssignee) && assignee === ruleAssignee,
+    priorityFromRule: !fixedPriority && Boolean(rulePriority),
+  };
 }

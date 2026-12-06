@@ -12,13 +12,28 @@ import {
   type ClashTest,
   type ClashExchange,
 } from "@/lib/clash-xml-parser";
-import { clashGuard, clashReference, countLinkedClashIssues, sideRefs } from "@/lib/clash-dedup";
+import {
+  clashGuard,
+  clashReference,
+  countLinkedClashIssues,
+  resolveClashIssueAssignment,
+  sideRefs,
+  type BatchClashIssueOverrides,
+} from "@/lib/clash-dedup";
 import { uploadFileToPresignedUrl } from "@/lib/r2-client-upload";
-import { newSpatialIssue, type ClashViewportApi, type ClashHighlight } from "@/lib/clash-workspace";
+import { newSpatialIssue, type ClashViewportApi, type ClashHighlight, type MemberPickerOption } from "@/lib/clash-workspace";
 import { ClashMasterTable } from "./ClashMasterTable";
 import { ClashDrillDownSplitView, type ClashTarget } from "./ClashDrillDownSplitView";
 import { ClashButton, type Language } from "./ClashControls";
-import type { BimIssueModel, CloudClashReportMeta, DeletedSourceTombstone } from "@/lib/types";
+import { BatchClashCreateModal, type BatchClashCreatePreview } from "./BatchClashCreateModal";
+import type { ClashAutoAssignPrefill } from "./CreateIssueModal";
+import type {
+  BimIssueModel,
+  ClashAutoAssignRuleModel,
+  CloudClashReportMeta,
+  DeletedSourceTombstone,
+  IssuePriority,
+} from "@/lib/types";
 import { clashViewpoint, spatialLocation } from "@/lib/clash-geometry";
 
 async function blobToBase64(blob: Blob): Promise<string> {
@@ -50,6 +65,9 @@ export function ClashDetectionWorkspace({
   onSave,
   onLinked,
   active,
+  autoAssignRules = [],
+  memberOptions = [],
+  rootCauseOptions = [],
 }: {
   projectId?: string;
   buildingId?: string;
@@ -72,9 +90,14 @@ export function ClashDetectionWorkspace({
     penetration?: number,
     confirmedDeletion?: string,
     alternateSnapshot?: { labelEn: string; labelTh: string; dataUrl: string },
+    autoAssign?: ClashAutoAssignPrefill,
   ) => void;
   onSave: (d: BimIssueModel[]) => Promise<void>;
   onLinked: (id: string) => void;
+  /** Desktop team_directory.json Auto-Assign Rules (via the building's last sync summary). */
+  autoAssignRules?: ClashAutoAssignRuleModel[];
+  memberOptions?: MemberPickerOption[];
+  rootCauseOptions?: string[];
 }) {
   const [data, setData] = useState<ClashExchange | null>(null),
     [progress, setProgress] = useState<number | null>(null);
@@ -87,7 +110,8 @@ export function ClashDetectionWorkspace({
   const [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false),
     [row, setRow] = useState<ClashResult>(),
-    [activeMembers, setActiveMembers] = useState<ClashResult[] | undefined>();
+    [activeMembers, setActiveMembers] = useState<ClashResult[] | undefined>(),
+    [batchRequest, setBatchRequest] = useState<{ targets: ClashTarget[]; preview: BatchClashCreatePreview } | null>(null);
   const [options, setOptions] = useState({
     dimOther: true,
     hideOther: false,
@@ -481,7 +505,37 @@ export function ClashDetectionWorkspace({
     if (!t.group || !data?.reportGroups.length) return undefined;
     return findClashReportGroup(data.reportGroups, t.row.testGuid, t.row.groupGuid, t.row.name);
   }
-  async function create(targets: ClashTarget[], batch: boolean) {
+  const testPriority = (t: ClashTest): IssuePriority =>
+    t.priorityRank === 1 ? "High" : t.priorityRank === 3 ? "Low" : "Normal";
+  /** Batch create opens the pre-fill modal first; a single clash goes straight to the issue form. */
+  function requestCreate(targets: ClashTarget[], batch: boolean) {
+    if (!batch) {
+      void create(targets, false);
+      return;
+    }
+    if (!test || !targets.length || creating.current) return;
+    let skipCount = 0;
+    let ruleMatchedCount = 0;
+    for (const t of targets) {
+      const { duplicate, tombstone } = guard(t);
+      if (duplicate || tombstone) {
+        skipCount++;
+        continue;
+      }
+      const assignment = resolveClashIssueAssignment({
+        clashTestName: test.name,
+        clashAssignee: resolveGroupMeta(t)?.assignedTo || t.row.assignedTo,
+        fallbackPriority: testPriority(test),
+        rules: autoAssignRules,
+      });
+      if (assignment.assigneeFromRule || assignment.priorityFromRule) ruleMatchedCount++;
+    }
+    setBatchRequest({
+      targets,
+      preview: { total: targets.length, createCount: targets.length - skipCount, skipCount, ruleMatchedCount, testName: test.name },
+    });
+  }
+  async function create(targets: ClashTarget[], batch: boolean, overrides?: BatchClashIssueOverrides) {
     if (creating.current || !active || !api.current || !test) return;
     creating.current = true;
     setBusy(true);
@@ -491,6 +545,7 @@ export function ClashDetectionWorkspace({
       const drafts: BimIssueModel[] = [];
       let altSnap: { labelEn: string; labelTh: string; dataUrl: string } | undefined;
       let firstPenetration: number | undefined;
+      let autoAssign: ClashAutoAssignPrefill | undefined;
       let skipped = 0;
       for (const t of targets) {
         const { duplicate, tombstone } = guard(t, drafts);
@@ -560,19 +615,38 @@ export function ClashDetectionWorkspace({
         }
         if (firstPenetration == null) firstPenetration = r.penetrationMeters;
         const itemRefs = refs({ ...t, row: r });
+        // Navisworks parity: empty assignees are filled from the matching Auto-Assign Rule.
+        const assignment = resolveClashIssueAssignment({
+          clashTestName: test.name,
+          clashAssignee: r.assignedTo,
+          fallbackPriority: testPriority(test),
+          rules: autoAssignRules,
+          overrides,
+        });
+        if (!batch && !autoAssign && assignment.rule && (assignment.assigneeFromRule || assignment.priorityFromRule)) {
+          autoAssign = {
+            pattern: assignment.rule.pattern,
+            assignee: assignment.assigneeFromRule ? assignment.assignee : undefined,
+            priority: assignment.priorityFromRule ? assignment.priority : undefined,
+          };
+        }
         drafts.push(
           newSpatialIssue(p, capture, {
             sourceType: "Clash",
             sourceReference: ref(t),
             clashTestName: test.name,
             title: `${test.name.split("_")[0]} · ${r.name}`,
-            issueType: "Clash",
-            priority: test.priorityRank === 1 ? "High" : test.priorityRank === 3 ? "Low" : "Normal",
+            issueType: overrides?.issueType || "Clash",
+            priority: assignment.priority,
             level: r.level || spatial.level,
             location: r.gridLocation || spatial.gridLocation,
-            assignee: r.assignedTo,
+            assignee: assignment.assignee,
             description: formatClashDescription(test.name, r),
             elementRefs: itemRefs,
+            ...(overrides?.watchers?.length ? { watchers: [...overrides.watchers] } : {}),
+            ...(overrides?.dueDate ? { dueDate: overrides.dueDate } : {}),
+            ...(overrides?.rootCause ? { rootCause: overrides.rootCause } : {}),
+            ...(overrides?.isPublished === false ? { isPublished: false } : {}),
           }),
         );
       }
@@ -582,7 +656,7 @@ export function ClashDetectionWorkspace({
           th ? `สร้าง ${drafts.length} · ข้าม ${skipped}` : `Created ${drafts.length} · Skipped ${skipped}`,
         );
       } else if (drafts.length) {
-        onDraft(drafts[0], firstPenetration, guard(targets[0]).tombstone?.issueId, altSnap);
+        onDraft(drafts[0], firstPenetration, guard(targets[0]).tombstone?.issueId, altSnap, autoAssign);
       }
     } catch (e) {
       setMessage(String(e));
@@ -632,7 +706,7 @@ export function ClashDetectionWorkspace({
             onBack: () => switchTest(""),
             onRun: () => run([test]),
             guard,
-            onCreate: create,
+            onCreate: requestCreate,
             busy: busy || progress !== null,
             onLinked,
             options,
@@ -691,6 +765,22 @@ export function ClashDetectionWorkspace({
                   tests: prev.tests.map((t) => (t.guid === id ? { ...t, rightLocator: right } : t)),
                 };
               }),
+          }}
+        />
+      )}
+      {batchRequest && (
+        <BatchClashCreateModal
+          lang={lang}
+          preview={batchRequest.preview}
+          memberOptions={memberOptions}
+          rootCauseOptions={rootCauseOptions}
+          hasAutoAssignRules={autoAssignRules.some((r) => r.isActive && r.pattern.trim())}
+          busy={busy}
+          onCancel={() => setBatchRequest(null)}
+          onConfirm={(overrides) => {
+            const { targets } = batchRequest;
+            setBatchRequest(null);
+            void create(targets, true, overrides);
           }}
         />
       )}

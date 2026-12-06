@@ -2,12 +2,20 @@
 import { RichTooltip } from "@/components/ui/RichTooltip";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, Plus, User, Users, X } from "lucide-react";
+import { Check, PenLine, Plus, RotateCcw, Sparkles, User, Users, X } from "lucide-react";
 import { ClashButton, tr, type Language } from "./ClashControls";
+import { ImageMarkupEditor } from "./ui/ImageMarkupEditor";
 import type { MemberPickerOption } from "@/lib/clash-workspace";
-import type { BimIssueModel } from "@/lib/types";
+import type { BimIssueModel, IssuePriority } from "@/lib/types";
 
-const ISSUE_TYPE_SUGGESTIONS = [
+/** Values a clash draft received from a matching Auto-Assign Rule (shown until the user edits them). */
+export interface ClashAutoAssignPrefill {
+  pattern: string;
+  assignee?: string;
+  priority?: IssuePriority;
+}
+
+export const ISSUE_TYPE_SUGGESTIONS = [
   "Clash",
   "Coordination",
   "Design Review",
@@ -18,7 +26,7 @@ const ISSUE_TYPE_SUGGESTIONS = [
   "RFI",
 ];
 
-const ROOT_CAUSE_PRESETS = [
+export const ROOT_CAUSE_PRESETS = [
   "Design Conflict",
   "Modeling Error",
   "Missing Information",
@@ -36,6 +44,7 @@ export function CreateIssueModal({
   alternateSnapshot,
   memberOptions = [],
   rootCauseOptions = [],
+  autoAssign,
 }: {
   draft: BimIssueModel;
   lang: Language;
@@ -45,9 +54,13 @@ export function CreateIssueModal({
   alternateSnapshot?: { labelEn: string; labelTh: string; dataUrl: string };
   memberOptions?: MemberPickerOption[];
   rootCauseOptions?: string[];
+  autoAssign?: ClashAutoAssignPrefill;
 }) {
   const [issue, setIssue] = useState(draft),
     [useAlternate, setUseAlternate] = useState(false),
+    // Markup can replace either snapshot; the originals stay available for Reset.
+    [alternateUrl, setAlternateUrl] = useState(alternateSnapshot?.dataUrl),
+    [markupOpen, setMarkupOpen] = useState(false),
     [watcherInput, setWatcherInput] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -58,6 +71,34 @@ export function CreateIssueModal({
     return () => el?.close();
   }, []);
   const th = lang === "th";
+  const originalPrimary = draft.images[0]?.dataUrl;
+  const shownImage = useAlternate && alternateSnapshot ? alternateUrl : issue.images[0]?.dataUrl;
+  const shownIsMarked = useAlternate && alternateSnapshot
+    ? alternateUrl !== alternateSnapshot.dataUrl
+    : shownImage !== originalPrimary;
+  const applyShownImage = (dataUrl: string | undefined) => {
+    if (useAlternate && alternateSnapshot) {
+      setAlternateUrl(dataUrl);
+      return;
+    }
+    setIssue((prev) =>
+      prev.images.length ? { ...prev, images: [{ ...prev.images[0], dataUrl }, ...prev.images.slice(1)] } : prev,
+    );
+  };
+  const assigneeFromRule = Boolean(autoAssign?.assignee) && issue.assignee.trim() === autoAssign?.assignee?.trim();
+  const priorityFromRule = Boolean(autoAssign?.priority) && issue.priority === autoAssign?.priority;
+  const ruleBadge = (
+    <RichTooltip layout="contents" title={th ? "เติมจาก Auto-Assign Rule" : "Filled by Auto-Assign Rule"}
+      description={th
+        ? `ชื่อการทดสอบ Clash ตรงกับกฎ "${autoAssign?.pattern ?? ""}" จาก team_directory.json`
+        : `The clash test name matches the rule "${autoAssign?.pattern ?? ""}" from team_directory.json.`}
+      hint={th ? "แก้ไขทับได้ตามต้องการ" : "You can override it."}>
+      <span tabIndex={0} className="inline-flex h-5 items-center gap-0.5 rounded-full bg-bim-brandSoft px-1.5 text-[10px] font-bold text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40">
+        <Sparkles className="h-3 w-3" strokeWidth={1.9} aria-hidden />
+        {th ? "จากกฎ" : "Rule"}
+      </span>
+    </RichTooltip>
+  );
 
   const mergedRootCauses = useMemo(() => {
     const byKey = new Map<string, string>();
@@ -156,7 +197,7 @@ export function CreateIssueModal({
           if (!issue.title.trim() || busy) return;
           setBusy(true);
           try {
-            const chosenImage = useAlternate && alternateSnapshot ? alternateSnapshot.dataUrl : issue.images[0]?.dataUrl;
+            const chosenImage = useAlternate && alternateSnapshot ? alternateUrl : issue.images[0]?.dataUrl;
             const nextImages = issue.images.length
               ? [{ ...issue.images[0], dataUrl: chosenImage }, ...issue.images.slice(1)]
               : issue.images;
@@ -222,11 +263,58 @@ export function CreateIssueModal({
             </RichTooltip>
           </div>
         )}
-        <img
-          src={useAlternate && alternateSnapshot ? alternateSnapshot.dataUrl : issue.images[0]?.dataUrl}
-          alt={th ? "ภาพก่อนแก้ไข" : "Before snapshot"}
-          className="max-h-44 w-full rounded border border-bim-line bg-bim-surfaceAlt object-contain"
-        />
+        <div className="relative">
+          <img
+            src={shownImage}
+            alt={th ? "ภาพก่อนแก้ไข" : "Before snapshot"}
+            className="max-h-44 w-full rounded border border-bim-line bg-bim-surfaceAlt object-contain"
+          />
+          {shownImage && (
+            <div className="absolute right-1.5 top-1.5 flex gap-1">
+              {shownIsMarked && (
+                <RichTooltip layout="contents" title={th ? "คืนภาพก่อนวาด" : "Reset markup"}
+                  description={th ? "ย้อนภาพที่แสดงกลับเป็นภาพก่อนวาด Markup" : "Restore the shown snapshot to its pre-markup image."}
+                  hint={th ? "ภาพอีกตัวเลือกไม่ได้รับผลกระทบ" : "The other snapshot option is not affected."}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyShownImage(useAlternate && alternateSnapshot ? alternateSnapshot.dataUrl : originalPrimary)
+                    }
+                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-white/90 px-2 text-[11px] font-semibold text-bim-ink2 backdrop-blur-sm transition-colors duration-150 hover:border-bim-brand hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
+                    {th ? "รีเซ็ต" : "Reset"}
+                  </button>
+                </RichTooltip>
+              )}
+              <RichTooltip layout="contents" title={th ? "วาด Markup" : "Markup"}
+                description={th
+                  ? "วาดลูกศร วงกลม กรอบ ปากกา หรือข้อความบนภาพ Before ก่อนบันทึกประเด็น"
+                  : "Draw arrows, ellipses, boxes, pen strokes or text on the Before image before saving."}
+                hint={th ? "บันทึกที่ความละเอียดเต็มของภาพ" : "Saved at the image's full resolution."}>
+                <button
+                  type="button"
+                  onClick={() => setMarkupOpen(true)}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-white/90 px-2 text-[11px] font-semibold text-bim-ink2 backdrop-blur-sm transition-colors duration-150 hover:border-bim-brand hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                >
+                  <PenLine className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
+                  {th ? "วาด Markup" : "Markup"}
+                </button>
+              </RichTooltip>
+            </div>
+          )}
+        </div>
+        {markupOpen && shownImage && (
+          <ImageMarkupEditor
+            src={shownImage}
+            lang={lang}
+            onCancel={() => setMarkupOpen(false)}
+            onSave={(dataUrl) => {
+              applyShownImage(dataUrl);
+              setMarkupOpen(false);
+            }}
+          />
+        )}
         <section className="rounded border border-bim-line bg-bim-canvas p-2 text-xs text-bim-ink2">
           <p>
             {issue.level} · {issue.location} · XYZ{" "}
@@ -250,7 +338,10 @@ export function CreateIssueModal({
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {field("issueType", "Issue type", "ประเภทประเด็น")}
           <label className="grid gap-1 text-xs font-medium text-bim-ink2">
-            {th ? "ความสำคัญ" : "Priority"}
+            <span className="inline-flex items-center gap-1.5">
+              {th ? "ความสำคัญ" : "Priority"}
+              {priorityFromRule && ruleBadge}
+            </span>
             <select
               className="h-9 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
               value={issue.priority}
@@ -266,6 +357,7 @@ export function CreateIssueModal({
             <span className="inline-flex items-center gap-1">
               <User className="h-3.5 w-3.5 text-bim-ink3" />
               {th ? "ผู้รับผิดชอบ (จากฐานข้อมูล / กำหนดเอง)" : "Assignee (Member DB / Custom)"}
+              {assigneeFromRule && ruleBadge}
             </span>
             <select
               aria-label={th ? "เลือกผู้รับผิดชอบจากฐานข้อมูล" : "Select assignee from project members"}

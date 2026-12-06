@@ -15,7 +15,10 @@ export function mergeSourceHistory(previous: SyncImportSummary | null, issues: {
         deletedAtUtc: "", ...details.get(id) });
     }
   }
-  return { ...parsed.summary, deletedSourceTombstones:Array.from(history.values()) };
+  // A package without team_directory.json (or a stripped non-admin push, R7) keeps the last rules.
+  const clashAutoAssignRules = parsed.summary.clashAutoAssignRules ?? previous?.clashAutoAssignRules;
+  return { ...parsed.summary, deletedSourceTombstones:Array.from(history.values()),
+    ...(clashAutoAssignRules !== undefined ? { clashAutoAssignRules } : {}) };
 }
 import type { BimIssueModel, IssueMediaReference, IssueTimelineEntry } from "./types";
 

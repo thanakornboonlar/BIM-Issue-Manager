@@ -355,6 +355,8 @@ export async function exportBimsyncArchive(
   zip.file("sync-manifest.xml", lines.join("\n"));
 
   if (teamMembers.length > 0) {
+    // Desktop TeamDirectoryService reads keys case-insensitively, so PascalCase round-trips.
+    const rules = summary.clashAutoAssignRules;
     zip.file(
       "team_directory.json",
       JSON.stringify(
@@ -367,6 +369,19 @@ export async function exportBimsyncArchive(
             DisciplineCode: m.disciplineCode,
             IsAdmin: m.isAdmin,
           })),
+          // Omitted (not []) when unknown, so an older directory without rules never clears Desktop's.
+          ...(rules !== undefined
+            ? {
+                AutoAssignRules: rules.map((r) => ({
+                  Id: r.id,
+                  IsActive: r.isActive,
+                  Pattern: r.pattern,
+                  Assignee: r.assignee,
+                  DefaultPriority: r.defaultPriority ?? "",
+                  UpdatedAtUtc: r.updatedAtUtc ?? "",
+                })),
+              }
+            : {}),
         },
         null,
         2
