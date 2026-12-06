@@ -3458,40 +3458,67 @@ export default function TrackAViewport({
             <Box className="h-4 w-4 text-bim-brand" strokeWidth={2} />
             <span>{isTH ? "โมเดล 3D" : "3D View"}</span>
           </span>
-          {onPinDraft && !isReadOnly && (
-            <ClashButton
-              lang={lang}
-              label={["+ Pin Issue", "+ ปักหมุดประเด็น"]}
-              description={["Pick a model surface for the Before snapshot.", "เลือกผิวชิ้นงานเพื่อบันทึกภาพก่อนแก้ไข"]}
-              hint={[
-                "Click a surface in 3D, or press Esc / right-click to cancel.",
-                "คลิกผิวโมเดลเพื่อวางหมุด หรือกด Esc / คลิกขวาเพื่อยกเลิก",
-              ]}
-              active={placing}
-              onClick={() => {
-                setPinError("");
-                setHoverPin(null);
-                setHoverPinScreen(null);
-                setPinPlacementActive(!placing);
-              }}
-            >
-              <MapPin size={14} />
-            </ClashButton>
-          )}
-          {onClashToggle && !isReadOnly && (
-            <ClashButton
-              lang={lang}
-              label={["Clash Detection", "ตรวจ Clash"]}
-              description={["Inspect test definitions and clash reports.", "ตรวจชุดทดสอบและรายงานการชน"]}
-              hint={[
-                "Compare model layers, import XML reports, or highlight clashes in 3D.",
-                "เทียบชั้นโมเดล นำเข้า XML หรือไฮไลต์ตำแหน่งชนกันใน 3D",
-              ]}
-              active={clashOpen}
-              onClick={onClashToggle}
-            >
-              <Layers size={14} />
-            </ClashButton>
+          {((onPinDraft && !isReadOnly) || (onClashToggle && !isReadOnly)) && (
+            <div className="inline-flex h-8 items-center gap-0.5 rounded-md border border-bim-lineStrong bg-bim-surface p-0.5">
+              {onPinDraft && !isReadOnly && (
+                <RichTooltip
+                  layout="contents"
+                  title={isTH ? "+ ปักหมุดประเด็น" : "+ Pin Issue"}
+                  description={isTH ? "เลือกผิวชิ้นงานเพื่อบันทึกภาพก่อนแก้ไข" : "Pick a model surface for the Before snapshot."}
+                  hint={isTH
+                    ? "คลิกผิวโมเดลเพื่อวางหมุด หรือกด Esc / คลิกขวาเพื่อยกเลิก"
+                    : "Click a surface in 3D, or press Esc / right-click to cancel."}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={placing}
+                    aria-label={isTH ? "ปักหมุดประเด็น" : "Pin Issue"}
+                    onClick={() => {
+                      setPinError("");
+                      setHoverPin(null);
+                      setHoverPinScreen(null);
+                      setPinPlacementActive(!placing);
+                    }}
+                    className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded px-2 text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                      placing
+                        ? "bg-bim-brandSoft font-bold text-bim-brandDark"
+                        : "font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink"
+                    }`}
+                  >
+                    <MapPin size={14} strokeWidth={1.9} className="shrink-0" aria-hidden />
+                    <span>{isTH ? "ปักหมุด" : "Pin"}</span>
+                  </button>
+                </RichTooltip>
+              )}
+              {onPinDraft && !isReadOnly && onClashToggle && !isReadOnly && (
+                <span className="h-4 w-px shrink-0 bg-bim-line" aria-hidden />
+              )}
+              {onClashToggle && !isReadOnly && (
+                <RichTooltip
+                  layout="contents"
+                  title={isTH ? "ตรวจ Clash" : "Clash Detection"}
+                  description={isTH ? "ตรวจชุดทดสอบและรายงานการชน" : "Inspect test definitions and clash reports."}
+                  hint={isTH
+                    ? "เทียบชั้นโมเดล นำเข้า XML หรือไฮไลต์ตำแหน่งชนกันใน 3D"
+                    : "Compare model layers, import XML reports, or highlight clashes in 3D."}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={clashOpen}
+                    aria-label={isTH ? "ตรวจ Clash" : "Clash Detection"}
+                    onClick={onClashToggle}
+                    className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded px-2 text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                      clashOpen
+                        ? "bg-bim-brandSoft font-bold text-bim-brandDark"
+                        : "font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink"
+                    }`}
+                  >
+                    <Layers size={14} strokeWidth={1.9} className="shrink-0" aria-hidden />
+                    <span>Clash</span>
+                  </button>
+                </RichTooltip>
+              )}
+            </div>
           )}
           {loadingMsg && (
             <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
