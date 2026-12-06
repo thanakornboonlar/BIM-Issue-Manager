@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.10.0.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.11.0.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.11.0.0** | **Unified Cloud Team Directory (Migration `015`), Cloud-First UI, Web 3D Navisworks Orbit/Zoom & Clash/Viewpoint Parity**: รวมรายชื่อทีม (`directory_role`/`department`/`discipline_code`), Role Presets และ Clash Auto-Assign Rules ไว้ที่ Supabase เป็นจุดเดียวผ่าน `/api/cloud-sync/team-directory` แก้คนซ้ำใน `@Mention`, ซ่อน Legacy OneDrive Channel ไว้ใน Settings (`ShowLegacyOneDriveSync`), ยกเครื่อง Web 3D Orbit แบบ Off-Axis Pivot (ไม่กระชาก) + ปุ่ม Select/Orbit/Pan + Smooth AABB Scroll Zoom (~24%/notch), เพิ่ม Batch Pre-fill Modal + Image Markup Canvas + Auto-Assign บน Web Clash และเพิ่ม `CameraPose.SectionBox` Fallback + คำสั่ง Materialize Saved Viewpoints บน Navisworks | v21 | `BIMIssueManager-Setup-3.11.0.0.exe` |
 | **v3.10.0.0** | **Cross-System Reliability, Server RBAC, 3D Precision, R2 Compaction & Realtime Handshake (`R1`–`R16`)**: รวม Cloud `ChannelId` รายอาคาร, รักษาฟิลด์ Desktop ↔ Web ครบทุกฟิลด์, Viewpoint Fallback (`CameraPose`/`PinMeters`), จัดสรร `DisplayId` กลาง, Field-Level Merge + Clock Skew Guard, ป้องกัน Dual Auto-Sync (Cloud vs OneDrive), Server-Side Per-Issue RBAC + `is_suspended` + `009` trigger fix, Web 3D Camera/SectionBox + `ifcExpress`/`revit` Refs + Per-Model `OriginOffset` (`013`) + เตือน `CoordinateMode`, Web Draft/Publish & Delete Tombstone, Reset Watermark หลัง Backup Restore, R2 Content-Addressed Media + Compaction + Poison Package Quarantine, Relational Cloud Issues + Supabase Realtime (`014`) + Signed Media Auto-Retry และ Client Version/Schema Handshake (`R10`) | v21 | `BIMIssueManager-Setup-3.10.0.0.exe` |
 | **v3.9.0.0** | **Direct 3-Way Cloud Sync (Revit ↔ Web Portal ↔ Navisworks)** ผ่าน Cloudflare R2 + Supabase พร้อม `includeSelf` hydration; เลือกโครงการ/อาคารจาก Cloud ด้วย `CloudProjectPickerControl` ใน Revit (`RevitCloudSyncDialog`) และ Navisworks (`SyncHubForm` แยกแท็บ Cloud Sync / OneDrive), เชื่อมแบบ Account-Bound โดยไม่ต้องวาง Pairing Code, Viewer (Pull-Only), เตือนสลับอาคารพร้อมรีเซ็ต Watermark และโหมดรอง `bimcloud://`; เพิ่ม `/api/cloud-sync/catalog` + ตรวจสิทธิ์โครงการร่วมกันใน ping/pull/presign/push และ Rich Hover Tooltips EN/TH | v21 | `BIMIssueManager-Setup-3.9.0.0.exe` |
 | **v3.8.0.0** | **Unified Login Hub (Web + Navisworks + Revit) & Locked Owner Super Admins**: ระบบล็อกอินรวมศูนย์ด้วย Browser Device Code (`DesktopSignInForm`, `/auth/desktop`, Migration `006`) แชร์ Session เข้ารหัส Windows DPAPI ร่วมกันระหว่าง Navisworks และ Revit พร้อม Offline Grace 14 วัน, ปุ่มบัญชีบน Header + แถบ Cloud Account ใน Settings พร้อม Rich Tooltip EN/TH, โหมด A บังคับ Sign-In เฉพาะตอนเชื่อม/ซิงก์ Cloud Sync (Local SQLite/OneDrive ยังใช้ออฟไลน์ได้), รองรับ Email OTP + Google + Microsoft OAuth บน Web Portal, และล็อก 3 อีเมลผู้สร้างระบบไม่ให้ถูกลบหรือปลดสิทธิ์ครบทั้ง 4 ชั้น (`PostgreSQL Trigger`, `Server API`, `RBAC`, `Desktop`) | v21 | `BIMIssueManager-Setup-3.8.0.0.exe` |
@@ -56,6 +57,20 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.11.0.0** (2026-12-06) — Unified Cloud Team Directory, Cloud-First UI, Web 3D Navisworks Orbit/Zoom & Clash/Viewpoint Parity
+
+**English**
+
+- **Navisworks-Style Web 3D Orbit & Smooth Scroll Zoom**: Upgraded Web 3D navigation with True Off-Axis Pivot Constrained Orbit (`navis-orbit-math.ts` — zero camera jump, cursor-first pivot), Select/Orbit/Pan toolbar toggle, sub-millisecond AABB depth-aware scroll zoom (`~24%`/notch), and 60fps smooth zoom glide while keeping Orbit and Pan crisp 1:1.
+- **Web Clash-to-Issue & Viewpoint Parity**: Synced Clash Auto-Assign Rules to Web Clash Creation, added Batch Clash Create Pre-fill Modal (`BatchClashCreateModal`) and HTML5 Canvas Before-Snapshot Image Markup Editor (`ImageMarkupEditor`), applied `CameraPose.SectionBox` fallback clipping in Navisworks (`IssueViewpointNavigation`), and added 1-click **Create Saved Viewpoints for Web/Revit Issues...** under Navisworks Tools.
+- **Unified Cloud Team Directory (Migration `015`) & Cloud-First UI**: Unified Supabase `project_members` (`directory_role`, `department`, `discipline_code`) + `projects` (`role_presets_json`, `clash_auto_assign_rules_json`) as Single Source of Truth via `/api/cloud-sync/team-directory`, eliminated duplicate `@Mention` entries, auto-synced Desktop local offline cache while preserving Windows Account machine bindings, and hid Legacy OneDrive Channel behind Settings (`ShowLegacyOneDriveSync`) while retaining Manual `.bimsync`.
+
+**ภาษาไทย**
+
+- **Web 3D Orbit แบบ Navisworks & Scroll Zoom ลื่นไหล**: อัปเกรดการหมุน 3D ด้วย True Off-Axis Pivot Constrained Orbit (`navis-orbit-math.ts` — ไม่กระชากและยึดจุดใต้เคอร์เซอร์ก่อนเสมอ), ปุ่มสลับ Select/Orbit/Pan บนแถบเครื่องมือ, เปลี่ยน Raycast ลึกใต้เมาส์เป็น AABB ระดับต่ำกว่า 1ms พร้อมระยะซูม ~24%/notch และ 60fps Smooth Zoom Glide โดยยังคงหมุน Orbit/Pan คม 1:1 ไร้แรงเฉื่อย
+- **Web Clash-to-Issue & Viewpoint Parity ครบชุด**: ซิงก์ Clash Auto-Assign Rules เข้าหน้าสร้าง Issue จาก Clash บนเว็บ, เพิ่ม Batch Clash Create Pre-fill Modal และเครื่องมือวาด Image Markup บนภาพ Before ด้วย Canvas; ฝั่ง Navisworks รองรับ `CameraPose.SectionBox` fallback และคำสั่งสร้าง Saved Viewpoints สำหรับประเด็นจาก Web/Revit ในคลิกเดียว
+- **Unified Cloud Team Directory (Migration `015`) & Cloud-First UI**: รวมรายชื่อทีม ตำแหน่ง แผนก สายงาน Role Presets และ Clash Auto-Assign Rules ไว้ที่ Supabase เป็นจุดเดียวผ่าน `/api/cloud-sync/team-directory` แก้ปัญหาชื่อซ้ำใน `@Mention` และซิงก์ลงแคชออฟไลน์บน Desktop โดยไม่ซ้ำซ้อนข้ามเครื่อง; พร้อมซ่อน Legacy OneDrive Channel ไว้ใน Settings (`ShowLegacyOneDriveSync`) ให้ Cloud Sync เป็นทางหลักโดยคง Manual `.bimsync` ครบถ้วน
 
 ### **v3.10.0.0** (2026-12-06) — Cross-System Reliability, Server RBAC, 3D Precision, R2 Compaction & Realtime Handshake
 
