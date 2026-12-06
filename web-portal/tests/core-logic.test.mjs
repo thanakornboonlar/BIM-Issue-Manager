@@ -8168,3 +8168,45 @@ test("formatCompactModelLabels trims shared prefix and suffix segments across si
     ["BuildingA_MEP", "BuildingB_ARC"]
   );
 });
+
+test("computeClashMarkerVisuals & buildClashCrosshairVertices keep 3D clash targets scaled and unobstructed", () => {
+  const markerMath = loadTsModule("src/lib/clash-marker-math.ts");
+
+  // 1. Tight close zoom (0.45m) clamps to min scale, softens opacity, and keeps pinpoint core tiny (< 3mm)
+  const closeVis = markerMath.computeClashMarkerVisuals(0.45);
+  assert.equal(closeVis.scale, markerMath.CLASH_MARKER_MIN_SCALE);
+  assert.ok(closeVis.ringOpacity < 0.92 && closeVis.ringOpacity > 0.65);
+  assert.ok(closeVis.coreOpacity < 0.48 && closeVis.coreOpacity > 0.30);
+  assert.ok(closeVis.scale * markerMath.CLASH_MARKER_CORE_RADIUS < 0.003);
+
+  // 2. Mid & far zoom scale linearly with 0.038 * dist and keep full contrast
+  const midVis = markerMath.computeClashMarkerVisuals(2.0);
+  assert.ok(Math.abs(midVis.scale - 2.0 * markerMath.CLASH_MARKER_SCREEN_FACTOR) < 1e-9);
+  assert.equal(midVis.ringOpacity, 0.92);
+  assert.equal(midVis.crosshairOpacity, 0.90);
+
+  const farVis = markerMath.computeClashMarkerVisuals(10.0);
+  assert.ok(Math.abs(farVis.scale - 10.0 * markerMath.CLASH_MARKER_SCREEN_FACTOR) < 1e-9);
+
+  // 3. Extreme zoom-out clamps to max scale and invalid inputs degrade safely
+  assert.equal(markerMath.computeClashMarkerVisuals(50).scale, markerMath.CLASH_MARKER_MAX_SCALE);
+  assert.equal(markerMath.computeClashMarkerVisuals(-5).scale, markerMath.CLASH_MARKER_MIN_SCALE);
+  assert.equal(markerMath.computeClashMarkerVisuals(Number.NaN).scale, markerMath.CLASH_MARKER_MIN_SCALE);
+
+  // 4. 3D crosshair builds 6 segments (36 floats) with an open hollow center
+  const verts = markerMath.buildClashCrosshairVertices();
+  assert.equal(verts.length, 36);
+  for (let i = 0; i < verts.length; i += 3) {
+    const radial = Math.hypot(verts[i], verts[i + 1], verts[i + 2]);
+    assert.ok(Number.isFinite(radial));
+    assert.ok(radial >= markerMath.CLASH_MARKER_CROSSHAIR_GAP - 1e-6);
+  }
+
+  // 5. TrackAViewport uses the camera-scaled crosshair/ring rig instead of the legacy 0.16m solid sphere
+  const viewportSource = fs.readFileSync(
+    path.join(rootDir, "src", "components", "TrackAViewport.tsx"),
+    "utf8"
+  );
+  assert.equal(viewportSource.includes("SphereGeometry(0.16, 16, 12)"), false);
+  assert.ok(viewportSource.includes("computeClashMarkerVisuals"));
+});

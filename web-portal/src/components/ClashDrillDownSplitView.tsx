@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useMemo, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, FileDown, MoreHorizontal, Play, RotateCcw } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, FileDown, MoreHorizontal, RotateCcw } from "lucide-react";
 import { clashReference } from "@/lib/clash-dedup";
 import { groupClashes, type GroupMode } from "@/lib/clash-geometry";
 import { clashStatuses, findClashReportGroup, type ClashReportGroup, type ClashResult, type ClashTest } from "@/lib/clash-xml-parser";
@@ -36,7 +36,6 @@ export function ClashDrillDownSplitView({
   onTest,
   onBack,
   onEdit,
-  onRun,
   onCreate,
   guard,
   onLinked,
@@ -55,7 +54,6 @@ export function ClashDrillDownSplitView({
   onTest: (id: string) => void;
   onBack: () => void;
   onEdit: (id: string, change: Partial<ClashResult>) => void;
-  onRun: () => void;
   onCreate: (rows: ClashTarget[], batch: boolean) => void;
   guard: (target: ClashTarget) => Guard;
   onLinked: (id: string) => void;
@@ -344,15 +342,6 @@ export function ClashDrillDownSplitView({
           disabled={busy || !selected.length}
           onClick={() => onCreate(selected, true)}
         />
-        <ClashButton
-          lang={lang}
-          label={["Re-run", "รันซ้ำ"]}
-          description={["Run this test against the loaded model.", "ตรวจชุดนี้กับโมเดลที่โหลด"]}
-          disabled={busy}
-          onClick={onRun}
-        >
-          <Play size={14} />
-        </ClashButton>
         <ClashButton
           lang={lang}
           label={["Report", "รายงาน"]}

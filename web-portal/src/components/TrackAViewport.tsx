@@ -62,6 +62,15 @@ import { ViewportToolbarMenu } from "./ui/ViewportToolbarMenu";
 import { classifyElementRefSide } from "@/lib/element-refs";
 import { formatCompactModelLabels } from "@/lib/model-pill-label";
 import {
+  buildClashCrosshairVertices,
+  CLASH_MARKER_CORE_RADIUS,
+  CLASH_MARKER_HALO_INNER,
+  CLASH_MARKER_HALO_OUTER,
+  CLASH_MARKER_RING_INNER,
+  CLASH_MARKER_RING_OUTER,
+  computeClashMarkerVisuals,
+} from "@/lib/clash-marker-math";
+import {
   applySectionBoxOffsets,
   formatSectionBoxToolbarSuffix,
   getSectionBoxDimensions,
@@ -201,6 +210,27 @@ function alignModelOrigin(group: THREE.Object3D, model: FederatedModelEntry | un
   group.updateMatrixWorld(true);
 }
 
+interface ClashMarkerRig {
+  group: THREE.Group;
+  billboardGroup: THREE.Group;
+  ringMat: THREE.MeshBasicMaterial;
+  haloMat: THREE.MeshBasicMaterial;
+  crosshairMat: THREE.LineBasicMaterial;
+  coreMat: THREE.MeshBasicMaterial;
+  geometries: THREE.BufferGeometry[];
+}
+
+function syncClashMarkerTransform(marker: ClashMarkerRig, camera: THREE.Camera) {
+  const dist = camera.position.distanceTo(marker.group.position);
+  const vis = computeClashMarkerVisuals(dist);
+  marker.group.scale.setScalar(vis.scale);
+  marker.billboardGroup.quaternion.copy(camera.quaternion);
+  marker.ringMat.opacity = vis.ringOpacity;
+  marker.haloMat.opacity = vis.haloOpacity;
+  marker.crosshairMat.opacity = vis.crosshairOpacity;
+  marker.coreMat.opacity = vis.coreOpacity;
+}
+
 const PIN_COLOR_HEX: Record<string, string> = {
   Open: "#0E7490",
   InProgress: "#B45309",
@@ -275,7 +305,7 @@ export default function TrackAViewport({
   const highlightMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
   const clashSideAMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
   const clashSideBMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
-  const clashMarkerMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const clashMarkerRef = useRef<ClashMarkerRig | null>(null);
   const previewPinMeshRef = useRef<THREE.Mesh | null>(null);
   const sectionHelperRef = useRef<THREE.Box3Helper | null>(null);
   const sectionFaceHighlightRef = useRef<THREE.Mesh | null>(null);
@@ -1461,13 +1491,74 @@ export default function TrackAViewport({
     });
     clashSideBMatRef.current = clashSideBMat;
 
-    const clashMarkerMat = new THREE.MeshBasicMaterial({
+    const clashMarkerGroup = new THREE.Group();
+    clashMarkerGroup.name = "bim-clash-marker";
+    clashMarkerGroup.visible = false;
+
+    const clashBillboardGroup = new THREE.Group();
+    const clashHaloGeom = new THREE.RingGeometry(CLASH_MARKER_HALO_INNER, CLASH_MARKER_HALO_OUTER, 32);
+    const clashHaloMat = new THREE.MeshBasicMaterial({
       color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
       depthTest: false,
+      depthWrite: false,
+    });
+    const clashHaloMesh = new THREE.Mesh(clashHaloGeom, clashHaloMat);
+    clashHaloMesh.renderOrder = 5;
+
+    const clashRingGeom = new THREE.RingGeometry(CLASH_MARKER_RING_INNER, CLASH_MARKER_RING_OUTER, 32);
+    const clashRingMat = new THREE.MeshBasicMaterial({
+      color: 0xd97706,
       transparent: true,
       opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
     });
-    clashMarkerMatRef.current = clashMarkerMat;
+    const clashRingMesh = new THREE.Mesh(clashRingGeom, clashRingMat);
+    clashRingMesh.renderOrder = 7;
+
+    clashBillboardGroup.add(clashHaloMesh, clashRingMesh);
+
+    const clashCrosshairGeom = new THREE.BufferGeometry();
+    clashCrosshairGeom.setAttribute(
+      "position",
+      new THREE.BufferAttribute(buildClashCrosshairVertices(), 3)
+    );
+    const clashCrosshairMat = new THREE.LineBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.9,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const clashCrosshairLines = new THREE.LineSegments(clashCrosshairGeom, clashCrosshairMat);
+    clashCrosshairLines.renderOrder = 6;
+
+    const clashCoreGeom = new THREE.SphereGeometry(CLASH_MARKER_CORE_RADIUS, 12, 10);
+    const clashCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.48,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const clashCoreMesh = new THREE.Mesh(clashCoreGeom, clashCoreMat);
+    clashCoreMesh.renderOrder = 8;
+
+    clashMarkerGroup.add(clashBillboardGroup, clashCrosshairLines, clashCoreMesh);
+    scene.add(clashMarkerGroup);
+    clashMarkerRef.current = {
+      group: clashMarkerGroup,
+      billboardGroup: clashBillboardGroup,
+      ringMat: clashRingMat,
+      haloMat: clashHaloMat,
+      crosshairMat: clashCrosshairMat,
+      coreMat: clashCoreMat,
+      geometries: [clashHaloGeom, clashRingGeom, clashCrosshairGeom, clashCoreGeom],
+    };
 
     const previewPinGeom = new THREE.SphereGeometry(0.14, 16, 16);
     const previewPinMat = new THREE.MeshBasicMaterial({
@@ -1597,6 +1688,9 @@ export default function TrackAViewport({
         const s = Math.max(0.45, Math.min(3.5, dist * 0.045));
         previewPinMeshRef.current.scale.setScalar(s);
       }
+      if (clashMarkerRef.current?.group.visible) {
+        syncClashMarkerTransform(clashMarkerRef.current, camera);
+      }
 
       camera.updateMatrixWorld();
       if (viewCubeTransformRef.current) {
@@ -1634,7 +1728,17 @@ export default function TrackAViewport({
       highlightMat.dispose();
       clashSideAMat.dispose();
       clashSideBMat.dispose();
-      clashMarkerMat.dispose();
+      if (clashMarkerRef.current) {
+        scene.remove(clashMarkerRef.current.group);
+        for (const geom of clashMarkerRef.current.geometries) {
+          geom.dispose();
+        }
+        clashMarkerRef.current.ringMat.dispose();
+        clashMarkerRef.current.haloMat.dispose();
+        clashMarkerRef.current.crosshairMat.dispose();
+        clashMarkerRef.current.coreMat.dispose();
+        clashMarkerRef.current = null;
+      }
       for (const marker of [pivotSphere, pivotHalo]) {
         marker.geometry.dispose();
         (marker.material as THREE.Material).dispose();
@@ -1655,7 +1759,6 @@ export default function TrackAViewport({
       highlightMatRef.current = null;
       clashSideAMatRef.current = null;
       clashSideBMatRef.current = null;
-      clashMarkerMatRef.current = null;
       highlightGroupRef.current = null;
       dom.removeEventListener("pointerdown", onPointerDownCapture, { capture: true });
       dom.removeEventListener("mousedown", onMouseDownBlockMiddle);
@@ -2188,12 +2291,17 @@ export default function TrackAViewport({
         obj.material = origMat;
       }
     });
-    if (activeClashHighlight?.row.pointMeters && highlightGroup && clashMarkerMatRef.current) {
-      const cpt = toScenePoint(activeClashHighlight.row.pointMeters, originOffset);
-      const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), clashMarkerMatRef.current);
-      sphere.position.set(cpt.x, cpt.y, cpt.z);
-      sphere.renderOrder = 5;
-      highlightGroup.add(sphere);
+    if (clashMarkerRef.current) {
+      if (activeClashHighlight?.row.pointMeters) {
+        const cpt = toScenePoint(activeClashHighlight.row.pointMeters, originOffset);
+        clashMarkerRef.current.group.position.set(cpt.x, cpt.y, cpt.z);
+        clashMarkerRef.current.group.visible = true;
+        if (cameraRef.current) {
+          syncClashMarkerTransform(clashMarkerRef.current, cameraRef.current);
+        }
+      } else {
+        clashMarkerRef.current.group.visible = false;
+      }
     }
     requestRender();
     syncLiveSectionBoxPlanes(

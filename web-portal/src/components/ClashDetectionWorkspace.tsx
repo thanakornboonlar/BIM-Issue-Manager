@@ -99,8 +99,7 @@ export function ClashDetectionWorkspace({
   memberOptions?: MemberPickerOption[];
   rootCauseOptions?: string[];
 }) {
-  const [data, setData] = useState<ClashExchange | null>(null),
-    [progress, setProgress] = useState<number | null>(null);
+  const [data, setData] = useState<ClashExchange | null>(null);
   const [cloudMeta, setCloudMeta] = useState<CloudClashReportMeta | null>(initialCloudReport),
     [cloudState, setCloudState] = useState<"idle" | "loading" | "uploading" | "saved" | "error">(
       initialCloudReport ? "idle" : "idle",
@@ -118,8 +117,7 @@ export function ClashDetectionWorkspace({
     showItem1: true,
     showItem2: true,
   });
-  const worker = useRef<Worker | null>(null),
-    epoch = useRef(0),
+  const epoch = useRef(0),
     creating = useRef(false),
     loadedScopeRef = useRef(""),
     lastUploadRef = useRef<{ files: ImportableClashFile[]; parsed: ClashExchange } | null>(null);
@@ -142,7 +140,6 @@ export function ClashDetectionWorkspace({
   }, [projectId, buildingId, initialCloudReport]);
   useEffect(() => {
     if (!active) {
-      setProgress(null);
       setBusy(false);
     } else if (projectId && buildingId) {
       const scope = `${projectId}:${buildingId}`;
@@ -152,8 +149,6 @@ export function ClashDetectionWorkspace({
     }
     return () => {
       epoch.current++;
-      worker.current?.terminate();
-      worker.current = null;
     };
   }, [active, projectId, buildingId]);
   function authHeaders(extra?: Record<string, string>): Record<string, string> {
@@ -353,11 +348,6 @@ export function ClashDetectionWorkspace({
     onHighlight(first ? { ...options, row: first } : null);
     setMessage("");
   }
-  function cancel() {
-    worker.current?.terminate();
-    worker.current = null;
-    setProgress(null);
-  }
   async function importFile(files: FileList | File[]) {
     const generation = ++epoch.current;
     const fileArr = Array.from(files);
@@ -383,88 +373,6 @@ export function ClashDetectionWorkspace({
       }
     } catch (e) {
       if (generation === epoch.current) setMessage(String(e));
-    }
-  }
-  function run(tests: ClashTest[]) {
-    const context = api.current?.getLoadedBatchesForClash();
-    if (!data || !context?.batches.length) {
-      setMessage(th ? "โหลดโมเดล IFC ก่อนรัน" : "Load an IFC model before running tests.");
-      return;
-    }
-    if (data.warnings.some((w) => tests.some((t) => t.guid === w.testGuid))) {
-      setMessage(
-        th
-          ? "แก้ชุดเลือกซ้าย/ขวาที่เตือนก่อนรัน"
-          : "Resolve the left/right selection warning before running.",
-      );
-      return;
-    }
-    cancel();
-    setMessage("");
-    setProgress(0);
-    const w = new Worker(new URL("../lib/clash-engine.worker.ts", import.meta.url));
-    worker.current = w;
-    const updates = new Map<string, ClashResult[]>();
-    const matches = new Map<string, { matchedLeft: number; matchedRight: number }>();
-    w.onmessage = (e) => {
-      if (worker.current !== w) return;
-      if (e.data.error) {
-        setMessage(e.data.error);
-        cancel();
-        return;
-      }
-      if (e.data.progress != null) setProgress(e.data.progress);
-      if (e.data.results) {
-        updates.set(e.data.testGuid, e.data.results);
-        matches.set(e.data.testGuid, { matchedLeft: e.data.matchedLeft, matchedRight: e.data.matchedRight });
-      }
-      if (e.data.done) {
-        setData((prev) => {
-          if (!prev) return prev;
-          const items = prev.reportItems.filter((r) => !updates.has(r.testGuid));
-          for (const [guid, results] of updates) {
-            const old = new Map(prev.reportItems.filter((r) => r.testGuid === guid).map((r) => [r.id, r]));
-            for (const r of results) {
-              const prior = old.get(r.id);
-              items.push(
-                prior
-                  ? {
-                      ...r,
-                      status: prior.status,
-                      assignedTo: prior.assignedTo,
-                      name: prior.name,
-                      groupGuid: prior.groupGuid,
-                      groupName: prior.groupName,
-                    }
-                  : r,
-              );
-            }
-          }
-          return {
-            ...prev,
-            tests: prev.tests.map((t) =>
-              updates.has(t.guid)
-                ? { ...t, ...matches.get(t.guid), summary: undefined, lastRun: new Date().toISOString() }
-                : t,
-            ),
-            reportItems: items,
-          };
-        });
-        setRow(undefined);
-        onHighlight(null);
-        cancel();
-      }
-    };
-    w.onerror = (e) => {
-      if (worker.current !== w) return;
-      setMessage(e.message);
-      cancel();
-    };
-    try {
-      w.postMessage({ tests, sets: data.selectionSets, context });
-    } catch (e) {
-      setMessage(String(e));
-      cancel();
     }
   }
   const ref = (target: ClashTarget) =>
@@ -676,14 +584,6 @@ export function ClashDetectionWorkspace({
         >
           <ArrowLeft size={14} />
         </ClashButton>
-        {progress !== null && test && (
-          <ClashButton
-            lang={lang}
-            label={["Cancel " + progress + "%", "ยกเลิก " + progress + "%"]}
-            description={["Stop detection.", "หยุดตรวจ Clash"]}
-            onClick={cancel}
-          />
-        )}
       </div>
       {message && (
         <p role="status" className="rounded border bg-amber-50 p-2 text-xs">
@@ -704,10 +604,9 @@ export function ClashDetectionWorkspace({
             onSelect: select,
             onTest: switchTest,
             onBack: () => switchTest(""),
-            onRun: () => run([test]),
             guard,
             onCreate: requestCreate,
-            busy: busy || progress !== null,
+            busy,
             onLinked,
             options,
             onOptions: (o) => {
@@ -732,11 +631,8 @@ export function ClashDetectionWorkspace({
             lang,
             exchange: data,
             onImport: importFile,
-            onRun: run,
             onOpen: switchTest,
             linkedIssueCounts,
-            progress,
-            onCancel: cancel,
             cloudStatus: projectId && buildingId
               ? {
                   meta: cloudMeta,

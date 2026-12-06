@@ -5,15 +5,13 @@ import {
   ArrowUp,
   Cloud,
   FolderOpen,
-  Play,
   RefreshCw,
   RotateCcw,
   Trash2,
   Upload,
   Wrench,
-  X,
 } from "lucide-react";
-import { clashStatuses, type ClashExchange, type ClashTest } from "@/lib/clash-xml-parser";
+import { clashStatuses, type ClashExchange } from "@/lib/clash-xml-parser";
 import {
   buildClashTestRows,
   clashMasterCountSortKey,
@@ -60,30 +58,23 @@ export function ClashMasterTable({
   lang,
   exchange,
   onImport,
-  onRun,
   onOpen,
   onFix,
   linkedIssueCounts,
-  progress,
-  onCancel,
   cloudStatus,
 }: {
   lang: Language;
   exchange: ClashExchange | null;
   onImport: (files: FileList | File[]) => void;
-  onRun: (tests: ClashTest[]) => void;
   onOpen: (id: string) => void;
   onFix: (id: string) => void;
   linkedIssueCounts: ReadonlyMap<string, number>;
-  progress: number | null;
-  onCancel: () => void;
   cloudStatus?: CloudClashStatusInfo;
 }) {
   const file = useRef<HTMLInputElement>(null),
     folderRef = useRef<HTMLInputElement>(null),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState(0),
-    [checked, setChecked] = useState<string[]>([]),
     [sort, setSort] = useState<ClashMasterSortState | null>(null);
   const tests = exchange?.tests ?? [],
     rows = exchange?.reportItems ?? [],
@@ -241,7 +232,6 @@ export function ClashMasterTable({
         />
         <ClashButton
           lang={lang}
-          disabled={progress !== null}
           label={["Import XML / ZIP", "นำเข้า XML / ZIP"]}
           description={[
             "Open Navisworks XML, report ZIP, or multi-select XML + JPGs.",
@@ -253,7 +243,6 @@ export function ClashMasterTable({
         </ClashButton>
         <ClashButton
           lang={lang}
-          disabled={progress !== null}
           label={["Report Folder", "เลือกโฟลเดอร์รายงาน"]}
           description={[
             "Select the exported Navisworks report folder containing XML and *_files JPGs.",
@@ -263,35 +252,6 @@ export function ClashMasterTable({
         >
           <FolderOpen size={14} />
         </ClashButton>
-        <ClashButton
-          lang={lang}
-          disabled={!tests.length || progress !== null}
-          label={["All tests", "รันทั้งหมด"]}
-          description={[
-            "Run the imported rules on loaded IFC geometry.",
-            "ตรวจชุดกฎกับ geometry ที่โหลดแล้ว",
-          ]}
-          onClick={() => onRun(tests)}
-        >
-          <Play size={14} />
-        </ClashButton>
-        <ClashButton
-          lang={lang}
-          disabled={!checked.length || progress !== null}
-          label={["Selected tests (" + checked.length + ")", "รันที่เลือก (" + checked.length + ")"]}
-          description={["Run checked tests.", "ตรวจเฉพาะชุดที่เลือก"]}
-          onClick={() => onRun(tests.filter((t) => checked.includes(t.guid)))}
-        />
-        {progress !== null && (
-          <ClashButton
-            lang={lang}
-            label={["Cancel " + progress + "%", "ยกเลิก " + progress + "%"]}
-            description={["Stop the worker.", "หยุดการประมวลผล"]}
-            onClick={onCancel}
-          >
-            <X size={14} />
-          </ClashButton>
-        )}
       </div>
       {exchange?.warnings.map((w) => (
         <ClashButton
@@ -364,7 +324,6 @@ export function ClashMasterTable({
         <table className="w-full border-separate border-spacing-0 text-left text-xs">
           <thead className="sticky top-0 z-20 bg-bim-surfaceAlt text-[11px] font-bold text-bim-ink2">
             <tr>
-              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-bim-line bg-bim-surfaceAlt p-1.5"></th>
               <ClashSortableTh lang={lang} label={["Test", "ชุดทดสอบ"]} sortKey="name" sort={sort} onSort={handleSort} />
               <ClashSortableTh lang={lang} label={["Status", "สถานะ"]} sortKey="status" sort={sort} onSort={handleSort} />
               <ClashSortableTh lang={lang} label={["Priority", "ความสำคัญ"]} sortKey="priority" sort={sort} onSort={handleSort} />
@@ -404,24 +363,6 @@ export function ClashMasterTable({
                   className="cursor-pointer hover:bg-bim-brandSoft [&>td]:border-t [&>td]:border-bim-line"
                   onClick={() => onOpen(t.guid)}
                 >
-                  <td className="p-1.5" onClick={(e) => e.stopPropagation()}>
-                    <ClashTip
-                      lang={lang}
-                      label={["Select test", "เลือกชุดทดสอบ"]}
-                      description={["Include this row in selected tests.", "รวมรายการนี้ในการรันชุดที่เลือก"]}
-                    >
-                      <input
-                        type="checkbox"
-                        aria-label={t.name}
-                        checked={checked.includes(t.guid)}
-                        onChange={(e) =>
-                          setChecked(
-                            e.target.checked ? [...checked, t.guid] : checked.filter((id) => id !== t.guid),
-                          )
-                        }
-                      />
-                    </ClashTip>
-                  </td>
                   <td className="p-1.5">
                     <ClashTip
                       lang={lang}
