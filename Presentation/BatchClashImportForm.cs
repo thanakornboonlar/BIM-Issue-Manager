@@ -87,6 +87,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _pickAssigneeButton;
         private readonly CheckBox _applyAutoAssignRulesCheck;
         private readonly Button _autoAssignRulesButton;
+        private readonly bool _canEditAutoAssignRules;
+        private readonly ToolTip _autoAssignToolTip = new ToolTip();
         private readonly TextBox _watchersTextBox;
         private readonly Button _pickWatchersButton;
         private readonly CheckBox _dueDateCheckBox;
@@ -113,6 +115,15 @@ namespace BIMIssueManager.AddIn.Presentation
             _document = document ?? throw new ArgumentNullException(nameof(document));
             _database = database ?? throw new ArgumentNullException(nameof(database));
             _teamSyncFolder = teamSyncFolder;
+            if (TeamDirectoryService.IsCloudScope(_teamSyncFolder))
+            {
+                var directory = TeamDirectoryService.Load(_teamSyncFolder);
+                _canEditAutoAssignRules = directory.CloudSchemaReady && TeamDirectoryService.IsCurrentUserAdmin(directory, _teamSyncFolder);
+            }
+            else
+            {
+                _canEditAutoAssignRules = true;
+            }
 
             Text = Loc.Text(
                 "Clashes to Issues — Batch Convert (BIM Track Workflow)",
@@ -238,9 +249,12 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Text = "⚙ " + Loc.Get("AutoAssign.RulesButton"),
                 AutoSize = true,
-                UseMnemonic = false
+                UseMnemonic = false,
+                Enabled = _canEditAutoAssignRules
             };
             UiTheme.StyleActionButton(_autoAssignRulesButton);
+            UiTheme.ConfigureRichToolTip(_autoAssignToolTip);
+            _autoAssignToolTip.SetToolTip(_autoAssignRulesButton, Loc.Get("Tip.TeamDir.CloudAutoAssignRules"));
             _autoAssignRulesButton.Click += AutoAssignRulesButton_Click;
 
             _watchersTextBox = new TextBox { Width = 155 };
@@ -926,7 +940,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _assigneeTextBox.Enabled = !busy;
             _pickAssigneeButton.Enabled = !busy;
             if (_applyAutoAssignRulesCheck != null) _applyAutoAssignRulesCheck.Enabled = !busy;
-            if (_autoAssignRulesButton != null) _autoAssignRulesButton.Enabled = !busy;
+            if (_autoAssignRulesButton != null) _autoAssignRulesButton.Enabled = !busy && _canEditAutoAssignRules;
             _watchersTextBox.Enabled = !busy;
             _pickWatchersButton.Enabled = !busy;
             _dueDateCheckBox.Enabled = !busy;
@@ -1189,6 +1203,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (disposing)
             {
+                _autoAssignToolTip.Dispose();
                 _assigneePickerMenu?.Dispose();
                 _assigneePickerMenu = null;
                 _watchersPickerMenu?.Dispose();

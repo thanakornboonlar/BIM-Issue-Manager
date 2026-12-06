@@ -66,6 +66,7 @@ namespace BIMIssueManager.AddIn.Domain
         public const bool DefaultAutoSaveNwfEnabled = false;
         public const NwfAutoSaveMode DefaultAutoSaveNwfMode = NwfAutoSaveMode.Debounce30Seconds;
         public const bool DefaultAutoSaveEditorDraft = true;
+        public const bool DefaultShowLegacyOneDriveSync = false;
         public const string DefaultClashSideAColorHex = "#EB3838";
         public const string DefaultClashSideBColorHex = "#29B857";
         public const ClashIsolateMode DefaultIsolateMode = ClashIsolateMode.HideOthers;
@@ -144,6 +145,7 @@ namespace BIMIssueManager.AddIn.Domain
         public NwfAutoSaveMode AutoSaveNwfMode { get; set; } = DefaultAutoSaveNwfMode;
 
         public bool AutoSaveEditorDraft { get; set; } = DefaultAutoSaveEditorDraft;
+        public bool ShowLegacyOneDriveSync { get; set; } = DefaultShowLegacyOneDriveSync;
 
         public int GetAutoSaveNwfDelaySeconds()
         {
@@ -349,6 +351,7 @@ namespace BIMIssueManager.AddIn.Domain
                 AutoSaveNwfEnabled = AutoSaveNwfEnabled,
                 AutoSaveNwfMode = AutoSaveNwfMode,
                 AutoSaveEditorDraft = AutoSaveEditorDraft,
+                ShowLegacyOneDriveSync = ShowLegacyOneDriveSync,
                 PinStatusOpenColorHex = PinStatusOpenColorHex,
                 PinStatusInProgressColorHex = PinStatusInProgressColorHex,
                 PinStatusInReviewColorHex = PinStatusInReviewColorHex,

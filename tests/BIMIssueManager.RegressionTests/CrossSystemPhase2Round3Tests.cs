@@ -1,5 +1,8 @@
 using System;
+using System.IO;
+using System.Linq;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Settings;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
 
 namespace BIMIssueManager.RegressionTests
@@ -40,6 +43,107 @@ namespace BIMIssueManager.RegressionTests
 
         private static void RunCrossSystemPhase2Round3Tests()
         {
+            RunPure("Cloud-first UI exposes OneDrive through a configured binding or the advanced setting", () =>
+            {
+                var settings = new AppSettings();
+                True(!SyncTransportPolicy.ShouldShowLegacyOneDriveUi(settings, null), "Cloud-first default");
+                True(!SyncTransportPolicy.ShouldShowLegacyOneDriveUi(settings, Round3OneDrive(false, folder: "")), "incomplete binding");
+                True(SyncTransportPolicy.ShouldShowLegacyOneDriveUi(settings, Round3OneDrive(false)), "connected manual binding");
+                settings.ShowLegacyOneDriveSync = true;
+                True(SyncTransportPolicy.ShouldShowLegacyOneDriveUi(settings.Clone(), null), "advanced preference survives cloning");
+            });
+
+            RunFiles("Cloud-first settings retain the old XML default and serialize both explicit values", scope =>
+            {
+                var previous = AppSettingsService.CustomSettingsFilePath;
+                try
+                {
+                    AppSettingsService.CustomSettingsFilePath = Path.Combine(scope.Root, "legacy-ui.xml");
+                    File.WriteAllText(AppSettingsService.CustomSettingsFilePath, "<Settings><Language>English</Language></Settings>");
+                    var settings = AppSettingsService.Load();
+                    True(!settings.ShowLegacyOneDriveSync, "old settings file uses Cloud-first default");
+                    foreach (var value in new[] { true, false })
+                    {
+                        settings.ShowLegacyOneDriveSync = value;
+                        AppSettingsService.Save(settings);
+                        Equal(value, AppSettingsService.Load().ShowLegacyOneDriveSync);
+                    }
+                }
+                finally
+                {
+                    AppSettingsService.CustomSettingsFilePath = previous;
+                }
+            });
+
+            RunFiles("Cloud team cache replaces the roster by email and retains only machine-local bindings", scope =>
+            {
+                var previous = AppSettingsService.CustomSettingsFilePath;
+                try
+                {
+                    AppSettingsService.CustomSettingsFilePath = Path.Combine(scope.Root, "team-cache.xml");
+                    var binding = Round3Cloud(false);
+                    var scopeKey = TeamDirectoryService.GetDirectoryScope(binding);
+                    var otherBuilding = binding.Clone();
+                    otherBuilding.BuildingId = "other-building";
+                    Equal(scopeKey, TeamDirectoryService.GetDirectoryScope(otherBuilding));
+                    var otherProject = binding.Clone();
+                    otherProject.ProjectId = "other-project";
+                    var oldChannel = Path.Combine(scope.Root, "old-channel");
+                    Directory.CreateDirectory(oldChannel);
+                    File.WriteAllText(Path.Combine(oldChannel, TeamDirectoryService.DirectoryFileName),
+                        TeamDirectoryService.SerializeJson(new TeamDirectoryDocument
+                        {
+                            Members = { new TeamMemberEntry { Email = "invited@example.test", DisplayName = "Legacy remote", WindowsUser = @"ONE_DRIVE\other" } }
+                        }));
+
+                    File.WriteAllText(TeamDirectoryService.GetLocalCachePath(), TeamDirectoryService.SerializeJson(new TeamDirectoryDocument
+                    {
+                        Members =
+                        {
+                            new TeamMemberEntry { Email = "person@example.test", DisplayName = "Old name", WindowsUser = @"PC\local" },
+                            new TeamMemberEntry { Email = "removed@example.test", DisplayName = "Local only", WindowsUser = @"PC\old" }
+                        }
+                    }));
+                    var roster = new TeamDirectoryDocument
+                    {
+                        CloudSchemaReady = true,
+                        Members =
+                        {
+                            new TeamMemberEntry { Email = "PERSON@example.test", DisplayName = "Profile name", WindowsUser = @"REMOTE\wrong", Role = "Coordinator" },
+                            new TeamMemberEntry { Email = "person@example.test", DisplayName = "Duplicate" },
+                            new TeamMemberEntry { Email = "removed@example.test", DisplayName = "Soon removed" },
+                            new TeamMemberEntry { Email = "invited@example.test", DisplayName = "New invite", WindowsUser = @"REMOTE\other" }
+                        },
+                        RolePresets = { new RoleDirectoryEntry("Project", "Coordinator", "Digital", true, "BIM") },
+                        AutoAssignRules = { new ClashAutoAssignRule { Id = "rule", Pattern = "MEP", Assignee = "Profile name" } }
+                    };
+                    TeamDirectoryService.ApplyCloudTeamDirectory(binding, roster, oldChannel);
+                    roster.Members.RemoveAt(2);
+                    TeamDirectoryService.ApplyCloudTeamDirectory(binding, roster);
+
+                    var cache = TeamDirectoryService.Load(scopeKey);
+                    Equal(2, cache.Members.Count);
+                    var member = cache.Members.Single(m => m.Email == "person@example.test");
+                    Equal("Profile name", member.DisplayName);
+                    Equal("Coordinator", member.Role);
+                    Equal(@"PC\local", member.WindowsUser);
+                    Equal("", cache.Members.Single(m => m.Email == "invited@example.test").WindowsUser);
+                    Equal(0, TeamDirectoryService.Load(TeamDirectoryService.GetDirectoryScope(otherProject)).Members.Count);
+                    True(TeamDirectoryService.Load().Members.Any(m => m.Email == "removed@example.test"), "global local roster is preserved");
+                    Equal("BIM", cache.RolePresets.Single().DisciplineCode);
+                    Equal("rule", cache.AutoAssignRules.Single().Id);
+                    True(cache.CloudSchemaReady, "schema marker persists");
+                    roster.AutoAssignRules.Clear();
+                    TeamDirectoryService.ApplyCloudTeamDirectory(binding, roster);
+                    Equal(0, TeamDirectoryService.Load(scopeKey).AutoAssignRules.Count);
+                    True(!TeamDirectoryService.SerializeJson(cache, binding.ProjectId).Contains("winUser"), "machine identity stays out of the Cloud payload");
+                }
+                finally
+                {
+                    AppSettingsService.CustomSettingsFilePath = previous;
+                }
+            });
+
             RunPure("R4 dual auto-sync is detected and resolved: Cloud keeps auto, OneDrive becomes manual", () =>
             {
                 var cloud = Round3Cloud(true);

@@ -39,6 +39,7 @@ export function buildMentionDirectory(params: {
   teamMembers?: readonly TeamMemberModel[] | null;
   currentProfile?: Pick<AuthUserSession, "id" | "email" | "displayName" | "jobRole" | "company"> | null;
   loadedProfiles?: ReadonlyMap<string, string>;
+  cloudAuthoritative?: boolean;
 }): MentionDirectory {
   const projectId = (params.projectId ?? "").trim();
   const currentProfile = params.currentProfile;
@@ -93,13 +94,15 @@ export function buildMentionDirectory(params: {
     const snapshotName = (snapshot?.displayName ?? "").trim();
     const emailLocalPart = email.split("@")[0] ?? "";
     const memberNameIsOnlyLocalPart = memberName.toLowerCase() === emailLocalPart.toLowerCase();
-    const displayName = savedProfileName ||
+    const displayName = params.cloudAuthoritative ? memberName || email : savedProfileName ||
       (memberNameIsOnlyLocalPart && snapshotName ? snapshotName : memberName || snapshotName);
     if (!displayName) continue;
 
-    const role = self?.jobRole?.trim() || pm.directoryRole?.trim() || snapshot?.role?.trim() || "";
-    const department = self?.company?.trim() || pm.company?.trim() || snapshot?.department?.trim() || "";
-    const disciplineCode = (snapshot?.disciplineCode ?? "").trim();
+    const role = params.cloudAuthoritative ? pm.directoryRole?.trim() ?? "" :
+      self?.jobRole?.trim() || pm.directoryRole?.trim() || snapshot?.role?.trim() || "";
+    const department = params.cloudAuthoritative ? pm.department?.trim() ?? "" :
+      self?.company?.trim() || pm.company?.trim() || snapshot?.department?.trim() || "";
+    const disciplineCode = (params.cloudAuthoritative ? pm.disciplineCode : snapshot?.disciplineCode)?.trim() ?? "";
 
     members.push({
       displayName,
@@ -107,7 +110,7 @@ export function buildMentionDirectory(params: {
       role,
       department,
       disciplineCode,
-      isAdmin: Boolean(snapshot?.isAdmin) || pm.role === "TeamAdmin",
+      isAdmin: pm.role === "TeamAdmin" || (!params.cloudAuthoritative && Boolean(snapshot?.isAdmin)),
     });
 
     if (snapshotName && snapshotName.toLowerCase() !== displayName.toLowerCase()) {
@@ -115,7 +118,7 @@ export function buildMentionDirectory(params: {
     }
   }
 
-  for (const [email, snapshot] of snapshotByEmail) {
+  for (const [email, snapshot] of params.cloudAuthoritative ? [] : snapshotByEmail) {
     if (usedEmails.has(email) || suspendedEmails.has(email)) continue;
     const profileName = email === currentEmail ? currentProfile?.displayName.trim() : undefined;
     if (profileName && profileName !== snapshot.displayName) aliasNames.push(snapshot.displayName);
@@ -127,7 +130,7 @@ export function buildMentionDirectory(params: {
     } : snapshot);
   }
 
-  for (const snapshot of snapshotWithoutEmail) {
+  for (const snapshot of params.cloudAuthoritative ? [] : snapshotWithoutEmail) {
     const duplicate = members.some(
       (m) => m.displayName.trim().toLowerCase() === snapshot.displayName.trim().toLowerCase()
     );

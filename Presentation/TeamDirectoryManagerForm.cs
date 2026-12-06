@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
@@ -113,12 +114,17 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private readonly bool _allowPick;
         private readonly string _explicitSyncFolder;
+        private readonly bool _cloudLinked;
+        private TeamDirectoryDocument _cloudOriginal;
         private readonly BindingList<MemberGridRow> _memberRows = new BindingList<MemberGridRow>();
         private readonly BindingList<PresetGridRow> _presetRows = new BindingList<PresetGridRow>();
         private bool _isCurrentUserAdmin;
         private string _currentWindowsUser;
 
         private Label _bannerSubtitleLabel;
+        private Button _syncCloudButton;
+        private Button _cloudRulesButton;
+        private Button _saveButton;
         private TabControl _tabs;
         private DataGridView _membersGrid;
         private DataGridViewComboBoxColumn _memberRoleGridColumn;
@@ -154,6 +160,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             _allowPick = allowPick;
             _explicitSyncFolder = explicitSyncFolder;
+            _cloudLinked = TeamDirectoryService.IsCloudScope(explicitSyncFolder);
 
             Text = Loc.Text(
                 "Shared Team Directory & Role Presets (Navisworks)",
@@ -186,6 +193,11 @@ namespace BIMIssueManager.AddIn.Presentation
             _currentWindowsUser = TeamDirectoryService.GetCurrentWindowsUser();
             var doc = TeamDirectoryService.Load(_explicitSyncFolder);
             _isCurrentUserAdmin = TeamDirectoryService.IsCurrentUserAdmin(doc, _explicitSyncFolder);
+            if (_cloudLinked)
+            {
+                _cloudOriginal = doc;
+                _isCurrentUserAdmin = _isCurrentUserAdmin && doc.CloudSchemaReady;
+            }
 
             _memberRows.Clear();
             foreach (var m in doc.Members ?? new List<TeamMemberEntry>())
@@ -193,7 +205,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _memberRows.Add(new MemberGridRow(m.Clone()));
             }
 
-            if (_isCurrentUserAdmin && _memberRows.Count > 0 && !_memberRows.Any(r => r.IsAdmin))
+            if (!_cloudLinked && _isCurrentUserAdmin && _memberRows.Count > 0 && !_memberRows.Any(r => r.IsAdmin))
             {
                 var tempDoc = new TeamDirectoryDocument
                 {
@@ -202,7 +214,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 TeamDirectoryService.EnsureAtLeastOneAdmin(tempDoc, _currentWindowsUser);
             }
 
-            if (!_isCurrentUserAdmin
+            if (!_cloudLinked && !_isCurrentUserAdmin
                 && !_memberRows.Any(r => TeamDirectoryService.MatchesWindowsUser(r.WindowsUser, _currentWindowsUser)))
             {
                 var current = Loc.GetCurrentSettings();
@@ -227,7 +239,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _presetRows.Clear();
-            var presets = (doc.RolePresets != null && doc.RolePresets.Count > 0) || doc.HasCustomRolePresets
+            var presets = doc.CloudSchemaReady || (doc.RolePresets != null && doc.RolePresets.Count > 0) || doc.HasCustomRolePresets
                 ? doc.RolePresets
                 : MeetingStandardDirectory.CreateDefaultRolesDirectory();
             foreach (var p in presets)
@@ -277,7 +289,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
                 Padding = new Padding(0, 3, 0, 0),
-                Text = _isCurrentUserAdmin
+                Text = _cloudLinked ? Loc.Get("TeamDir.CloudBanner") : _isCurrentUserAdmin
                     ? Loc.Text(
                         "You are a Team Admin. Manage all project members, Admin roles, and Master Role Presets (synced via team_directory.json).",
                         "คุณเป็น Team Admin (ผู้คุมทีม) — จัดการสมาชิกทั้งทีม ตั้งสิทธิ์ Admin และ Role ตั้งต้นได้เต็มรูปแบบ (ซิงก์ร่วมกันผ่าน team_directory.json)")
@@ -288,6 +300,29 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             banner.Controls.Add(_bannerSubtitleLabel);
             banner.Controls.Add(titleLabel);
+            if (_cloudLinked)
+            {
+                var actions = new FlowLayoutPanel
+                {
+                    AutoSize = true, Dock = DockStyle.Bottom, WrapContents = false, Padding = new Padding(0, 4, 0, 0)
+                };
+                _syncCloudButton = new Button { Text = Loc.Get("TeamDir.SyncFromCloud") };
+                _cloudRulesButton = new Button { Text = Loc.Get("TeamDir.CloudAutoAssignRules") };
+                UiTheme.StyleActionButton(_syncCloudButton);
+                UiTheme.StyleActionButton(_cloudRulesButton);
+                _toolTip.SetToolTip(_syncCloudButton, Loc.Get("Tip.TeamDir.SyncFromCloud"));
+                _toolTip.SetToolTip(_cloudRulesButton, Loc.Get("Tip.TeamDir.CloudAutoAssignRules"));
+                _syncCloudButton.Click += SyncCloudDirectory_Click;
+                _cloudRulesButton.Click += (s, e) =>
+                {
+                    using var dialog = new ClashAutoAssignRulesForm(_explicitSyncFolder);
+                    if (dialog.ShowDialog(this) == DialogResult.OK) DirectorySaved = true;
+                };
+                actions.Controls.Add(_syncCloudButton);
+                actions.Controls.Add(_cloudRulesButton);
+                banner.Controls.Add(actions);
+                actions.BringToFront();
+            }
 
             // Tabs
             _tabs = new TabControl
@@ -349,7 +384,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 : (_isCurrentUserAdmin
                     ? Loc.Text("Save & Sync Directory", "บันทึก & ซิงก์ทำเนียบทีมกลาง")
                     : Loc.Text("Save My Profile", "บันทึกโปรไฟล์ของตัวเอง"));
-            var saveBtn = new Button { Text = saveBtnText, Margin = new Padding(0, 0, 6, 0) };
+            var saveBtn = _saveButton = new Button { Text = saveBtnText.Replace("&", "&&"), Margin = new Padding(0, 0, 6, 0) };
             var cancelBtn = new Button { Text = Loc.Get("Common.Cancel"), DialogResult = DialogResult.Cancel, Margin = Padding.Empty };
             UiTheme.StylePrimaryButton(saveBtn);
             UiTheme.StyleActionButton(cancelBtn);
@@ -530,7 +565,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 HeaderText = Loc.Text("Department", "หน่วยงาน / ฝ่าย"),
                 FillWeight = 21F,
                 MinimumWidth = 130,
-                ReadOnly = true,
+                ReadOnly = !_cloudLinked,
                 DefaultCellStyle = new DataGridViewCellStyle { ForeColor = UiTheme.Ink2 }
             });
             _membersGrid.Columns.Add(new DataGridViewTextBoxColumn
@@ -539,7 +574,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 HeaderText = "Code",
                 Width = 68,
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
-                ReadOnly = true,
+                ReadOnly = !_cloudLinked,
                 DefaultCellStyle = new DataGridViewCellStyle { ForeColor = UiTheme.Ink2 }
             });
             _membersGrid.Columns.Add(new DataGridViewCheckBoxColumn
@@ -591,6 +626,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 var row = _memberRows[e.RowIndex];
                 if (prop == nameof(MemberGridRow.Selected))
                 {
+                    return;
+                }
+
+                if (_cloudLinked)
+                {
+                    e.Cancel = !_isCurrentUserAdmin || prop == nameof(MemberGridRow.Email) || prop == nameof(MemberGridRow.IsAdmin)
+                        || prop == nameof(MemberGridRow.WindowsUser) || prop == nameof(MemberGridRow.RegisteredVia);
                     return;
                 }
 
@@ -788,6 +830,22 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ApplyPermissionMode()
         {
+            if (_cloudLinked)
+            {
+                _membersAddCard.Visible = false;
+                _deleteMemberBtn.Visible = false;
+                _unlinkPcBtn.Enabled = _isCurrentUserAdmin;
+                _presetsAddCard.Enabled = _isCurrentUserAdmin;
+                _deletePresetBtn.Enabled = _isCurrentUserAdmin;
+                _resetPresetsBtn.Enabled = _isCurrentUserAdmin;
+                _presetsGrid.ReadOnly = !_isCurrentUserAdmin;
+                _cloudRulesButton.Enabled = _isCurrentUserAdmin;
+                _saveButton.Text = _isCurrentUserAdmin ? Loc.Get("TeamDir.CloudSave")
+                    : _allowPick ? Loc.Get("TeamDir.CloudUseSelected") : Loc.Get("TeamDir.CloudClose");
+                _toolTip.SetToolTip(_saveButton, Loc.Get("Tip.TeamDir.CloudSave"));
+                return;
+            }
+
             if (_isCurrentUserAdmin)
             {
                 return;
@@ -902,7 +960,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     continue;
                 }
 
-                if (MeetingStandardDirectory.TryFindPresetByRole(
+                if (!_cloudLinked && MeetingStandardDirectory.TryFindPresetByRole(
                         role,
                         _presetRows.Select(p => p.Entry),
                         out var canonical)
@@ -1292,7 +1350,62 @@ namespace BIMIssueManager.AddIn.Presentation
             UpdateStatusBar();
         }
 
-        private void SaveButton_Click(object sender, EventArgs e)
+        private async void SyncCloudDirectory_Click(object sender, EventArgs e)
+        {
+            _membersGrid.EndEdit();
+            _presetsGrid.EndEdit();
+            if (_isCurrentUserAdmin && HasUnsavedCloudEdits()
+                && MessageBox.Show(this, Loc.Get("TeamDir.CloudRefreshDiscard"), Text, MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            if (!await RunDirectoryCloudActionAsync(() =>
+            {
+                var binding = TeamDirectoryService.FindCloudBinding(_explicitSyncFolder)
+                    ?? throw new InvalidOperationException("Cloud project is disconnected.");
+                TeamDirectoryService.RefreshCloudTeamDirectory(binding);
+            })) return;
+            LoadFromDirectory();
+            RefreshPresetLookups();
+            ApplyPermissionMode();
+            UpdateStatusBar();
+            DirectorySaved = true;
+        }
+
+        private async Task<bool> RunDirectoryCloudActionAsync(Action action)
+        {
+            _syncCloudButton.Enabled = _saveButton.Enabled = _cloudRulesButton.Enabled = _tabs.Enabled = false;
+            try
+            {
+                await Task.Run(action);
+                return !IsDisposed && !Disposing;
+            }
+            catch (Exception)
+            {
+                if (!IsDisposed && !Disposing)
+                    MessageBox.Show(this, Loc.Get("TeamDir.CloudRequestFailed"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+            finally
+            {
+                if (!IsDisposed && !Disposing)
+                {
+                    _syncCloudButton.Enabled = _saveButton.Enabled = _tabs.Enabled = true;
+                    _cloudRulesButton.Enabled = _isCurrentUserAdmin;
+                }
+            }
+        }
+
+        private bool HasUnsavedCloudEdits()
+        {
+            var current = BuildDirectoryDocument();
+            var original = current.Clone();
+            original.Members = _cloudOriginal.Members;
+            original.RolePresets = _cloudOriginal.RolePresets;
+            return TeamDirectoryService.SerializeJson(current) != TeamDirectoryService.SerializeJson(original);
+        }
+
+        private async void SaveButton_Click(object sender, EventArgs e)
         {
             _membersGrid?.EndEdit();
             _presetsGrid?.EndEdit();
@@ -1302,7 +1415,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 var selfRow = _memberRows.FirstOrDefault(r =>
                     !string.IsNullOrWhiteSpace(r.WindowsUser)
                     && TeamDirectoryService.MatchesWindowsUser(r.WindowsUser, _currentWindowsUser));
-                if (selfRow != null)
+                if (!_cloudLinked && selfRow != null)
                 {
                     TeamDirectoryService.UpsertSelfFromNavisworks(selfRow.Entry.Clone(), _explicitSyncFolder);
                     DirectorySaved = true;
@@ -1316,7 +1429,28 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            var doc = new TeamDirectoryDocument
+            var doc = BuildDirectoryDocument();
+            if (_cloudLinked)
+            {
+                if (!await RunDirectoryCloudActionAsync(() => TeamDirectoryService.SaveFullDirectoryFromNavisworks(
+                    doc, _explicitSyncFolder, cloudOriginal: _cloudOriginal))) return;
+            }
+            else
+            {
+                TeamDirectoryService.SaveFullDirectoryFromNavisworks(doc, _explicitSyncFolder);
+            }
+            DirectorySaved = true;
+            PickedMembers = _allowPick
+                ? _memberRows.Where(r => r.Selected).Select(r => r.Entry.Clone()).ToList()
+                : new List<TeamMemberEntry>();
+
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        private TeamDirectoryDocument BuildDirectoryDocument()
+        {
+            return new TeamDirectoryDocument
             {
                 Members = _memberRows
                     .Select(r => r.Entry.Clone())
@@ -1328,17 +1462,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     .Select(r => r.Entry.Clone())
                     .Where(p => !string.IsNullOrWhiteSpace(p.RoleName))
                     .ToList(),
-                HasCustomRolePresets = true
+                HasCustomRolePresets = true,
+                AutoAssignRules = TeamDirectoryService.Load(_explicitSyncFolder).AutoAssignRules
             };
-
-            TeamDirectoryService.SaveFullDirectoryFromNavisworks(doc, _explicitSyncFolder);
-            DirectorySaved = true;
-            PickedMembers = _allowPick
-                ? _memberRows.Where(r => r.Selected).Select(r => r.Entry.Clone()).ToList()
-                : new List<TeamMemberEntry>();
-
-            DialogResult = DialogResult.OK;
-            Close();
         }
 
         private void UpdateStatusBar()

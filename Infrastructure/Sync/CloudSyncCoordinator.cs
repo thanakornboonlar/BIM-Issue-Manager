@@ -402,6 +402,21 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         : (hasPendingConflicts ? ChannelAutoSyncStatus.Conflict : ChannelAutoSyncStatus.Synced));
                 PublishSnapshot(finalStatus, DateTime.UtcNow, runResult.ErrorMessage ?? string.Empty);
                 runResult.QuarantinedPackages = CurrentSnapshot.QuarantinedPackages;
+                if (string.IsNullOrEmpty(runResult.ErrorMessage))
+                {
+                    try
+                    {
+                        var previousFolder = Loc.GetCurrentSettings()
+                            .FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash)?.FolderPath;
+                        TeamDirectoryService.RefreshCloudTeamDirectory(_binding, previousFolder);
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException
+                        || ex is System.Net.Http.HttpRequestException || ex is OperationCanceledException
+                        || ex is InvalidOperationException || ex is FormatException || ex is ArgumentException)
+                    {
+                        // Issue sync and its watermark have already succeeded. The last directory cache remains available.
+                    }
+                }
 
                 if (runResult.AddedCount + runResult.UpdatedCount + runResult.DeletedCount
                     + runResult.CommentsAppended + runResult.ImagesAdded + runResult.AttachmentsAdded > 0)

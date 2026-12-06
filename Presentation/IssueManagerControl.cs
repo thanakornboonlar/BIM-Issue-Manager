@@ -236,6 +236,10 @@ namespace BIMIssueManager.AddIn.Presentation
         private bool _toolTipDisposed;
         private string _lastToolsButtonTooltip;
         private OneDriveAutoSyncCoordinator _oneDriveSyncCoordinator;
+        private string TeamDirectoryScope => TeamDirectoryService.GetDirectoryScope(
+            _database == null ? null : Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash),
+            _oneDriveSyncCoordinator?.Binding?.FolderPath);
+
         private CloudSyncCoordinator _cloudSyncCoordinator;
         private readonly HashSet<Guid> _attemptedElementIdBackfillIds = new HashSet<Guid>();
         private readonly object _oneDriveBindingSaveGate = new object();
@@ -526,7 +530,7 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _commentMentionHelper = new MentionAutocompleteHelper(
                 _commentInputTextBox,
-                () => _oneDriveSyncCoordinator?.Binding?.FolderPath);
+                () => TeamDirectoryScope);
             _commentInputTextBox.KeyDown += (sender, args) =>
             {
                 if (args.KeyCode == Keys.Enter && (_commentMentionHelper == null || !_commentMentionHelper.IsPopupOpen))
@@ -1272,7 +1276,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            var members = TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath)?.Members;
+            var members = TeamDirectoryService.Load(TeamDirectoryScope)?.Members;
             using (var dialog = new ActionDigestForm(
                 issues,
                 members,
@@ -1318,7 +1322,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            var members = TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath)?.Members;
+            var members = TeamDirectoryService.Load(TeamDirectoryScope)?.Members;
             ActionDigestForm.ExportSplitExcelInteractive(
                 this,
                 issues,
@@ -1398,7 +1402,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _openModalDialogCount++;
             try
             {
-                using (var dialog = new SettingsForm(initialTabIndex, _oneDriveSyncCoordinator?.Binding?.FolderPath))
+                using (var dialog = new SettingsForm(initialTabIndex, TeamDirectoryScope))
                 {
                     if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ResultSettings == null)
                     {
@@ -2497,7 +2501,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private IList<FilterOption<string>> GetWatcherFilterOptions()
         {
-            var dirDoc = TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath);
+            var dirDoc = TeamDirectoryService.Load(TeamDirectoryScope);
             var members = dirDoc?.Members ?? new List<TeamMemberEntry>();
             WatcherDisciplineResolver.GetDisciplineOptions(dirDoc, out var populatedDisciplines, out _);
             var quickGroups = WatcherDisciplineResolver.GetQuickGroupOptions(members);
@@ -2561,7 +2565,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private IReadOnlyList<string> GetKnownTeamMembers()
         {
-            var dirNames = TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath).Members
+            var dirNames = TeamDirectoryService.Load(TeamDirectoryScope).Members
                 .Select(m => m.DisplayName)
                 .Where(n => !string.IsNullOrWhiteSpace(n));
             return Issue.NormalizeWatchers(
@@ -4053,7 +4057,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void RefreshAssigneeFilter()
         {
-            var dirNames = TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath).Members
+            var dirNames = TeamDirectoryService.Load(TeamDirectoryScope).Members
                 .Select(m => m.DisplayName)
                 .Where(n => !string.IsNullOrWhiteSpace(n));
             var assignees = _allIssues
@@ -4099,7 +4103,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            using (var dashboard = new DashboardForm(issues, _modelDisplayName, _oneDriveSyncCoordinator?.Binding?.FolderPath))
+            using (var dashboard = new DashboardForm(issues, _modelDisplayName, TeamDirectoryScope))
             {
                 dashboard.ShowDialog(this);
             }
@@ -4541,7 +4545,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         }
                     },
                     onOpenCenter: initialIssueId => OpenTeamActivityCenterDialog(initialIssueId),
-                    teamSyncFolder: _oneDriveSyncCoordinator?.Binding?.FolderPath);
+                    teamSyncFolder: TeamDirectoryScope);
             }
             catch (Exception ex)
             {
@@ -4606,7 +4610,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     GetIssueThumbnail,
                     GetIssuePrimaryImagePath,
                     initialIssueId,
-                    _oneDriveSyncCoordinator?.Binding?.FolderPath))
+                    TeamDirectoryScope))
                 {
                     var dialogResult = form.ShowDialog(this);
                     readChanged = form.AnyReadStateChanged;
@@ -5342,7 +5346,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void OpenTemplateManagerDialog()
         {
-            using (var dialog = new TemplateManagerForm(GetKnownTeamMembers(), _oneDriveSyncCoordinator?.Binding?.FolderPath))
+            using (var dialog = new TemplateManagerForm(GetKnownTeamMembers(), TeamDirectoryScope))
             {
                 dialog.ShowDialog(this);
             }
@@ -5967,7 +5971,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (_selectedWatchers.Count > 0)
             {
-                var watcherMembers = TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath)?.Members;
+                var watcherMembers = TeamDirectoryService.Load(TeamDirectoryScope)?.Members;
                 filteredIssues = filteredIssues.Where(issue =>
                     WatcherDisciplineResolver.MatchesWatcherFilterSelection(issue, _selectedWatchers, watcherMembers));
             }
@@ -6287,7 +6291,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 targets,
                 GetKnownTeamMembers(),
                 issue => RevitCoordinateMath.CanChangeStatusInNavisworks(isTeamAdmin, issue, userTokens),
-                _oneDriveSyncCoordinator?.Binding?.FolderPath))
+                TeamDirectoryScope))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK || dialog.UpdatedIssues == null)
                 {
@@ -6513,7 +6517,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void OpenTeamDirectoryDialog()
         {
-            var syncFolder = _oneDriveSyncCoordinator?.Binding?.FolderPath;
+            var syncFolder = TeamDirectoryScope;
             using (var dialog = new TeamDirectoryManagerForm(allowPick: false, initialTabIndex: 0, explicitSyncFolder: syncFolder))
             {
                 dialog.ShowDialog(this);
@@ -6532,7 +6536,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var settings = Loc.GetCurrentSettings();
             var winUser = TeamDirectoryService.GetCurrentWindowsUser();
             var shortWin = TeamDirectoryService.GetShortWindowsUser(winUser);
-            var syncFolder = _oneDriveSyncCoordinator?.Binding?.FolderPath;
+            var syncFolder = TeamDirectoryScope;
             var dirDoc = TeamDirectoryService.Load(syncFolder);
             var self = TeamDirectoryService.FindSelfMember(dirDoc, winUser);
             DesktopAuthService.TryGetActiveSession(out var cloudSession);
@@ -6630,7 +6634,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private bool IsCurrentUserTeamAdmin()
         {
-            var syncFolder = _oneDriveSyncCoordinator?.Binding?.FolderPath;
+            var syncFolder = TeamDirectoryScope;
             return TeamDirectoryService.IsCurrentUserAdmin(null, syncFolder);
         }
 
@@ -8146,7 +8150,7 @@ namespace BIMIssueManager.AddIn.Presentation
             if (!_toolTipDisposed)
             {
                 var watcherMembers = issue.Watchers != null && issue.Watchers.Count > 0
-                    ? TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath)?.Members
+                    ? TeamDirectoryService.Load(TeamDirectoryScope)?.Members
                     : null;
                 _toolTip.SetToolTip(
                     _watchersValue,
@@ -10046,7 +10050,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     GetKnownTeamMembers(),
                     _customFieldDefinitions,
                     _attachmentService,
-                    _oneDriveSyncCoordinator?.Binding?.FolderPath))
+                    TeamDirectoryScope))
                 {
                     dialog.SetInitialSpatialMetadata(coordMode, pinMetersX, pinMetersY, pinMetersZ, directCamera, selectedRefs);
                     if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -10244,7 +10248,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         GetKnownTeamMembers(),
                         _customFieldDefinitions,
                         _attachmentService,
-                        _oneDriveSyncCoordinator?.Binding?.FolderPath))
+                        TeamDirectoryScope))
                     {
                         dialog.SetInitialSpatialMetadata(
                             pinCoordMode,
@@ -10313,7 +10317,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     GetKnownTeamMembers(),
                     _customFieldDefinitions,
                     _attachmentService,
-                    _oneDriveSyncCoordinator?.Binding?.FolderPath))
+                    TeamDirectoryScope))
                 {
                     dialog.SetCanChangeStatus(CanCurrentUserChangeIssueStatus(issue));
                     if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -10954,7 +10958,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _nwfAutoSaveCoordinator?.BeginBatch();
             try
             {
-                using (var dialog = new BatchViewpointImportForm(document, _database, _oneDriveSyncCoordinator?.Binding?.FolderPath))
+                using (var dialog = new BatchViewpointImportForm(document, _database, TeamDirectoryScope))
                 {
                     dialog.ShowDialog(this);
                     if (dialog.ModifiedViewpointIssueIds.Count > 0)
@@ -11032,7 +11036,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _nwfAutoSaveCoordinator?.BeginBatch();
             try
             {
-                using (var dialog = new BatchClashImportForm(document, _database, _oneDriveSyncCoordinator?.Binding?.FolderPath))
+                using (var dialog = new BatchClashImportForm(document, _database, TeamDirectoryScope))
                 {
                     if (dialog.ShowDialog(this) == DialogResult.OK && dialog.ImportedCount > 0)
                     {

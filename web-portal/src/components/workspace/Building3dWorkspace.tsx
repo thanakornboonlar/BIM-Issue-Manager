@@ -101,6 +101,8 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     isImported,
     teamMembers,
     projectMembers,
+    loadedCloudDirectories,
+    supabaseReady,
     isTH,
     updateBuilding,
     persistBuildingToCloud,
@@ -186,19 +188,53 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   const saving=useRef(false);
   const canCreate=!effectiveReadOnly && issueLoadState==="loaded";
   useEffect(()=>{if(!isActive || !canCreate){setDraft(null);setClashOpen(false);setHighlight(null);}},[isActive,canCreate]);
+  const mentionProjectId = activeProject?.id;
+  const cloudAuthoritative = supabaseReady && !authUser?.isDemo;
+  const cloudDirectory = mentionProjectId ? loadedCloudDirectories?.[mentionProjectId] : undefined;
+  const pickerMembers = useMemo<ProjectMemberRecord[]>(() => {
+    if (!cloudDirectory || !mentionProjectId) return projectMembers;
+    const records = new Map(projectMembers.filter((member) => member.projectId === mentionProjectId)
+      .map((member) => [member.email.trim().toLowerCase(), member]));
+    return cloudDirectory.members.map((member) => ({
+      ...records.get(member.email),
+      ...member,
+      projectId: mentionProjectId,
+      role: member.role === "TeamAdmin" || member.role === "Watcher" ? member.role : "Assignee",
+      providerHint: records.get(member.email)?.providerHint ?? "",
+      status: records.get(member.email)?.status ?? "Invited",
+    }));
+  }, [cloudDirectory, mentionProjectId, projectMembers]);
   const memberPickerOptions = useMemo(
     () =>
       buildMemberPickerOptions({
         projectId: activeProject?.id,
-        projectMembers,
+        projectMembers: pickerMembers,
         teamMembers,
         existingIssues: issues,
+        cloudAuthoritative,
       }),
-    [activeProject?.id, projectMembers, teamMembers, issues],
+    [activeProject?.id, pickerMembers, teamMembers, issues, cloudAuthoritative],
   );
+  const cloudPickerAliases = useMemo(() => {
+    const aliases = new Map<string, string>();
+    if (!cloudAuthoritative) return aliases;
+    const optionsByEmail = new Map<string, string>();
+    for (const option of memberPickerOptions) {
+      aliases.set(option.value.toLowerCase(), option.value);
+      if (option.email) {
+        optionsByEmail.set(option.email.toLowerCase(), option.value);
+        aliases.set(option.email.toLowerCase(), option.value);
+      }
+    }
+    for (const member of teamMembers ?? []) {
+      const value = optionsByEmail.get(member.email?.trim().toLowerCase() ?? "");
+      const alias = member.displayName.trim().toLowerCase();
+      if (value && alias && !aliases.has(alias)) aliases.set(alias, value);
+    }
+    return aliases;
+  }, [cloudAuthoritative, memberPickerOptions, teamMembers]);
   const [loadedMentionProfiles, setLoadedMentionProfiles] = useState<ReadonlyMap<string, string>>();
-  const mentionProjectId = activeProject?.id;
-  const shouldLoadMentionProfiles = isActive && Boolean(selectedIssue) && !effectiveReadOnly;
+  const shouldLoadMentionProfiles = !cloudAuthoritative && isActive && Boolean(selectedIssue) && !effectiveReadOnly;
   useEffect(() => {
     if (!mentionProjectId || !authAccessToken || !shouldLoadMentionProfiles) return;
     const controller = new AbortController();
@@ -232,12 +268,13 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   const mentionDirectory = useMemo(
     () => buildMentionDirectory({
       projectId: mentionProjectId,
-      projectMembers,
+      projectMembers: pickerMembers,
       teamMembers,
       currentProfile: authUser,
       loadedProfiles: loadedMentionProfiles,
+      cloudAuthoritative,
     }),
-    [mentionProjectId, projectMembers, teamMembers, authUser, loadedMentionProfiles],
+    [mentionProjectId, pickerMembers, teamMembers, authUser, loadedMentionProfiles, cloudAuthoritative],
   );
 
   // ── Collapsible sidebars (maximum 3D viewport width) ─────────────────────────
@@ -357,13 +394,18 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     userTokens: userIdentityTokens,
   });
   const assigneeOptionValues = memberPickerOptions.map((opt) => opt.value.trim());
-  const selectedAssigneeValue = (selectedIssue?.assignee || "").trim();
+  const assigneeName = (selectedIssue?.assignee || "").trim();
+  const selectedAssigneeValue = cloudPickerAliases.get(assigneeName.toLowerCase()) ?? assigneeName;
   // Keep a legacy/custom assignee (e.g. inherited from Navisworks, or one whose
   // casing differs from the member record) selectable so the <select> never
   // silently falls back to "— Unassigned —".
   const showUnlistedAssigneeOption =
     Boolean(selectedAssigneeValue) && !assigneeOptionValues.includes(selectedAssigneeValue);
   const currentWatchers = normalizeWatcherList(selectedIssue?.watchers);
+  const memberKey = (name: string) => {
+    const key = name.trim().toLowerCase();
+    return cloudPickerAliases.get(key)?.toLowerCase() ?? key;
+  };
 
   const commitCustomAssignee = () => {
     if (!selectedIssue) return;
@@ -372,19 +414,20 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   };
   const toggleWatcher = (name: string) => {
     if (!selectedIssue) return;
-    const key = name.trim().toLowerCase();
+    const key = memberKey(name);
     if (!key) return;
-    const alreadyAdded = currentWatchers.some((w) => w.toLowerCase() === key);
+    const alreadyAdded = currentWatchers.some((w) => memberKey(w) === key);
     handleUpdateIssueParticipants(selectedIssue.id, {
       watchers: alreadyAdded
-        ? currentWatchers.filter((w) => w.toLowerCase() !== key)
+        ? currentWatchers.filter((w) => memberKey(w) !== key)
         : [...currentWatchers, name.trim()],
     });
   };
   const addWatcherFromInput = () => {
     if (!selectedIssue) return;
     if (!watcherInput.trim()) return;
-    const next = normalizeWatcherList([...currentWatchers, watcherInput]);
+    const next = currentWatchers.some((watcher) => memberKey(watcher) === memberKey(watcherInput))
+      ? currentWatchers : normalizeWatcherList([...currentWatchers, watcherInput]);
     setWatcherInput("");
     handleUpdateIssueParticipants(selectedIssue.id, { watchers: next });
   };
@@ -446,7 +489,8 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             canDeleteCloud={canCreate && isProjectAdmin}
             lang={lang} api={api} issues={issues} deleted={activeBuilding.lastSync?.deletedSourceTombstones ?? []} active={reviewing && isActive}
             testId={testId} onTest={setTestId} onExit={exitClash} onHighlight={setHighlight} onDraft={(issue,penetration,confirmedDeletion,alternateSnapshot,autoAssign)=>setDraft({issue,penetration,confirmedDeletion,alternateSnapshot,autoAssign})}
-            autoAssignRules={activeBuilding.lastSync?.clashAutoAssignRules ?? []}
+            autoAssignRules={cloudDirectory?.schemaReady ? cloudDirectory.autoAssignRules :
+              cloudAuthoritative && !cloudDirectory ? [] : activeBuilding.lastSync?.clashAutoAssignRules ?? []}
             memberOptions={memberPickerOptions}
             rootCauseOptions={rootCauseOptions}
             onSave={saveIssues} onLinked={id=>{exitClash();handleSelectIssueAndOpen(id);}}/>
@@ -1118,7 +1162,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                             >
                               <option value="">{isTH ? "— ยังไม่ระบุ (Unassigned) —" : "— Unassigned —"}</option>
                               {showUnlistedAssigneeOption && (
-                                <option value={selectedAssigneeValue}>{selectedAssigneeValue}</option>
+                                <option value={selectedAssigneeValue} disabled={cloudAuthoritative}>{selectedAssigneeValue}</option>
                               )}
                               {memberPickerOptions.map((opt) => (
                                 <option key={opt.value} value={opt.value}>
@@ -1319,7 +1363,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                             <div className="flex max-h-36 flex-wrap items-start gap-1 overflow-y-auto">
                               {memberPickerOptions.map((opt) => {
                                 const included = currentWatchers.some(
-                                  (w) => w.toLowerCase() === opt.value.trim().toLowerCase()
+                                  (w) => memberKey(w) === memberKey(opt.value)
                                 );
                                 return (
                                   <RichTooltip layout="contents" key={opt.value}

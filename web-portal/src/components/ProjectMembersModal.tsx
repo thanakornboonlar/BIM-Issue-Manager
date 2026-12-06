@@ -2,7 +2,8 @@
 
 import { buildBuildingTabUrl, buildProjectUrl } from "@/lib/portal-routes";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
+import type { CloudTeamDirectory } from "@/lib/cloud-team-directory";
 import {
   Ban,
   Check,
@@ -101,6 +102,10 @@ interface ProjectMembersModalProps {
   members: ProjectMemberRecord[];
   superAdminEmails: string[];
   shareLinks: GuestShareLinkRecord[];
+  cloudDirectory?: CloudTeamDirectory;
+  onUpdateDirectoryMember?: (projectId: string, member: {
+    email: string; directoryRole: string; department: string; disciplineCode: string;
+  }) => Promise<boolean>;
   onInviteMember: (input: {
     projectId: string;
     email: string;
@@ -140,6 +145,8 @@ export function ProjectMembersModal({
   members,
   superAdminEmails,
   shareLinks,
+  cloudDirectory,
+  onUpdateDirectoryMember,
   onInviteMember,
   onChangeMemberRole,
   onRemoveMember,
@@ -183,10 +190,24 @@ export function ProjectMembersModal({
   const [loadingMemberProfile, setLoadingMemberProfile] = useState(false);
   const [savingMemberProfile, setSavingMemberProfile] = useState(false);
   const [drawerError, setDrawerError] = useState("");
+  const [directoryDraft, setDirectoryDraft] = useState<{
+    email: string; displayName: string; directoryRole: string; department: string; disciplineCode: string;
+  } | null>(null);
+  const [savingDirectory, setSavingDirectory] = useState(false);
+  const [directoryError, setDirectoryError] = useState(false);
+  const roleListId = useId();
+  const directoryHeadingId = useId();
+  const directoryByEmail = useMemo(() => new Map(cloudDirectory?.members.map(
+    (member) => [member.email, member]
+  )), [cloudDirectory]);
 
   const projectMembers = useMemo(
-    () => members.filter((m) => m.projectId === project.id),
-    [members, project.id]
+    () => members.filter((m) => m.projectId === project.id).map((member) => {
+      const cloud = directoryByEmail.get(normalizeEmail(member.email));
+      return cloud ? { ...member, displayName: cloud.displayName, directoryRole: cloud.directoryRole,
+        department: cloud.department, disciplineCode: cloud.disciplineCode } : member;
+    }),
+    [members, project.id, directoryByEmail]
   );
 
   const projectLinks = useMemo(
@@ -196,6 +217,8 @@ export function ProjectMembersModal({
 
   useEffect(() => {
     if (!isOpen) {
+      setDirectoryDraft(null);
+      setDirectoryError(false);
       setEditingMember(null);
       setPendingSuspendMember(null);
       setDrawerError("");
@@ -982,7 +1005,8 @@ export function ProjectMembersModal({
                         AVATAR_TONE_HEX[m.avatarTone ?? "brand"] ?? AVATAR_TONE_HEX.brand;
                       const subtitleParts = [
                         m.directoryRole || "BIM Member",
-                        m.company || "",
+                        m.department ?? m.company,
+                        m.disciplineCode,
                       ].filter(Boolean);
                       const isEditingThis = editingMember?.id === m.id;
                       const rowAccess = canModifyTargetMember(
@@ -1273,6 +1297,25 @@ export function ProjectMembersModal({
                                 </RichTooltip>
                               ) : (
                                 <>
+                                  {cloudDirectory?.canEdit && onUpdateDirectoryMember &&
+                                    directoryByEmail.has(normalizeEmail(m.email)) && !isAnySuspended && (
+                                    <RichTooltip align="right" layout="contents"
+                                      title={isTH ? "แก้ไขข้อมูลทีมในโปรเจกต์" : "Edit project directory entry"}
+                                      description={isTH ? "ตั้งตำแหน่ง แผนก และรหัสสาขางานสำหรับโปรเจกต์นี้" : "Set the member’s position, department, and discipline code for this project."}
+                                      hint={isTH ? "ข้อมูลนี้ซิงก์กับ Navisworks และ Revit" : "These fields sync with Navisworks and Revit."}>
+                                      <button type="button"
+                                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong px-2 text-[11px] font-semibold text-bim-ink2 hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                                        onClick={() => {
+                                          setDirectoryError(false);
+                                          setDirectoryDraft({ email: m.email, displayName: m.displayName,
+                                            directoryRole: m.directoryRole ?? "", department: m.department ?? "",
+                                            disciplineCode: m.disciplineCode ?? "" });
+                                        }}>
+                                        <Pencil className="h-3 w-3" aria-hidden="true" />
+                                        {isTH ? "ข้อมูลทีม" : "Project directory"}
+                                      </button>
+                                    </RichTooltip>
+                                  )}
                                   {rowAccess.allowed && (
                                     <RichTooltip
                                       align="right"
@@ -1735,6 +1778,83 @@ export function ProjectMembersModal({
                           ? "ระงับโปรเจกต์นี้"
                           : "Suspend in Project"}
                     </span>
+                  </button>
+                </RichTooltip>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {directoryDraft && cloudDirectory?.canEdit && onUpdateDirectoryMember && (
+          <div className="absolute inset-0 z-20 flex justify-end bg-bim-ink/35">
+            <form role="dialog" aria-modal="true" aria-labelledby={directoryHeadingId}
+              className="flex h-full w-full max-w-[440px] flex-col gap-3 overflow-auto border-l border-bim-lineStrong bg-bim-surface p-4 shadow-2xl"
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && !savingDirectory) {
+                  event.stopPropagation();
+                  setDirectoryDraft(null);
+                }
+              }}
+              onSubmit={async (event) => {
+                event.preventDefault();
+                if (savingDirectory) return;
+                setSavingDirectory(true);
+                setDirectoryError(false);
+                const { email, directoryRole, department, disciplineCode } = directoryDraft;
+                try {
+                  if (await onUpdateDirectoryMember(project.id, { email, directoryRole, department, disciplineCode })) {
+                    setDirectoryDraft(null);
+                    setFeedbackMsg({ kind: "ok", text: isTH ? "บันทึกข้อมูลทีมแล้ว" : "Project directory updated." });
+                  } else {
+                    setDirectoryError(true);
+                  }
+                } finally {
+                  setSavingDirectory(false);
+                }
+              }}>
+              <div>
+                <h2 id={directoryHeadingId} className="text-sm font-bold text-bim-ink">{isTH ? "แก้ไขข้อมูลทีมในโปรเจกต์" : "Edit project directory entry"}</h2>
+                <p className="text-xs text-bim-ink2">{directoryDraft.displayName} · {directoryDraft.email}</p>
+              </div>
+              <fieldset disabled={savingDirectory} className="grid gap-3 text-xs font-semibold text-bim-ink">
+                <label className="grid gap-1">{isTH ? "ตำแหน่งงาน" : "Position / Role"}
+                  <input autoFocus list={roleListId} maxLength={180} value={directoryDraft.directoryRole}
+                    className="h-9 rounded-md border border-bim-lineStrong px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                    onChange={(event) => setDirectoryDraft({ ...directoryDraft, directoryRole: event.target.value })} />
+                </label>
+                <datalist id={roleListId}>
+                  {[...new Set(cloudDirectory.rolePresets.map((preset) => preset.role))]
+                    .map((role) => <option key={role} value={role} />)}
+                </datalist>
+                <label className="grid gap-1">{isTH ? "แผนก / บริษัท" : "Department"}
+                  <input maxLength={180} value={directoryDraft.department}
+                    className="h-9 rounded-md border border-bim-lineStrong px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                    onChange={(event) => setDirectoryDraft({ ...directoryDraft, department: event.target.value })} />
+                </label>
+                <label className="grid gap-1">{isTH ? "รหัสสาขางาน" : "Discipline code"}
+                  <input maxLength={32} placeholder="BIM / MEP / ST / AR" value={directoryDraft.disciplineCode}
+                    className="h-9 rounded-md border border-bim-lineStrong px-2 font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                    onChange={(event) => setDirectoryDraft({ ...directoryDraft, disciplineCode: event.target.value.toUpperCase() })} />
+                </label>
+              </fieldset>
+              {directoryError && <p role="alert" className="text-xs text-bim-danger">
+                {isTH ? "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง" : "Could not save the project directory. Try again."}</p>}
+              <div className="mt-auto flex justify-end gap-2">
+                <RichTooltip layout="contents" title={isTH ? "ยกเลิก" : "Cancel"}
+                  description={isTH ? "ปิดแผงและทิ้งการแก้ไขในครั้งนี้" : "Close the drawer and discard these edits."}
+                  hint={isTH ? "กด Escape เพื่อปิด" : "Press Escape to close."}>
+                  <button type="button" disabled={savingDirectory} onClick={() => setDirectoryDraft(null)}
+                    className="h-9 cursor-pointer rounded-md border border-bim-lineStrong px-3 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:opacity-50">
+                    {isTH ? "ยกเลิก" : "Cancel"}
+                  </button>
+                </RichTooltip>
+                <RichTooltip layout="contents" title={isTH ? "บันทึก" : "Save"}
+                  description={isTH ? "อัปเดตข้อมูลของสมาชิกในโปรเจกต์นี้" : "Update this member’s information for the current project."}
+                  hint={isTH ? "กด Enter เพื่อบันทึก" : "Press Enter to save."}>
+                  <button type="submit" disabled={savingDirectory}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-3 text-xs font-semibold text-white hover:bg-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:opacity-50">
+                    {savingDirectory ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <Save className="h-3.5 w-3.5" />}
+                    {isTH ? "บันทึก" : "Save"}
                   </button>
                 </RichTooltip>
               </div>

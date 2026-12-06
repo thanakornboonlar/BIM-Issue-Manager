@@ -160,7 +160,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 Height = 20,
                 Cursor = Cursors.Hand
             };
-            _coordBadge.Click += (s, e) => ShowOneDriveChannelDialog();
+            _coordBadge.Click += (s, e) =>
+            {
+                if (ShouldShowLegacyOneDriveUi()) ShowOneDriveChannelDialog();
+                else ShowCloudSyncDialog();
+            };
 
             _syncBadge = new PillLabel
             {

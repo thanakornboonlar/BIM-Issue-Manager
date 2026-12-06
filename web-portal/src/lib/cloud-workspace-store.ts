@@ -465,6 +465,9 @@ export async function listCloudWorkspace(
       const selectMembers = <Columns extends string>(columns: Columns) => svc.from("project_members").select(columns)
         .in("project_id", projectIds)
         .order("created_at_utc", { ascending: true });
+      const directory = await selectMembers(`${fields},display_name,directory_role,department,discipline_code` as const);
+      if (!directory.error || !["42703", "PGRST204"].includes(directory.error.code) &&
+        !/directory_role|department|discipline_code|display_name|is_suspended|last_seen|does not exist/i.test(directory.error.message || "")) return directory;
       const result = await selectMembers(`${fields},display_name` as const);
       if (result.error && /display_name/i.test(result.error.message || "")) {
         const withoutName = await selectMembers(fields);
@@ -665,11 +668,11 @@ export async function listCloudWorkspace(
         email,
         displayName:
           profileDisplayName ||
-          (teamEntry?.displayName ? teamEntry.displayName : "") ||
-          email.split("@")[0] ||
           email,
         profileDisplayName,
-        directoryRole: authMeta?.jobRole || teamRole,
+        directoryRole: typeof mr.directory_role === "string" ? mr.directory_role : authMeta?.jobRole || teamRole,
+        department: typeof mr.department === "string" ? mr.department : undefined,
+        disciplineCode: typeof mr.discipline_code === "string" ? mr.discipline_code : undefined,
         company: authMeta?.company || (teamEntry?.department || undefined),
         avatarTone: authMeta?.avatarTone,
         defaultLang: authMeta?.defaultLang,

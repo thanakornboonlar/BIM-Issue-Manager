@@ -181,6 +181,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     settings.AutoSaveNwfMode = parsedNwfMode;
                 }
 
+                if (bool.TryParse(root["ShowLegacyOneDriveSync"]?.InnerText, out var showLegacyOneDriveSync))
+                    settings.ShowLegacyOneDriveSync = showLegacyOneDriveSync;
+
                 var autoSaveDraftText = root["AutoSaveEditorDraft"]?.InnerText?.Trim();
                 if (!string.IsNullOrWhiteSpace(autoSaveDraftText)
                     && bool.TryParse(autoSaveDraftText, out bool parsedAutoSaveDraft))
@@ -547,6 +550,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     writer.WriteElementString("AutoSaveNwfEnabled", settings.AutoSaveNwfEnabled ? "true" : "false");
                     writer.WriteElementString("AutoSaveNwfMode", settings.AutoSaveNwfMode.ToString());
                     writer.WriteElementString("AutoSaveEditorDraft", settings.AutoSaveEditorDraft ? "true" : "false");
+                    writer.WriteElementString("ShowLegacyOneDriveSync", settings.ShowLegacyOneDriveSync ? "true" : "false");
                     writer.WriteElementString("PinStatusOpenColorHex", settings.PinStatusOpenColorHex);
                     writer.WriteElementString("PinStatusInProgressColorHex", settings.PinStatusInProgressColorHex);
                     writer.WriteElementString("PinStatusInReviewColorHex", settings.PinStatusInReviewColorHex);

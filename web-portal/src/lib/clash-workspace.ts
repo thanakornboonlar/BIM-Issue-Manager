@@ -96,22 +96,25 @@ export function buildMemberPickerOptions({
   projectMembers,
   teamMembers,
   existingIssues,
+  cloudAuthoritative = false,
 }: {
   projectId?: string | null;
   projectMembers?: ProjectMemberRecord[];
   teamMembers?: TeamMemberModel[];
   existingIssues?: Array<Pick<BimIssueModel, "assignee" | "watchers">>;
+  cloudAuthoritative?: boolean;
 }): MemberPickerOption[] {
   const byKey = new Map<string, MemberPickerOption>();
   const knownEmails = new Set<string>();
 
   for (const member of projectMembers ?? []) {
     if (projectId && member.projectId !== projectId) continue;
-    if (member.isSuspended || member.accountSuspended) continue;
+    if (member.isSuspended || member.accountSuspended || member.suspendScope === "project" || member.suspendScope === "global") continue;
     const name = (member.displayName || member.email || "").trim();
     if (!name) continue;
     const key = name.toLowerCase();
     const email = member.email?.trim() || "";
+    if (cloudAuthoritative && (!email || knownEmails.has(email.toLowerCase()))) continue;
     const badge = member.directoryRole?.trim() || member.role;
     if (!byKey.has(key)) {
       byKey.set(key, {
@@ -124,7 +127,7 @@ export function buildMemberPickerOptions({
     if (email) knownEmails.add(email.toLowerCase());
   }
 
-  for (const member of teamMembers ?? []) {
+  for (const member of cloudAuthoritative ? [] : teamMembers ?? []) {
     const name = (member.displayName || member.email || "").trim();
     if (!name) continue;
     const email = member.email?.trim() || "";
@@ -151,7 +154,7 @@ export function buildMemberPickerOptions({
     if (email) knownEmails.add(email.toLowerCase());
   }
 
-  for (const issue of existingIssues ?? []) {
+  for (const issue of cloudAuthoritative ? [] : existingIssues ?? []) {
     const candidates = [issue.assignee, ...(issue.watchers ?? [])];
     for (const raw of candidates) {
       const name = raw?.trim();

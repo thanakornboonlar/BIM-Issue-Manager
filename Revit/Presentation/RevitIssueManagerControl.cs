@@ -94,7 +94,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             BuildLayout();
             _replyMentionHelper = new MentionAutocompleteHelper(
                 _replyBox,
-                () => _syncCoordinator?.Binding?.FolderPath);
+                () => TeamDirectoryScope);
             _searchDebounceTimer.Tick += (s, e) =>
             {
                 _searchDebounceTimer.Stop();
@@ -363,6 +363,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
         }
 
+        private string TeamDirectoryScope => TeamDirectoryService.GetDirectoryScope(
+            _database == null ? null : Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash),
+            _syncCoordinator?.Binding?.FolderPath);
+
         public void ShowOneDriveChannelDialog()
         {
             if (_database == null)
@@ -371,7 +375,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            var currentBinding = Loc.GetCurrentSettings().FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            var settingsForUi = Loc.GetCurrentSettings();
+            var currentBinding = settingsForUi.FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            if (!SyncTransportPolicy.ShouldShowLegacyOneDriveUi(settingsForUi, currentBinding))
+                return;
             using (var dialog = new RevitOneDriveChannelDialog(currentBinding))
             {
                 if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
@@ -831,7 +838,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             try
             {
-                var doc = TeamDirectoryService.Load(_syncCoordinator?.Binding?.FolderPath);
+                var doc = TeamDirectoryService.Load(TeamDirectoryScope);
                 var self = TeamDirectoryService.FindSelfMember(doc);
                 if (self != null)
                 {
@@ -854,7 +861,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         {
             try
             {
-                return TeamDirectoryService.Load(_syncCoordinator?.Binding?.FolderPath)?.Members
+                return TeamDirectoryService.Load(TeamDirectoryScope)?.Members
                     ?? new List<TeamMemberEntry>();
             }
             catch
@@ -875,7 +882,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             return RevitCoordinateMath.GetUserIssueRole(issue, members, isAdmin, tokens);
         }
 
-        private bool IsCurrentUserTeamAdmin() => TeamDirectoryService.IsCurrentUserAdmin(null, _syncCoordinator?.Binding?.FolderPath);
+        private bool IsCurrentUserTeamAdmin() => TeamDirectoryService.IsCurrentUserAdmin(null, TeamDirectoryScope);
 
         private bool CanAttachMedia(Issue issue, IssueParticipantRole? role = null) => issue != null && _database?.IsReadOnly == false &&
             (RevitCoordinateMath.CanAttachMediaInRevit(role ?? ResolveCurrentUserRoleForIssue(issue), IsCurrentUserTeamAdmin()) ||
@@ -1146,7 +1153,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                         JumpToSelectedIssue();
                     },
                     onOpenCenter: initialIssueId => OpenTeamActivityDialog(initialIssueId),
-                    teamSyncFolder: _syncCoordinator?.Binding?.FolderPath);
+                    teamSyncFolder: TeamDirectoryScope);
             }
             catch (Exception ex)
             {
@@ -1178,7 +1185,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     GetIssueThumbnail,
                     GetIssuePrimaryImagePath,
                     initialIssueId,
-                    _syncCoordinator?.Binding?.FolderPath))
+                    TeamDirectoryScope))
                 {
                     if (form.ShowDialog(FindForm()) == DialogResult.OK && form.SelectedJumpIssueId.HasValue)
                     {
@@ -2013,7 +2020,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                         var knownAssignees = new List<string>();
                         try
                         {
-                            var teamMembers = TeamDirectoryService.Load(syncCoordinator?.Binding?.FolderPath)?.Members;
+                            var teamMembers = TeamDirectoryService.Load(TeamDirectoryScope)?.Members;
                             if (teamMembers != null)
                             {
                                 knownAssignees.AddRange(teamMembers
@@ -2027,7 +2034,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                         knownAssignees.AddRange(_allIssues.Select(i => i.Assignee).Where(a => !string.IsNullOrWhiteSpace(a)));
                         knownAssignees = knownAssignees.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
 
-                        using (var dlg = new RevitNewIssueForm(context, syncCoordinator?.Binding?.FolderPath, knownAssignees))
+                        using (var dlg = new RevitNewIssueForm(context, TeamDirectoryScope, knownAssignees))
                         {
                             if (dlg.ShowDialog(FindForm()) != DialogResult.OK)
                             {
@@ -2038,7 +2045,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                             IList<TeamMemberEntry> teamMembers = null;
                             try
                             {
-                                teamMembers = TeamDirectoryService.Load(syncCoordinator?.Binding?.FolderPath)?.Members;
+                                teamMembers = TeamDirectoryService.Load(TeamDirectoryScope)?.Members;
                                 if (teamMembers != null && !string.IsNullOrWhiteSpace(assignee))
                                 {
                                     assignee = TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, assignee, out _);
@@ -2243,7 +2250,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         internal void OpenSettingsDialog()
         {
             AppSettings before = Loc.GetCurrentSettings().Clone();
-            using (var form = new SettingsForm(teamSyncFolder: _syncCoordinator?.Binding?.FolderPath))
+            using (var form = new SettingsForm(teamSyncFolder: TeamDirectoryScope))
             {
                 if (form.ShowDialog(FindForm()) == DialogResult.OK && form.ResultSettings != null)
                 {
@@ -2485,6 +2492,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void UpdateSyncBadges(OneDriveSyncBinding binding, ChannelSyncSnapshot snapshot)
         {
+            ArrangeToolbarOverflow();
             if (_cloudSyncButton != null)
             {
                 UiTheme.StyleFilterButton(_cloudSyncButton, _cloudSyncCoordinator != null);
@@ -2729,7 +2737,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             SetTip(_accountButton, "Tip.Auth.HeaderButton");
             SetTip(_languageToggleButton, "Header.LangToggleTooltip");
-            SetTip(_coordBadge, "Tip.Revit.CoordBadge");
+            SetTip(_coordBadge, ShouldShowLegacyOneDriveUi() ? "Tip.Revit.CoordBadge" : "Tip.Revit.CloudSync");
             SetTip(_syncBadge, "Tip.Revit.SyncBadge");
             SetTip(_newIssueButton, "RevitNew.ButtonTip");
             SetTip(_syncNowButton, "Tip.Revit.SyncNow");
@@ -2782,6 +2790,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             ArrangeDetailActionOverflow();
         }
 
+        internal bool ShouldShowLegacyOneDriveUi()
+        {
+            var settings = Loc.GetCurrentSettings();
+            var binding = _database == null ? null : settings.FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            return SyncTransportPolicy.ShouldShowLegacyOneDriveUi(settings, binding);
+        }
+
         private void ArrangeToolbarOverflow()
         {
             if (_toolbarPanel == null)
@@ -2789,7 +2804,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            var buttons = new[] { _newIssueButton, _syncNowButton, _cloudSyncButton, _oneDriveButton, _pushpinsButton, _pickPinButton, _settingsButton };
+            var showLegacy = ShouldShowLegacyOneDriveUi();
+            BIMIssueManagerRevitApp.UpdateOneDriveRibbonVisibility(showLegacy);
+            _toolTip?.SetToolTip(_coordBadge, Loc.Get(showLegacy ? "Tip.Revit.CoordBadge" : "Tip.Revit.CloudSync"));
+            if (!showLegacy)
+                _oneDriveButton.Visible = false;
+            var buttons = new[] { _newIssueButton, _syncNowButton, _cloudSyncButton, _oneDriveButton, _pushpinsButton, _pickPinButton, _settingsButton }
+                .Where(button => showLegacy || button != _oneDriveButton).ToArray();
             ArrangePriorityPlusBar(_toolbarPanel, buttons, _toolbarMoreButton, alwaysKeepMoreVisible: true);
         }
 
@@ -2981,7 +3002,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 });
             }
 
-            if (!_oneDriveButton.Visible)
+            if (ShouldShowLegacyOneDriveUi() && !_oneDriveButton.Visible)
             {
                 _toolbarOverflowMenu.Items.Add(new ToolStripMenuItem(_oneDriveButton.Text, null, (s, e) => ShowOneDriveChannelDialog())
                 {
@@ -3034,7 +3055,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 {
                 }
             };
-            _toolbarOverflowMenu.Items.Add(openFolderItem);
+            if (ShouldShowLegacyOneDriveUi())
+                _toolbarOverflowMenu.Items.Add(openFolderItem);
+            else
+                openFolderItem.Dispose();
 
             var conflictFiles = _syncCoordinator?.CurrentSnapshot?.PendingConflictFiles;
             var cloudConflictCount = _cloudSyncCoordinator?.PendingConflictCount ?? 0;

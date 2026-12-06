@@ -692,6 +692,36 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
+        public static TeamDirectoryDocument FetchTeamDirectory(CloudSyncBinding binding)
+        {
+            return ExchangeTeamDirectory(binding, null, false, false);
+        }
+
+        public static TeamDirectoryDocument PushTeamDirectory(CloudSyncBinding binding, TeamDirectoryDocument document,
+            bool rulesOnly = false, bool includePresets = true)
+        {
+            if (document == null) throw new ArgumentNullException(nameof(document));
+            return ExchangeTeamDirectory(binding, document, rulesOnly, includePresets);
+        }
+
+        private static TeamDirectoryDocument ExchangeTeamDirectory(CloudSyncBinding binding, TeamDirectoryDocument document,
+            bool rulesOnly, bool includePresets)
+        {
+            if (binding?.IsConfigured != true) throw new ArgumentException("Cloud binding is required.", nameof(binding));
+            var baseUrl = CloudSyncBinding.NormalizeApiBaseUrl(binding.ApiBaseUrl);
+            var endpoint = baseUrl + "/api/cloud-sync/team-directory";
+            using var request = new HttpRequestMessage(document == null ? HttpMethod.Get : HttpMethod.Put,
+                document == null ? endpoint + "?projectId=" + Uri.EscapeDataString(binding.ProjectId) : endpoint);
+            ApplyAuth(request, binding.Token);
+            if (document != null)
+                request.Content = new StringContent(TeamDirectoryService.SerializeJson(document, binding.ProjectId, rulesOnly, includePresets), Encoding.UTF8, "application/json");
+            using var response = SharedHttp.SendAsync(request).GetAwaiter().GetResult();
+            response.EnsureSuccessStatusCode();
+            var body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            return TeamDirectoryService.DeserializeJson(body, cloudResponse: true)
+                ?? throw new InvalidDataException("Invalid cloud team directory response.");
+        }
+
         internal static void ApplyAuth(HttpRequestMessage req, string token)
         {
             if (req == null) return;

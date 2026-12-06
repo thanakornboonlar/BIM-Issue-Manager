@@ -129,6 +129,7 @@ namespace BIMIssueManager.AddIn.Domain
         public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
         public string UpdatedBy { get; set; } = string.Empty;
         public bool HasCustomRolePresets { get; set; }
+        internal bool CloudSchemaReady { get; set; }
         public List<TeamMemberEntry> Members { get; set; } = new List<TeamMemberEntry>();
         public List<RoleDirectoryEntry> RolePresets { get; set; } = new List<RoleDirectoryEntry>();
         public List<ClashAutoAssignRule> AutoAssignRules { get; set; } = new List<ClashAutoAssignRule>();
@@ -141,6 +142,7 @@ namespace BIMIssueManager.AddIn.Domain
                 UpdatedAtUtc = UpdatedAtUtc,
                 UpdatedBy = UpdatedBy ?? string.Empty,
                 HasCustomRolePresets = HasCustomRolePresets,
+                CloudSchemaReady = CloudSchemaReady,
                 Members = (Members ?? new List<TeamMemberEntry>())
                     .Where(m => m != null)
                     .Select(m => m.Clone())

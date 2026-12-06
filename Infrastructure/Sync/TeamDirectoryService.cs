@@ -17,6 +17,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
     internal static class TeamDirectoryService
     {
         internal const string DirectoryFileName = "team_directory.json";
+        private const string CloudScopePrefix = "cloud-team:";
 
         private static readonly object FileGate = new object();
 
@@ -78,6 +79,28 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             return false;
         }
 
+        internal static string GetDirectoryScope(CloudSyncBinding binding, string oneDriveFolder = null)
+        {
+            if (binding?.IsConfigured != true)
+                return oneDriveFolder;
+            var origin = CloudSyncBinding.NormalizeApiBaseUrl(binding.ApiBaseUrl);
+            if (Uri.TryCreate(origin, UriKind.Absolute, out var uri))
+                origin = uri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped) + uri.AbsolutePath.TrimEnd('/');
+            var key = ContentIdentity.Id("cloud-team-directory", origin, binding.ProjectId.Trim().ToLowerInvariant());
+            return CloudScopePrefix + key.ToString("N");
+        }
+
+        internal static bool IsCloudScope(string scope) =>
+            scope?.StartsWith(CloudScopePrefix, StringComparison.Ordinal) == true
+            && Guid.TryParseExact(scope.Substring(CloudScopePrefix.Length), "N", out _);
+
+        internal static CloudSyncBinding FindCloudBinding(string scope)
+        {
+            if (!IsCloudScope(scope)) return null;
+            return Loc.GetCurrentSettings().CloudSyncBindings?.FirstOrDefault(binding =>
+                string.Equals(GetDirectoryScope(binding), scope, StringComparison.Ordinal));
+        }
+
         internal static string GetLocalCachePath(string explicitSyncFolder = null)
         {
             var settingsPath = AppSettingsService.GetSettingsFilePath();
@@ -87,7 +110,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 dir = Path.GetTempPath();
             }
 
-            if (!string.IsNullOrWhiteSpace(explicitSyncFolder) && Path.IsPathRooted(explicitSyncFolder))
+            if (IsCloudScope(explicitSyncFolder))
+            {
+                dir = Path.Combine(dir, "cloud-team-directories", explicitSyncFolder.Substring(CloudScopePrefix.Length));
+            }
+            else if (!string.IsNullOrWhiteSpace(explicitSyncFolder) && Path.IsPathRooted(explicitSyncFolder))
             {
                 var normalized = Path.GetFullPath(explicitSyncFolder.Trim()).TrimEnd('\\', '/').ToUpperInvariant();
                 dir = Path.Combine(dir, "team-directories", ContentIdentity.Id("team-directory", normalized).ToString("N"));
@@ -102,7 +129,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             void AddCandidate(string candidate)
             {
-                if (string.IsNullOrWhiteSpace(candidate))
+                if (string.IsNullOrWhiteSpace(candidate) || IsCloudScope(candidate))
                 {
                     return;
                 }
@@ -130,6 +157,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 var candidates = new List<TeamDirectoryDocument>();
                 var localPath = GetLocalCachePath(explicitSyncFolder);
+                if (IsCloudScope(explicitSyncFolder))
+                {
+                    var cached = TryReadFile(localPath, out var cloudDoc) ? cloudDoc : new TeamDirectoryDocument();
+                    if (!cached.CloudSchemaReady && cached.RolePresets.Count == 0 && !cached.HasCustomRolePresets)
+                        cached.RolePresets = MeetingStandardDirectory.CreateDefaultRolesDirectory();
+                    return cached;
+                }
                 if (TryReadFile(localPath, out var localDoc))
                 {
                     candidates.Add(localDoc);
@@ -150,14 +184,96 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
+        internal static TeamDirectoryDocument ApplyCloudTeamDirectory(
+            CloudSyncBinding binding, TeamDirectoryDocument directory, string previousFolder = null,
+            IDictionary<string, string> machineBindingChanges = null, string verifiedEmail = null)
+        {
+            if (binding?.IsConfigured != true) throw new ArgumentException("Cloud binding is required.", nameof(binding));
+            if (directory == null) throw new ArgumentNullException(nameof(directory));
+            var scope = GetDirectoryScope(binding);
+            lock (FileGate)
+            {
+                using var writer = AcquireDirectoryWriter(scope);
+                var path = GetLocalCachePath(scope);
+                var found = TryReadFile(path, out var previous);
+                var local = found ? previous : Load(previousFolder);
+                var machineDirectory = previous;
+                if (!found && !TryReadFile(GetLocalCachePath(previousFolder), out machineDirectory))
+                    TryReadFile(GetLocalCachePath(), out machineDirectory);
+                var machineBindings = (machineDirectory?.Members ?? new List<TeamMemberEntry>())
+                    .Where(m => !string.IsNullOrWhiteSpace(m.Email) && !string.IsNullOrWhiteSpace(m.WindowsUser))
+                    .GroupBy(m => m.Email.Trim(), StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(group => group.Key, group => group.First().WindowsUser, StringComparer.OrdinalIgnoreCase);
+                var next = directory.Clone();
+                if (!next.CloudSchemaReady)
+                {
+                    // Older portals provide a roster but have no project rules or presets to replace the cache.
+                    next.HasCustomRolePresets = local.HasCustomRolePresets;
+                    next.RolePresets = local.RolePresets;
+                    next.AutoAssignRules = local.AutoAssignRules;
+                }
+                var emails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                next.Members.RemoveAll(m => string.IsNullOrWhiteSpace(m.Email) || !emails.Add(m.Email.Trim()));
+                foreach (var member in next.Members)
+                {
+                    member.Email = member.Email.Trim().ToLowerInvariant();
+                    machineBindings.TryGetValue(member.Email, out var bound);
+                    if (!found && !string.IsNullOrWhiteSpace(verifiedEmail)
+                        && string.Equals(member.Email, verifiedEmail.Trim(), StringComparison.OrdinalIgnoreCase))
+                        bound = GetCurrentWindowsUser();
+                    if (machineBindingChanges?.TryGetValue(member.Email, out var edited) == true)
+                        bound = edited;
+                    member.WindowsUser = bound ?? string.Empty;
+                }
+                next.Revision = (previous?.Revision ?? 0) + 1;
+                next.UpdatedAtUtc = DateTime.UtcNow;
+                TryWriteFile(path, next, throwOnFailure: true);
+                return next;
+            }
+        }
+
+        internal static TeamDirectoryDocument RefreshCloudTeamDirectory(CloudSyncBinding binding, string previousFolder = null)
+        {
+            using var requestLock = new DirectoryWriter(ContentIdentity.Id("cloud-team-request", GetLocalCachePath(GetDirectoryScope(binding))));
+            var document = CloudSyncClient.FetchTeamDirectory(binding);
+            DesktopAuthService.TryGetActiveSessionForPortal(binding.ApiBaseUrl, out var session);
+            return ApplyCloudTeamDirectory(binding, document, previousFolder, verifiedEmail: session?.Email);
+        }
+
         public static TeamDirectoryDocument SaveFullDirectoryFromNavisworks(
             TeamDirectoryDocument document,
             string explicitSyncFolder = null,
-            string updatedByOverride = null)
+            string updatedByOverride = null,
+            TeamDirectoryDocument cloudOriginal = null)
         {
             if (document == null)
             {
                 throw new ArgumentNullException(nameof(document));
+            }
+
+            if (IsCloudScope(explicitSyncFolder))
+            {
+                var binding = FindCloudBinding(explicitSyncFolder) ?? throw new InvalidOperationException("Cloud project is disconnected.");
+                using var requestLock = new DirectoryWriter(ContentIdentity.Id("cloud-team-request", GetLocalCachePath(explicitSyncFolder)));
+                var previous = (cloudOriginal ?? Load(explicitSyncFolder)).Members
+                    .ToDictionary(member => member.Email, StringComparer.OrdinalIgnoreCase);
+                var machineBindings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var changes = document.Clone();
+                changes.Members.Clear();
+                foreach (var member in document.Members)
+                {
+                    if (!previous.TryGetValue(member.Email, out var original)) continue;
+                    if (member.WindowsUser != original.WindowsUser)
+                        machineBindings[member.Email] = member.WindowsUser;
+                    if (member.DisplayName != original.DisplayName || member.Role != original.Role
+                        || member.Department != original.Department || member.DisciplineCode != original.DisciplineCode)
+                        changes.Members.Add(member.Clone());
+                }
+                var presetsChanged = cloudOriginal == null || !PresetsSequenceEqual(document.RolePresets, cloudOriginal.RolePresets);
+                var updated = changes.Members.Count == 0 && !presetsChanged
+                    ? CloudSyncClient.FetchTeamDirectory(binding)
+                    : CloudSyncClient.PushTeamDirectory(binding, changes, includePresets: presetsChanged);
+                return ApplyCloudTeamDirectory(binding, updated, machineBindingChanges: machineBindings);
             }
 
             lock (FileGate)
@@ -190,6 +306,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
+        private static bool PresetsSequenceEqual(IList<RoleDirectoryEntry> left, IList<RoleDirectoryEntry> right)
+        {
+            return left.Count == right.Count && left.Zip(right, (a, b) =>
+                a.GroupTitle == b.GroupTitle && a.RoleName == b.RoleName && a.DepartmentName == b.DepartmentName
+                && a.DisciplineCode == b.DisciplineCode && a.IsCore == b.IsCore).All(equal => equal);
+        }
+
         public static TeamDirectoryDocument SaveAutoAssignRules(
             IList<ClashAutoAssignRule> rules,
             string explicitSyncFolder = null)
@@ -199,6 +322,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 .Where(r => r != null && (!string.IsNullOrWhiteSpace(r.Pattern) || !string.IsNullOrWhiteSpace(r.Assignee)))
                 .Select(r => r.Clone())
                 .ToList();
+            if (IsCloudScope(explicitSyncFolder))
+            {
+                var binding = FindCloudBinding(explicitSyncFolder) ?? throw new InvalidOperationException("Cloud project is disconnected.");
+                using var requestLock = new DirectoryWriter(ContentIdentity.Id("cloud-team-request", GetLocalCachePath(explicitSyncFolder)));
+                return ApplyCloudTeamDirectory(binding, CloudSyncClient.PushTeamDirectory(binding, current, rulesOnly: true));
+            }
             return SaveFullDirectoryFromNavisworks(current, explicitSyncFolder);
         }
 
@@ -251,6 +380,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 var now = DateTime.UtcNow;
                 var cleanName = (selfEntry.DisplayName ?? string.Empty).Trim();
                 var cleanEmail = (selfEntry.Email ?? string.Empty).Trim();
+                if (IsCloudScope(explicitSyncFolder))
+                {
+                    var binding = FindCloudBinding(explicitSyncFolder);
+                    if (binding == null || !DesktopAuthService.TryGetActiveSessionForPortal(binding.ApiBaseUrl, out var session)
+                        || !string.Equals(session.Email, cleanEmail, StringComparison.OrdinalIgnoreCase))
+                        return doc;
+                    var member = doc.Members.Find(m => string.Equals(m.Email, cleanEmail, StringComparison.OrdinalIgnoreCase));
+                    if (member != null)
+                    {
+                        member.WindowsUser = targetWinUser;
+                        TryWriteFile(GetLocalCachePath(explicitSyncFolder), doc, throwOnFailure: true);
+                    }
+                    return doc;
+                }
                 var cleanRole = (selfEntry.Role ?? string.Empty).Trim();
                 var cleanDept = (selfEntry.Department ?? string.Empty).Trim();
                 var cleanCode = string.IsNullOrWhiteSpace(selfEntry.DisciplineCode)
@@ -316,6 +459,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             string emailOverride = null)
         {
             var doc = document ?? Load(explicitSyncFolder);
+            if (IsCloudScope(explicitSyncFolder))
+            {
+                var binding = FindCloudBinding(explicitSyncFolder);
+                return binding != null
+                    && DesktopAuthService.TryGetActiveSessionForPortal(binding.ApiBaseUrl, out var session)
+                    && (session.EffectiveIsSuperAdmin || doc.Members.Any(m => m.IsAdmin
+                        && string.Equals(m.Email, session.Email, StringComparison.OrdinalIgnoreCase)));
+            }
             if (doc?.Members == null || doc.Members.Count == 0)
             {
                 return true;
@@ -970,7 +1121,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         private static DirectoryWriter AcquireDirectoryWriter(string folder)
         {
-            var path = string.IsNullOrWhiteSpace(folder) || !Path.IsPathRooted(folder)
+            var path = IsCloudScope(folder) ? GetLocalCachePath(folder) :
+                string.IsNullOrWhiteSpace(folder) || !Path.IsPathRooted(folder)
                 ? GetLocalCachePath() : Path.Combine(folder.Trim(), DirectoryFileName);
             return new DirectoryWriter(ContentIdentity.Id("team-directory-writer", Path.GetFullPath(path).ToUpperInvariant()));
         }
@@ -998,7 +1150,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        private static void TryWriteFile(string path, TeamDirectoryDocument doc)
+        private static void TryWriteFile(string path, TeamDirectoryDocument doc, bool throwOnFailure = false)
         {
             if (string.IsNullOrWhiteSpace(path) || doc == null)
             {
@@ -1025,10 +1177,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     File.Move(tempPath, path);
                 }
             }
-            catch (IOException)
+            catch (IOException) when (!throwOnFailure)
             {
             }
-            catch (UnauthorizedAccessException)
+            catch (UnauthorizedAccessException) when (!throwOnFailure)
             {
             }
             finally
@@ -1041,84 +1193,103 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        internal static string SerializeJson(TeamDirectoryDocument doc)
+        internal static string SerializeJson(TeamDirectoryDocument doc, string projectId = null, bool rulesOnly = false, bool includePresets = true)
         {
             var sb = new StringBuilder();
             sb.AppendLine("{");
+            if (projectId != null)
+                sb.Append("  \"projectId\": \"").Append(EscapeJson(projectId)).AppendLine("\",");
             sb.Append("  \"schema\": \"team-directory-sync/v2\",").AppendLine();
             sb.Append("  \"revision\": ").Append(doc.Revision.ToString(CultureInfo.InvariantCulture)).AppendLine(",");
             sb.Append("  \"updatedAtUtc\": \"").Append(EscapeJson(doc.UpdatedAtUtc.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture))).AppendLine("\",");
             sb.Append("  \"updatedBy\": \"").Append(EscapeJson(doc.UpdatedBy ?? string.Empty)).AppendLine("\",");
             sb.Append("  \"hasCustomRolePresets\": ").Append(doc.HasCustomRolePresets ? "true" : "false").AppendLine(",");
+            if (doc.CloudSchemaReady) sb.AppendLine("  \"schemaReady\": true,");
 
-            sb.AppendLine("  \"members\": [");
-            var members = doc.Members ?? new List<TeamMemberEntry>();
-            for (var i = 0; i < members.Count; i++)
+            if (!rulesOnly)
             {
-                var m = members[i];
-                sb.AppendLine("    {");
-                sb.Append("      \"id\": \"").Append(EscapeJson(m.Id ?? string.Empty)).AppendLine("\",");
-                sb.Append("      \"displayName\": \"").Append(EscapeJson(m.DisplayName ?? string.Empty)).AppendLine("\",");
-                sb.Append("      \"email\": \"").Append(EscapeJson(m.Email ?? string.Empty)).AppendLine("\",");
-                sb.Append("      \"role\": \"").Append(EscapeJson(m.Role ?? string.Empty)).AppendLine("\",");
-                sb.Append("      \"department\": \"").Append(EscapeJson(m.Department ?? string.Empty)).AppendLine("\",");
-                sb.Append("      \"disciplineCode\": \"").Append(EscapeJson(m.DisciplineCode ?? string.Empty)).AppendLine("\",");
-                sb.Append("      \"winUser\": \"").Append(EscapeJson(m.WindowsUser ?? string.Empty)).AppendLine("\",");
-                sb.Append("      \"registeredVia\": \"").Append(EscapeJson(m.RegisteredVia ?? "Navisworks")).AppendLine("\",");
-                sb.Append("      \"isAdmin\": ").Append(m.IsAdmin ? "true" : "false").AppendLine(",");
-                sb.Append("      \"updatedAtUtc\": \"").Append(EscapeJson(m.UpdatedAtUtc.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture))).AppendLine("\"");
-                sb.Append("    }").AppendLine(i < members.Count - 1 ? "," : string.Empty);
-            }
-            sb.AppendLine("  ],");
+                sb.AppendLine("  \"members\": [");
+                var members = doc.Members ?? new List<TeamMemberEntry>();
+                for (var i = 0; i < members.Count; i++)
+                {
+                    var m = members[i];
+                    sb.AppendLine("    {");
+                    sb.Append("      \"id\": \"").Append(EscapeJson(m.Id ?? string.Empty)).AppendLine("\",");
+                    sb.Append("      \"displayName\": \"").Append(EscapeJson(m.DisplayName ?? string.Empty)).AppendLine("\",");
+                    sb.Append("      \"email\": \"").Append(EscapeJson(m.Email ?? string.Empty)).AppendLine("\",");
+                    sb.Append(projectId == null ? "      \"role\": \"" : "      \"directoryRole\": \"").Append(EscapeJson(m.Role ?? string.Empty)).AppendLine("\",");
+                    sb.Append("      \"department\": \"").Append(EscapeJson(m.Department ?? string.Empty)).AppendLine("\",");
+                    sb.Append("      \"disciplineCode\": \"").Append(EscapeJson(m.DisciplineCode ?? string.Empty)).AppendLine("\",");
+                    if (projectId == null)
+                    {
+                        sb.Append("      \"winUser\": \"").Append(EscapeJson(m.WindowsUser ?? string.Empty)).AppendLine("\",");
+                        sb.Append("      \"registeredVia\": \"").Append(EscapeJson(m.RegisteredVia ?? "Navisworks")).AppendLine("\",");
+                    }
+                    sb.Append("      \"isAdmin\": ").Append(m.IsAdmin ? "true" : "false").AppendLine(",");
+                    sb.Append("      \"updatedAtUtc\": \"").Append(EscapeJson(m.UpdatedAtUtc.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture))).AppendLine("\"");
+                    sb.Append("    }").AppendLine(i < members.Count - 1 ? "," : string.Empty);
+                }
+                sb.AppendLine(includePresets || projectId == null ? "  ]," : "  ]");
 
-            sb.AppendLine("  \"rolePresets\": [");
-            var presets = doc.RolePresets ?? new List<RoleDirectoryEntry>();
-            for (var i = 0; i < presets.Count; i++)
-            {
-                var p = presets[i];
-                sb.AppendLine("    {");
-                sb.Append("      \"group\": \"").Append(EscapeJson(p.GroupTitle ?? string.Empty)).AppendLine("\",");
-                sb.Append("      \"role\": \"").Append(EscapeJson(p.RoleName ?? string.Empty)).AppendLine("\",");
-                sb.Append("      \"department\": \"").Append(EscapeJson(p.DepartmentName ?? string.Empty)).AppendLine("\",");
-                sb.Append("      \"code\": \"").Append(EscapeJson(p.DisciplineCode ?? string.Empty)).AppendLine("\",");
-                sb.Append("      \"isCore\": ").Append(p.IsCore ? "true" : "false").AppendLine();
-                sb.Append("    }").AppendLine(i < presets.Count - 1 ? "," : string.Empty);
+                if (includePresets)
+                {
+                    sb.AppendLine("  \"rolePresets\": [");
+                    var presets = doc.RolePresets ?? new List<RoleDirectoryEntry>();
+                    for (var i = 0; i < presets.Count; i++)
+                    {
+                        var p = presets[i];
+                        sb.AppendLine("    {");
+                        sb.Append("      \"group\": \"").Append(EscapeJson(p.GroupTitle ?? string.Empty)).AppendLine("\",");
+                        sb.Append("      \"role\": \"").Append(EscapeJson(p.RoleName ?? string.Empty)).AppendLine("\",");
+                        sb.Append("      \"department\": \"").Append(EscapeJson(p.DepartmentName ?? string.Empty)).AppendLine("\",");
+                        sb.Append("      \"code\": \"").Append(EscapeJson(p.DisciplineCode ?? string.Empty)).AppendLine("\",");
+                        sb.Append("      \"isCore\": ").Append(p.IsCore ? "true" : "false").AppendLine();
+                        sb.Append("    }").AppendLine(i < presets.Count - 1 ? "," : string.Empty);
+                    }
+                    sb.AppendLine(projectId == null ? "  ]," : "  ]");
+                }
             }
-            sb.AppendLine("  ],");
 
-            sb.AppendLine("  \"autoAssignRules\": [");
-            var rules = doc.AutoAssignRules ?? new List<ClashAutoAssignRule>();
-            for (var i = 0; i < rules.Count; i++)
+            if (projectId == null || rulesOnly)
             {
-                var r = rules[i];
-                sb.AppendLine("    {");
-                sb.Append("      \"id\": \"").Append(EscapeJson(r.Id ?? string.Empty)).AppendLine("\",");
-                sb.Append("      \"isActive\": ").Append(r.IsActive ? "true" : "false").AppendLine(",");
-                sb.Append("      \"pattern\": \"").Append(EscapeJson(r.Pattern ?? string.Empty)).AppendLine("\",");
-                sb.Append("      \"assignee\": \"").Append(EscapeJson(r.Assignee ?? string.Empty)).AppendLine("\",");
-                sb.Append("      \"defaultPriority\": \"").Append(EscapeJson(r.DefaultPriority.HasValue ? r.DefaultPriority.Value.ToString() : string.Empty)).AppendLine("\",");
-                sb.Append("      \"updatedAtUtc\": \"").Append(EscapeJson(r.UpdatedAtUtc.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture))).AppendLine("\"");
-                sb.Append("    }").AppendLine(i < rules.Count - 1 ? "," : string.Empty);
+                sb.AppendLine("  \"autoAssignRules\": [");
+                var rules = doc.AutoAssignRules ?? new List<ClashAutoAssignRule>();
+                for (var i = 0; i < rules.Count; i++)
+                {
+                    var r = rules[i];
+                    sb.AppendLine("    {");
+                    sb.Append("      \"id\": \"").Append(EscapeJson(r.Id ?? string.Empty)).AppendLine("\",");
+                    sb.Append("      \"isActive\": ").Append(r.IsActive ? "true" : "false").AppendLine(",");
+                    sb.Append("      \"pattern\": \"").Append(EscapeJson(r.Pattern ?? string.Empty)).AppendLine("\",");
+                    sb.Append("      \"assignee\": \"").Append(EscapeJson(r.Assignee ?? string.Empty)).AppendLine("\",");
+                    sb.Append("      \"defaultPriority\": \"").Append(EscapeJson(r.DefaultPriority.HasValue ? r.DefaultPriority.Value.ToString() : string.Empty)).AppendLine("\",");
+                    sb.Append("      \"updatedAtUtc\": \"").Append(EscapeJson(r.UpdatedAtUtc.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture))).AppendLine("\"");
+                    sb.Append("    }").AppendLine(i < rules.Count - 1 ? "," : string.Empty);
+                }
+                sb.AppendLine("  ]");
             }
-            sb.AppendLine("  ]");
             sb.AppendLine("}");
             return sb.ToString();
         }
 
-        internal static TeamDirectoryDocument DeserializeJson(string json)
+        internal static TeamDirectoryDocument DeserializeJson(string json, bool cloudResponse = false)
         {
             var rootObj = JsonReader.Parse(json) as Dictionary<string, object>;
             if (rootObj == null)
             {
                 return null;
             }
+            if (cloudResponse && (!ReadBool(rootObj, "ok", false)
+                || !TryGetValueIgnoreCase(rootObj, "members", out var roster) || !(roster is List<object>)))
+                return null;
 
             var doc = new TeamDirectoryDocument
             {
                 Revision = ReadLong(rootObj, "revision"),
                 UpdatedAtUtc = ReadUtcDate(rootObj, "updatedAtUtc"),
                 UpdatedBy = ReadString(rootObj, "updatedBy"),
-                HasCustomRolePresets = ReadBool(rootObj, "hasCustomRolePresets", false)
+                HasCustomRolePresets = ReadBool(rootObj, "hasCustomRolePresets", false),
+                CloudSchemaReady = ReadBool(rootObj, "schemaReady", false)
             };
 
             if (TryGetValueIgnoreCase(rootObj, "members", out var membersObj) && membersObj is List<object> memberList)
@@ -1135,7 +1306,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         Id = ReadString(dict, "id"),
                         DisplayName = ReadString(dict, "displayName"),
                         Email = ReadString(dict, "email"),
-                        Role = ReadString(dict, "role"),
+                        Role = ReadString(dict, cloudResponse ? "directoryRole" : "role"),
                         Department = ReadString(dict, "department"),
                         DisciplineCode = ReadString(dict, "disciplineCode"),
                         WindowsUser = ReadString(dict, "winUser"),

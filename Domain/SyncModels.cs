@@ -63,6 +63,8 @@ namespace BIMIssueManager.AddIn.Domain
         public CoordinateSystemMode CoordinateMode { get; set; } = CoordinateSystemMode.Shared;
         public DateTime? LastPushWatermarkUtc { get; set; }
 
+        public bool IsConfigured => ChannelId != Guid.Empty && !string.IsNullOrWhiteSpace(FolderPath);
+
         public OneDriveSyncBinding Clone()
         {
             return new OneDriveSyncBinding

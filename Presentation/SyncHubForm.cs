@@ -50,6 +50,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Font _manifestFont = new Font("Consolas", 9F);
         private CloudProjectPickerControl _cloudPicker;
         private TabControl _syncSourceTabs;
+        private TabPage _legacyChannelTab;
         private Label _cloudStatusLabel;
         private CloudQuarantineNotice _cloudQuarantineNotice;
         private bool _retryingCloudQuarantine;
@@ -695,13 +696,13 @@ namespace BIMIssueManager.AddIn.Presentation
             };
 
             _syncSourceTabs.TabPages.Add(cloudTab);
-            _syncSourceTabs.TabPages.Add(channelTab);
+            _legacyChannelTab = channelTab;
             var existingCloudForTab = GetCurrentCloudBinding();
             var existingOneDriveForTab = GetCurrentChannelBinding();
+            if (SyncTransportPolicy.ShouldShowLegacyOneDriveUi(Loc.GetCurrentSettings(), existingOneDriveForTab))
+                _syncSourceTabs.TabPages.Add(channelTab);
             if ((existingCloudForTab == null || !existingCloudForTab.IsConfigured)
-                && existingOneDriveForTab != null
-                && existingOneDriveForTab.ChannelId != Guid.Empty
-                && !string.IsNullOrWhiteSpace(existingOneDriveForTab.FolderPath))
+                && existingOneDriveForTab?.IsConfigured == true)
             {
                 _syncSourceTabs.SelectedTab = channelTab;
             }
@@ -2236,6 +2237,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 ChannelConfigChanged = true;
             }
 
+            if (!SyncTransportPolicy.ShouldShowLegacyOneDriveUi(settings, GetCurrentChannelBinding()))
+                _syncSourceTabs.TabPages.Remove(_legacyChannelTab);
             RefreshChannelState();
         }
 
@@ -2245,6 +2248,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _toolTip.Dispose();
                 _manifestFont.Dispose();
+                if (_legacyChannelTab?.Parent == null)
+                    _legacyChannelTab?.Dispose();
             }
             base.Dispose(disposing);
         }

@@ -69,6 +69,8 @@ export interface ProjectMemberRecord {
   displayName: string;
   profileDisplayName?: string;
   directoryRole?: string;
+  department?: string;
+  disciplineCode?: string;
   company?: string;
   avatarTone?: AvatarToneId;
   defaultLang?: "th" | "en";

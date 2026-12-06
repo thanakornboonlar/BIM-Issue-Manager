@@ -519,18 +519,30 @@ namespace BIMIssueManager.AddIn.Presentation
                 TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
 
-        private void SaveButton_Click(object sender, EventArgs e)
+        private async void SaveButton_Click(object sender, EventArgs e)
         {
+            var cloud = TeamDirectoryService.IsCloudScope(_teamSyncFolder);
             try
             {
-                var doc = TeamDirectoryService.SaveAutoAssignRules(CurrentRules(), _teamSyncFolder);
+                var rules = CurrentRules();
+                if (cloud) Enabled = false;
+                var doc = cloud
+                    ? await System.Threading.Tasks.Task.Run(() => TeamDirectoryService.SaveAutoAssignRules(rules, _teamSyncFolder))
+                    : TeamDirectoryService.SaveAutoAssignRules(rules, _teamSyncFolder);
+                if (IsDisposed || Disposing) return;
                 SavedRules = doc.AutoAssignRules ?? new List<ClashAutoAssignRule>();
                 DialogResult = DialogResult.OK;
                 Close();
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, Loc.Get("Common.AppTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!IsDisposed && !Disposing)
+                    MessageBox.Show(this, cloud ? Loc.Get("TeamDir.CloudRequestFailed") : ex.Message,
+                        Loc.Get("Common.AppTitle"), MessageBoxButtons.OK, cloud ? MessageBoxIcon.Warning : MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (cloud && !IsDisposed && !Disposing) Enabled = true;
             }
         }
 

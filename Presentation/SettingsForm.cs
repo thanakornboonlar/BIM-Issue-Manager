@@ -74,6 +74,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Label _dateSectionLabel;
         private Label _nwfSaveSectionLabel;
         private CheckBox _autoSaveEditorDraftCheckBox;
+        private CheckBox _showLegacyOneDriveSyncCheckBox;
 #if !BIM_REVIT_ADDIN
         private CheckBox _showUnsavedNwfReminderCheckBox;
         private CheckBox _autoSaveNwfEnabledCheckBox;
@@ -421,6 +422,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 next.AutoSaveNwfEnabled = _selectedAutoSaveNwfEnabled;
                 next.AutoSaveNwfMode = _selectedAutoSaveNwfMode;
                 next.AutoSaveEditorDraft = _selectedAutoSaveEditorDraft;
+                next.ShowLegacyOneDriveSync = _showLegacyOneDriveSyncCheckBox.Checked;
                 next.UserDisplayName = (_teamDisplayNameTextBox?.Text ?? _selectedUserDisplayName ?? string.Empty).Trim();
                 next.UserEmail = (_selfEmailTextBox?.Text ?? _selectedUserEmail ?? string.Empty).Trim();
                 next.UserRole = (_selfRoleComboBox?.SelectedItem as string ?? _selfRoleComboBox?.Text ?? _selectedUserRole ?? string.Empty).Trim();
@@ -499,9 +501,9 @@ namespace BIMIssueManager.AddIn.Presentation
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 124f));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 98f));
 #if BIM_REVIT_ADDIN
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 74f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 100f));
 #else
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 152f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 180f));
 #endif
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
@@ -622,9 +624,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0, 2, 0, 0),
 #if BIM_REVIT_ADDIN
-                RowCount = 1
+                RowCount = 2
 #else
-                RowCount = 4
+                RowCount = 5
 #endif
             };
             nwfStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
@@ -647,13 +649,13 @@ namespace BIMIssueManager.AddIn.Presentation
             };
 
 #if BIM_REVIT_ADDIN
-            nwfStack.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            nwfStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 26f));
             nwfStack.Controls.Add(_autoSaveEditorDraftCheckBox, 0, 0);
 #else
             nwfStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 26f));
             nwfStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));
             nwfStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 26f));
-            nwfStack.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            nwfStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));
 
             _showUnsavedNwfReminderCheckBox = new CheckBox
             {
@@ -757,6 +759,17 @@ namespace BIMIssueManager.AddIn.Presentation
             nwfStack.Controls.Add(_autoSaveEditorDraftCheckBox, 0, 2);
             nwfStack.Controls.Add(_autoSaveNwfHintLabel, 0, 3);
 #endif
+            _showLegacyOneDriveSyncCheckBox = new CheckBox
+            {
+                AutoSize = true,
+                Checked = Loc.GetCurrentSettings().ShowLegacyOneDriveSync,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink,
+                UseMnemonic = false
+            };
+            nwfStack.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            nwfStack.Controls.Add(_showLegacyOneDriveSyncCheckBox, 0, nwfStack.RowCount - 1);
             nwfContainer.Controls.Add(nwfStack, 0, 1);
 
             // 4. Live preview section
@@ -2645,6 +2658,8 @@ namespace BIMIssueManager.AddIn.Presentation
             _dateSectionLabel.Text = dict["Settings.DateSection"];
             if (_nwfSaveSectionLabel != null) _nwfSaveSectionLabel.Text = dict["Settings.NwfSaveSection"];
             if (_autoSaveEditorDraftCheckBox != null) _autoSaveEditorDraftCheckBox.Text = dict["Settings.AutoSaveEditorDraft"];
+            _showLegacyOneDriveSyncCheckBox.Text = dict["Settings.ShowLegacyOneDriveSync"];
+            _toolTip.SetToolTip(_showLegacyOneDriveSyncCheckBox, dict["Tip.Settings.ShowLegacyOneDriveSync"]);
 #if !BIM_REVIT_ADDIN
             if (_showUnsavedNwfReminderCheckBox != null) _showUnsavedNwfReminderCheckBox.Text = dict["Settings.ShowUnsavedNwfReminder"];
             if (_autoSaveNwfEnabledCheckBox != null) _autoSaveNwfEnabledCheckBox.Text = dict["Settings.AutoSaveNwfEnabled"];

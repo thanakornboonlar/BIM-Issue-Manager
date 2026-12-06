@@ -4,6 +4,7 @@ import { mergeSourceHistory } from "@/lib/issue-snapshot-merge";
 import { subscribeBuildingSnapshotRealtime } from "@/lib/cloud-realtime-sync";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CloudTeamDirectory } from "@/lib/cloud-team-directory";
 import { DEFAULT_ORIGIN_OFFSET } from "@/lib/coord-3d";
 import type { ParsedBimsyncPackage } from "@/lib/bimsync-parser";
 import {
@@ -149,10 +150,15 @@ function usePortalState(supabaseReady: boolean) {
   const authAccessTokenRef = useRef<string | null>(null);
   const [authChecked, setAuthChecked] = useState<boolean>(!supabaseReady);
   const [projectMembers, setProjectMembers] = useState<ProjectMemberRecord[]>([]);
+  const [cloudDirectories, setCloudDirectories] = useState<{
+    token: string; projects: Record<string, CloudTeamDirectory>;
+  }>();
+  const directorySaveRevision = useRef(0);
   const [superAdminEmails, setSuperAdminEmails] = useState<string[]>([...BUILTIN_SUPER_ADMIN_EMAILS]);
   const [shareLinks, setShareLinks] = useState<GuestShareLinkRecord[]>([]);
   const [membersModalOpen, setMembersModalOpen] = useState(false);
   const [membersModalProjectId, setMembersModalProjectId] = useState<string>("");
+  const modalDirectoryId = membersModalOpen ? membersModalProjectId || activeProjectId : "";
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const profileLangAppliedRef = useRef(false);
@@ -663,6 +669,73 @@ function usePortalState(supabaseReady: boolean) {
       void loadCloudWorkspaceNow(null);
     }
   }, [supabaseReady, authUser, isReadOnly, loadCloudWorkspaceNow]);
+
+  useEffect(() => {
+    if (!supabaseReady || isReadOnly || !authAccessToken) return;
+    const ids = [...new Set([activeProjectId, modalDirectoryId].filter(Boolean))];
+    if (!ids.length) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      const revision = directorySaveRevision.current;
+      await Promise.all(ids.map(async (id) => {
+        try {
+          const query = new URLSearchParams({ projectId: id });
+          const response = await fetch(`/api/cloud-sync/team-directory?${query}`, {
+            headers: { Authorization: `Bearer ${authAccessToken}` }, signal: controller.signal,
+          });
+          if (controller.signal.aborted || revision !== directorySaveRevision.current) return;
+          if ([401, 403, 404].includes(response.status)) {
+            setCloudDirectories((previous) => {
+              if (!previous || previous.token !== authAccessToken) return previous;
+              const projects = { ...previous.projects };
+              delete projects[id];
+              return { ...previous, projects };
+            });
+            return;
+          }
+          if (!response.ok) return;
+          const directory = await response.json() as CloudTeamDirectory;
+          if (!controller.signal.aborted && revision === directorySaveRevision.current)
+            setCloudDirectories((previous) => ({
+              token: authAccessToken,
+              projects: { ...(previous?.token === authAccessToken ? previous.projects : {}), [id]: directory },
+            }));
+        } catch {
+          // Keep the current project directory during a temporary connection failure.
+        }
+      }));
+      if (!controller.signal.aborted) timer = setTimeout(refresh, 30_000);
+    };
+    void refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [supabaseReady, isReadOnly, authAccessToken, activeProjectId, modalDirectoryId, projectMembers]);
+
+  const updateDirectoryMember = async (projectId: string, metadata: {
+    email: string; directoryRole: string; department: string; disciplineCode: string;
+  }): Promise<boolean> => {
+    if (!authAccessToken || isReadOnly) return false;
+    try {
+      const response = await fetch("/api/cloud-sync/team-directory", {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${authAccessToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId, members: [metadata] }),
+      });
+      if (!response.ok || authAccessTokenRef.current !== authAccessToken) return false;
+      const directory = await response.json() as CloudTeamDirectory;
+      if (authAccessTokenRef.current !== authAccessToken) return false;
+      directorySaveRevision.current++;
+      setCloudDirectories((previous) => ({
+        token: authAccessToken,
+        projects: { ...(previous?.token === authAccessToken ? previous.projects : {}), [projectId]: directory },
+      }));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const loadedCloudDirectories = !isReadOnly && cloudDirectories?.token === authAccessToken
+    ? cloudDirectories?.projects : undefined;
 
   // Lazy-load full Auth Admin member profiles & global ban flags only when ProjectMembersModal opens
   useEffect(() => {
@@ -2362,16 +2435,21 @@ function usePortalState(supabaseReady: boolean) {
     if (supabaseReady) {
       const supabase = createBrowserSupabase();
       if (supabase) {
-        const { data, error } = await supabase
-          .from("project_members")
-          .insert({
-            project_id: input.projectId,
-            email: cleanEmail,
-            role: input.role,
-          })
-          .select("id, user_id")
-          .single();
+        const membership = { project_id: input.projectId, email: cleanEmail, role: input.role };
+        const invite = (fields: typeof membership & { display_name?: string; directory_role?: string }) =>
+          supabase.from("project_members").insert(fields)
+            .select("id, user_id")
+            .single();
+        const displayName = input.displayName.trim();
+        let { data, error } = await invite({
+          ...membership, display_name: displayName, directory_role: input.directoryRole.trim(),
+        });
+        if (error && /directory_role|display_name/i.test(error.message) && ["42703", "PGRST204"].includes(error.code))
+          ({ data, error } = await invite({ ...membership, display_name: displayName }));
+        if (error && /display_name/i.test(error.message) && ["42703", "PGRST204"].includes(error.code))
+          ({ data, error } = await invite(membership));
         if (error) return error.message;
+        if (!data) return isTH ? "ไม่ได้รับข้อมูลสมาชิกที่เชิญ" : "The invited member was not returned.";
         setProjectMembers((prev) => [
           ...prev,
           {
@@ -3042,6 +3120,8 @@ function usePortalState(supabaseReady: boolean) {
     isImported,
     teamMembers,
     loadCloudWorkspaceNow,
+    loadedCloudDirectories,
+    updateDirectoryMember,
     handleClear3dCacheOnly,
     isTH,
     updateProject,
@@ -3141,6 +3221,7 @@ export function PortalProvider({ supabaseReady, children }: { supabaseReady: boo
     handleCreateGuestShareLink,
     handleRevokeGuestShareLink,
   } = portal;
+  const { loadedCloudDirectories, updateDirectoryMember } = portal;
   if (!portal.guestToken && supabaseReady && !authChecked) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-bim-canvas p-4">
@@ -3453,6 +3534,8 @@ export function PortalProvider({ supabaseReady, children }: { supabaseReady: boo
               onChangeMemberRole={handleChangeMemberRole}
               onRemoveMember={handleRemoveMember}
               onUpdateMemberProfile={handleUpdateMemberProfile}
+              cloudDirectory={loadedCloudDirectories?.[membersModalProj.id]}
+              onUpdateDirectoryMember={updateDirectoryMember}
               onChangeMemberSuspension={handleChangeMemberSuspension}
               onAddSuperAdmin={handleAddSuperAdmin}
               onRemoveSuperAdmin={handleRemoveSuperAdmin}

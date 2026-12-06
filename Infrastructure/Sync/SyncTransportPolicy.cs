@@ -11,6 +11,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
     /// </summary>
     internal static class SyncTransportPolicy
     {
+        internal static bool ShouldShowLegacyOneDriveUi(AppSettings settings, OneDriveSyncBinding activeBinding)
+        {
+            return settings?.ShowLegacyOneDriveSync == true || activeBinding?.IsConfigured == true;
+        }
+
         internal static BackupSyncResetResult PrepareBackupRestore(
             AppSettings settings, Guid databaseId, string modelKeyHash, bool resetWatermarks)
         {
@@ -49,10 +54,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         /// <summary>OneDrive Channel binding is connected and runs background auto-sync.</summary>
         internal static bool IsOneDriveAutoSyncActive(OneDriveSyncBinding oneDrive)
         {
-            return oneDrive != null
-                && oneDrive.ChannelId != Guid.Empty
-                && !string.IsNullOrWhiteSpace(oneDrive.FolderPath)
-                && oneDrive.AutoSyncEnabled;
+            return oneDrive?.IsConfigured == true && oneDrive.AutoSyncEnabled;
         }
 
         /// <summary>True when both transports are configured AND both have auto-sync enabled.</summary>

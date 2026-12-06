@@ -244,12 +244,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 WriteManifestXml(manifest, Path.Combine(stagingDir, ManifestFileName));
 
-                // A Cloud channel id is not a OneDrive channel: keep the pre-R11 folder resolution.
-                var teamFolder = ResolveTeamDirectoryFolder(outputFilePath, isCloudChannel ? null : channelId);
-                var localTeamDir = TeamDirectoryService.GetLocalCachePath(teamFolder);
-                if (!string.IsNullOrWhiteSpace(localTeamDir) && File.Exists(localTeamDir))
+                if (!isCloudChannel)
                 {
-                    File.Copy(localTeamDir, Path.Combine(stagingDir, TeamDirectoryService.DirectoryFileName), true);
+                    var teamFolder = ResolveTeamDirectoryFolder(outputFilePath, channelId);
+                    var localTeamDir = TeamDirectoryService.GetLocalCachePath(teamFolder);
+                    if (!string.IsNullOrWhiteSpace(localTeamDir) && File.Exists(localTeamDir))
+                        File.Copy(localTeamDir, Path.Combine(stagingDir, TeamDirectoryService.DirectoryFileName), true);
                 }
 
                 foreach (var rec in manifest.Issues)
@@ -1042,7 +1042,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         private void TryMergeBundledTeamDirectory(SyncPackageAnalysis analysis)
         {
-            if (analysis == null || string.IsNullOrWhiteSpace(analysis.ExtractedDirectory))
+            if (analysis == null || analysis.IsCloudChannelPeer || string.IsNullOrWhiteSpace(analysis.ExtractedDirectory))
             {
                 return;
             }
@@ -1056,8 +1056,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     if (binding != null && !analysis.IsExactModelHashMatch && analysis.Manifest.ChannelId != binding.ChannelId)
                         return;
                     TeamDirectoryService.TryMergeFromFile(bundledTeamDir, persistLocal: true,
-                        explicitSyncFolder: ResolveTeamDirectoryFolder(analysis.PackageFilePath,
-                            analysis.IsCloudChannelPeer ? null : analysis.Manifest.ChannelId));
+                        explicitSyncFolder: ResolveTeamDirectoryFolder(analysis.PackageFilePath, analysis.Manifest.ChannelId));
                 }
                 catch
                 {

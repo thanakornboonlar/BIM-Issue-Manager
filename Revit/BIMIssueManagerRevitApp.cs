@@ -23,6 +23,13 @@ namespace BIMIssueManager.AddIn.Revit
         internal static RevitCoordinateBridge Bridge { get; private set; }
         internal static RevitIssueManagerControl DockableControl { get; private set; }
         private static RevitDockablePaneHost _paneHost;
+        private static RibbonItem _legacyOneDriveRibbonItem;
+
+        internal static void UpdateOneDriveRibbonVisibility(bool visible)
+        {
+            if (_legacyOneDriveRibbonItem != null && _legacyOneDriveRibbonItem.Visible != visible)
+                _legacyOneDriveRibbonItem.Visible = visible;
+        }
 
         public Result OnStartup(UIControlledApplication application)
         {
@@ -97,6 +104,7 @@ namespace BIMIssueManager.AddIn.Revit
             Bridge?.UnregisterPushpinServer();
             DockableControl?.Dispose();
             DockableControl = null;
+            _legacyOneDriveRibbonItem = null;
             Bridge = null;
             _paneHost = null;
             return Result.Succeeded;
@@ -321,7 +329,8 @@ namespace BIMIssueManager.AddIn.Revit
             };
 
             panel.AddItem(syncData);
-            panel.AddItem(oneDriveData);
+            _legacyOneDriveRibbonItem = panel.AddItem(oneDriveData);
+            UpdateOneDriveRibbonVisibility(DockableControl?.ShouldShowLegacyOneDriveUi() == true);
             panel.AddItem(settingsData);
         }
 

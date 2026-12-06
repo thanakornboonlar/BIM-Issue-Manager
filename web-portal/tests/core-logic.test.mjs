@@ -5654,6 +5654,123 @@ const geometry = loadTsModule("src/lib/clash-geometry.ts", {
 
 const clashIssues = loadTsModule("src/lib/clash-workspace.ts");
 
+test("migration 015 owns team metadata and restricts the atomic update to service_role", () => {
+  const sql = fs.readFileSync(path.join(rootDir, "supabase/migrations/015_unified_cloud_team_directory.sql"), "utf8");
+  for (const column of ["directory_role", "department", "discipline_code"]) {
+    assert.match(sql, new RegExp(`ADD COLUMN IF NOT EXISTS ${column} text NOT NULL DEFAULT ''`, "i"));
+  }
+  for (const column of ["role_presets_json", "clash_auto_assign_rules_json"]) {
+    assert.match(sql, new RegExp(`ADD COLUMN IF NOT EXISTS ${column} jsonb NOT NULL DEFAULT '\\[\\]'`, "i"));
+  }
+  assert.match(sql, /WHERE member\.project_id = p_project_id AND NOT member\.is_suspended/i);
+  assert.match(sql, /lower\(member\.email\) = lower\(change->>'email'\)/i);
+  assert.match(sql, /REVOKE ALL ON FUNCTION .* FROM PUBLIC, anon, authenticated/i);
+  assert.match(sql, /GRANT EXECUTE ON FUNCTION .* TO service_role/i);
+  assert.doesNotMatch(sql, /\bDELETE\s+FROM|\bSET\s+role\s*=/i);
+});
+
+test("Cloud project directory drives mention and assignment pickers even when a legacy name differs", () => {
+  const projectMembers = [
+    { id: "1", projectId: "project", email: "OWNER@example.test", displayName: "Thanakorn Boonlar", department: "BIM",
+      directoryRole: "BIM Coordinator", disciplineCode: "BIM", role: "TeamAdmin" },
+    { id: "2", projectId: "project", email: "removed@example.test", displayName: "Suspended", isSuspended: true },
+  ];
+  const teamMembers = [
+    { email: "owner@example.test", displayName: "ธนกร บุญหล้า", role: "Old role" },
+    { displayName: "ธนกร บุญหล้า" },
+    { email: "legacy@example.test", displayName: "Former member" },
+  ];
+  const common = { projectId: "project", projectMembers, teamMembers, cloudAuthoritative: true };
+  const mention = mentionDirectory.buildMentionDirectory({ ...common, loadedProfiles: new Map([["1", "Old profile"]]) });
+  assert.deepEqual(mention.members.map((row) => [row.displayName, row.role, row.department, row.disciplineCode]),
+    [["Thanakorn Boonlar", "BIM Coordinator", "BIM", "BIM"]]);
+  assert.deepEqual(mention.aliasNames, ["ธนกร บุญหล้า"]);
+  const picker = clashIssues.buildMemberPickerOptions({ ...common,
+    existingIssues: [{ assignee: "ธนกร บุญหล้า", watchers: ["Former member"] }] });
+  assert.deepEqual(picker.map((row) => row.label), ["Thanakorn Boonlar"]);
+});
+
+test("Cloud team directory accepts Web and Desktop members for GET, gates PUT on admins, and falls back on pre-015", async () => {
+  const projectId = "8aefbfac-9f8b-4eba-a53b-a0d9eb5c2e06";
+  let migrationReady = true;
+  const writes = [];
+  const project = { id: projectId, role_presets_json: [{ role: "Coordinator", code: "BIM" }],
+    clash_auto_assign_rules_json: [{ id: "1", pattern: "MEP" }] };
+  const members = [
+    { id: "1", project_id: projectId, email: "owner@example.test", display_name: "Owner", role: "TeamAdmin", is_suspended: false, directory_role: "Coordinator" },
+    { id: "2", project_id: projectId, email: "member@example.test", display_name: "Member", role: "Assignee", is_suspended: false },
+    { id: "3", project_id: projectId, email: "suspended@example.test", display_name: "Suspended", role: "Assignee", is_suspended: true },
+  ];
+  const svc = {
+    from(table) {
+      let columns = "";
+      let rows = table === "projects" ? [project] : table === "project_members" ? members : [{ email: "member@example.test" }];
+      const result = () => !migrationReady && /role_presets_json|directory_role/.test(columns)
+        ? { error: { code: "42703" }, data: null }
+        : { error: null, data: rows.map((row) =>
+            Object.fromEntries(columns.split(",").map((column) => [column, row[column]]))) };
+      return {
+        select(value) { columns = value; return this; },
+        eq(field, value) { rows = rows.filter((row) => row[field] === value); return this; },
+        order() { return this; },
+        range(from, to) { rows = rows.slice(from, to + 1); return this; },
+        async maybeSingle() { const value = result(); return { ...value, data: value.data?.[0] ?? null }; },
+        then(resolve) { return Promise.resolve(result()).then(resolve); },
+      };
+    },
+    async rpc(name, params) {
+      assert.equal(name, "fn_update_cloud_team_directory");
+      if (!migrationReady) return { error: { code: "PGRST202" }, data: null };
+      writes.push(params);
+      return { error: null, data: true };
+    },
+  };
+  const store = loadTsModule("src/lib/cloud-team-directory.ts", { "./auth-rbac": authRbac, "./clash-dedup": dedup });
+  const authorize = (desktop) => async (request, options) => {
+    assert.equal(options.projectId, projectId);
+    const header = request.headers.get(desktop ? "X-BIM-Desktop-Token" : "Authorization");
+    if (!header) return { ok: false, status: 401, error: "Unauthorized" };
+    const role = header.endsWith("admin") ? "TeamAdmin" : "Assignee";
+    if (options.minRole === "admin" && role !== "TeamAdmin") return { ok: false, status: 403, error: "Forbidden" };
+    return { ok: true, user: desktop ? { projectRoles: [{ projectId, role }] } : { projectRole: role } };
+  };
+  const route = loadTsModule("src/app/api/cloud-sync/team-directory/route.ts", {
+    "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    "@/lib/desktop-auth-store": { authenticateDesktopSyncRequest: authorize(true) },
+    "@/lib/server-auth": { authenticateWebRequest: authorize(false) },
+    "@/lib/supabase": { createServiceSupabase: () => svc },
+    "@/lib/cloud-team-directory": store,
+  });
+  const request = (header, token, input) => ({
+    nextUrl: new URL(`https://portal.example.test/api/cloud-sync/team-directory?projectId=${projectId}`),
+    headers: new Headers(header ? { [header]: token } : undefined),
+    json: async () => ({ projectId, ...input }),
+  });
+  assert.equal((await route.GET(request())).status, 401);
+  for (const header of ["Authorization", "X-BIM-Desktop-Token"]) {
+    const result = await route.GET(request(header, "member"));
+    assert.equal(result.status, 200);
+    const body = await result.json();
+    assert.equal(body.canEdit, false);
+    assert.deepEqual(body.members.map(({ displayName, isAdmin }) => [displayName, isAdmin]), [["Member", true], ["Owner", true]]);
+    assert.equal(body.rolePresets[0].role, "Coordinator");
+    assert.equal(body.autoAssignRules[0].pattern, "MEP");
+    assert.equal((await route.PUT(request(header, "member"))).status, 403);
+    assert.equal((await route.PUT(request(header, "admin", { members: [{
+      email: " OWNER@example.test ", role: "Watcher", directoryRole: "Engineer", isAdmin: false,
+    }], autoAssignRules: [] }))).status, 200);
+    assert.deepEqual(writes.at(-1).p_members, [{ email: "owner@example.test", directoryRole: "Engineer" }]);
+    assert.deepEqual(writes.at(-1).p_rules, []);
+  }
+  migrationReady = false;
+  const fallback = await (await route.GET(request("Authorization", "admin"))).json();
+  assert.equal(fallback.schemaReady, false);
+  assert.equal(fallback.canEdit, false);
+  assert.equal(fallback.members.length, 2);
+  assert.equal((await route.PUT(request("Authorization", "admin"))).status, 409);
+  assert.equal(writes.length, 2);
+});
+
 test("ITG T5C real test matrix preserves units, selection sets, flags and CT23 repair", () => {
   const p = clashXml.parseClashXml(clashMatrix);
   assert.equal(p.mode, "test_definitions");
