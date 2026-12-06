@@ -155,12 +155,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        public ChannelSyncRunResult SyncNow(bool forceFullPush = false)
+        public ChannelSyncRunResult SyncNow(bool forceFullPush = false, CancellationToken cancellationToken = default)
         {
             if (_disposed)
             {
                 return new ChannelSyncRunResult();
             }
+
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (Interlocked.CompareExchange(ref _syncInFlight, 1, 0) != 0)
             {
@@ -171,7 +173,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 lock (_runGate)
                 {
-                    return _disposed ? new ChannelSyncRunResult() : ExecuteSyncInternal(forceFullPush);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return _disposed ? new ChannelSyncRunResult() : ExecuteSyncInternal(forceFullPush, cancellationToken);
                 }
             }
             finally
@@ -180,7 +183,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        private ChannelSyncRunResult ExecuteSyncInternal(bool forceFullPush)
+        private ChannelSyncRunResult ExecuteSyncInternal(bool forceFullPush, CancellationToken cancellationToken = default)
         {
             var runResult = new ChannelSyncRunResult();
             if (!_binding.IsConfigured)
@@ -191,6 +194,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 return runResult;
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             PublishSnapshot(ChannelAutoSyncStatus.Syncing, _binding.LastPushWatermarkUtc, string.Empty);
 
             try
@@ -201,7 +205,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 ReconcilePendingConflicts();
 
                 // 1. Pull pending packages from Web Portal / Modeler with contiguous watermark tracking
-                var pullResp = CloudSyncClient.PullPackages(_binding, _binding.LastPullWatermarkUtc);
+                cancellationToken.ThrowIfCancellationRequested();
+                var pullResp = CloudSyncClient.PullPackages(_binding, _binding.LastPullWatermarkUtc, cancellationToken: cancellationToken);
                 var watermarkTracker = new CloudPullWatermarkTracker(_binding.LastPullWatermarkUtc);
                 var strikes = _quarantine.Read().ToDictionary(item => item.PackageId, StringComparer.OrdinalIgnoreCase);
                 var orderedPackages = (pullResp.Packages ?? new List<CloudPullPackageDto>())
@@ -218,6 +223,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                 foreach (var entry in orderedPackages)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     var pkg = entry.Package;
                     var pkgId = string.IsNullOrWhiteSpace(pkg.PackageId) ? "#" + entry.Index : pkg.PackageId;
 
@@ -240,13 +246,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         "BIMCloudPull_" + Guid.NewGuid().ToString("N") + ".bimsync");
                     try
                     {
-                        var bytes = CloudSyncClient.ResolvePackageBytes(pkg);
+                        var bytes = CloudSyncClient.ResolvePackageBytes(pkg, cancellationToken);
                         if (bytes == null || bytes.Length == 0)
                             throw new InvalidDataException("Cloud package payload is empty.");
                         File.WriteAllBytes(tempPkg, bytes);
                         ProcessPulledPackageFile(tempPkg, runResult);
                         if (strikes.ContainsKey(pkgId)) _quarantine.ClearPackage(pkgId);
                         watermarkTracker.RecordSuccess(entry.CreatedUtc);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
                     }
                     catch (Exception ex)
                     {
@@ -317,6 +327,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         "BIMCloudPush_" + Guid.NewGuid().ToString("N") + ".bimsync");
                     try
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         var manifest = _syncService.ExportPackage(
                             tempPush,
                             scope,
@@ -338,6 +349,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                         if (hasPayload)
                         {
+                            cancellationToken.ThrowIfCancellationRequested();
                             var afterCount = manifest.Issues.Sum(rec => rec.Images.Count(img =>
                                 string.Equals(img.ImageRole, "After", StringComparison.OrdinalIgnoreCase)));
                             var actor = Loc.ResolveActorName();
@@ -356,7 +368,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                                 manifest.Issues.Count,
                                 afterCount,
                                 summary,
-                                manifest.PackageId.ToString("D"));
+                                manifest.PackageId.ToString("D"),
+                                cancellationToken: cancellationToken);
                             runResult.PushedDelta = true;
                             // R2: the push itself may have been renumbered by the server projection.
                             runResult.UpdatedCount += ApplyCanonicalDisplayIds(pushResp?.CanonicalDisplayIds);
@@ -425,6 +438,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 }
 
                 return runResult;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                var cancelledStatus = !_binding.AutoSyncEnabled
+                    ? ChannelAutoSyncStatus.Disabled
+                    : (PendingConflictCount > 0 ? ChannelAutoSyncStatus.Conflict : ChannelAutoSyncStatus.Synced);
+                PublishSnapshot(cancelledStatus, _binding.LastPushWatermarkUtc, string.Empty);
+                throw;
             }
             catch (Exception ex)
             {

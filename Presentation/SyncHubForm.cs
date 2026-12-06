@@ -5,6 +5,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Auth;
@@ -54,10 +56,15 @@ namespace BIMIssueManager.AddIn.Presentation
         private Label _cloudStatusLabel;
         private CloudQuarantineNotice _cloudQuarantineNotice;
         private bool _retryingCloudQuarantine;
+        private bool _cloudSyncBusy;
+        private bool _closeAfterCloudCancel;
+        private CancellationTokenSource _cloudSyncCts;
         private Button _cloudConnectButton;
         private Button _cloudSyncNowButton;
         private Button _cloudReviewConflictsButton;
         private Button _cloudDisconnectButton;
+
+        private bool IsCloudOperationBusy => _cloudSyncBusy || _retryingCloudQuarantine;
         private TextBox _channelFolderTextBox;
         private Button _channelBrowseButton;
         private CheckBox _channelAutoSyncCheck;
@@ -255,10 +262,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _closeButton = new Button
             {
                 Text = Loc.Get("Common.Close"),
-                DialogResult = DialogResult.OK,
                 AutoSize = true,
                 Height = 32
             };
+            _closeButton.Click += CloseButton_Click;
 
             var existingCloudBinding = Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
             _cloudPicker = new CloudProjectPickerControl("Navisworks", existingCloudBinding,
@@ -400,6 +407,7 @@ namespace BIMIssueManager.AddIn.Presentation
             RefreshStoragePreview();
             RefreshHistoryList();
             ResizeHistoryColumns();
+            FormClosing += SyncHubForm_FormClosing;
             Shown += (s, e) => _cloudPicker.LoadCatalogAsync();
             CancelButton = _closeButton;
         }
@@ -1473,17 +1481,84 @@ namespace BIMIssueManager.AddIn.Presentation
             var isConnected = binding != null && binding.IsConfigured;
             var canWrite = !_database.IsReadOnly;
 
-            _cloudConnectButton.Enabled = canWrite && !_retryingCloudQuarantine && _cloudPicker.CanConnect;
-            _cloudSyncNowButton.Enabled = isConnected && canWrite && !_retryingCloudQuarantine;
-            _cloudDisconnectButton.Enabled = isConnected && !_retryingCloudQuarantine;
+            _cloudPicker.Enabled = !IsCloudOperationBusy;
+            _cloudConnectButton.Text = _cloudSyncBusy
+                ? Loc.Get("CloudSync.SyncingButton")
+                : Loc.Get("CloudPicker.ConnectAndSyncButton");
+            _cloudConnectButton.Enabled = canWrite && !IsCloudOperationBusy && _cloudPicker.CanConnect;
+            _cloudSyncNowButton.Enabled = isConnected && canWrite && !IsCloudOperationBusy;
+            _cloudDisconnectButton.Enabled = isConnected && !IsCloudOperationBusy;
 
             // R3: retained Cloud conflict packages are reviewable from here as well as from the pane badge.
             var snapshot = isConnected ? WithCloudCoordinator(binding, c => c.CurrentSnapshot) : null;
             var pendingConflicts = snapshot?.PendingConflictFiles.Count ?? 0;
-            _cloudQuarantineNotice?.UpdateNotice(snapshot, canWrite && !_retryingCloudQuarantine);
+            _cloudQuarantineNotice?.UpdateNotice(snapshot, canWrite && !IsCloudOperationBusy);
             _cloudReviewConflictsButton.Text = Loc.Format("CloudSync.ReviewConflictsButton", pendingConflicts);
             _cloudReviewConflictsButton.Visible = pendingConflicts > 0;
-            _cloudReviewConflictsButton.Enabled = pendingConflicts > 0 && canWrite && !_retryingCloudQuarantine;
+            _cloudReviewConflictsButton.Enabled = pendingConflicts > 0 && canWrite && !IsCloudOperationBusy;
+            if (!_cloudSyncBusy)
+            {
+                _closeButton.Enabled = true;
+            }
+        }
+
+        private void SetCloudSyncBusy(bool busy, string statusText = null)
+        {
+            _cloudSyncBusy = busy;
+            UseWaitCursor = busy;
+            UpdateCloudFooterButtons();
+            if (busy)
+            {
+                _closeButton.Enabled = true;
+                if (!string.IsNullOrWhiteSpace(statusText))
+                {
+                    _cloudStatusLabel.Text = statusText;
+                }
+            }
+        }
+
+        private void RequestCancelCloudSync(bool closeWhenDone)
+        {
+            if (!_cloudSyncBusy)
+            {
+                return;
+            }
+
+            if (closeWhenDone)
+            {
+                _closeAfterCloudCancel = true;
+            }
+
+            _closeButton.Enabled = false;
+            _cloudStatusLabel.Text = Loc.Get("CloudSync.CancellingStatus");
+            try
+            {
+                _cloudSyncCts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        private void CloseButton_Click(object sender, EventArgs e)
+        {
+            if (_cloudSyncBusy)
+            {
+                RequestCancelCloudSync(closeWhenDone: false);
+                return;
+            }
+
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        private void SyncHubForm_FormClosing(object sender, FormClosingEventArgs e)
+        {
+            if (_cloudSyncBusy && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                RequestCancelCloudSync(closeWhenDone: true);
+            }
         }
 
         /// <summary>Runs <paramref name="action"/> on the pane's live Cloud coordinator for this binding, or a short-lived one.</summary>
@@ -1690,8 +1765,13 @@ namespace BIMIssueManager.AddIn.Presentation
             return DesktopAuthService.TryGetActiveSessionForPortal(candidatePortalUrl, out _);
         }
 
-        private void ConnectCloudButton_Click(object sender, EventArgs e)
+        private async void ConnectCloudButton_Click(object sender, EventArgs e)
         {
+            if (IsCloudOperationBusy)
+            {
+                return;
+            }
+
             if (!_cloudPicker.TryBuildSelectedTarget(out var target, out var err))
             {
                 MessageBox.Show(this, string.IsNullOrWhiteSpace(err) ? Loc.Get("CloudSync.CodeInvalid") : err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1726,12 +1806,25 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             }
 
+            var cancelled = false;
+            _cloudSyncCts = new CancellationTokenSource();
+            var ct = _cloudSyncCts.Token;
+            SetCloudSyncBusy(true, Loc.Get("CloudSync.ConnectingStatus"));
+
             try
             {
-                var ping = CloudSyncClient.Ping(target.ApiBaseUrl, target.ProjectId, target.BuildingId, target.Token);
+                var ping = await Task.Run(
+                    () => CloudSyncClient.Ping(target.ApiBaseUrl, target.ProjectId, target.BuildingId, target.Token, ct),
+                    ct);
+                if (IsDisposed || Disposing)
+                {
+                    return;
+                }
+
                 _cloudPicker.ApplyClientHandshake(ping);
                 if (!ping.Ok)
                 {
+                    UseWaitCursor = false;
                     MessageBox.Show(
                         this,
                         string.IsNullOrWhiteSpace(ping.Error) ? Loc.Get("CloudSync.CodeInvalid") : ping.Error,
@@ -1742,7 +1835,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 var targetCoordinateMode = !string.IsNullOrWhiteSpace(ping.CoordinateMode) ? ping.CoordinateMode : target.CoordinateMode;
-                if (!_cloudPicker.ConfirmCoordinateMode(this, Text, targetCoordinateMode)) return;
+                UseWaitCursor = false;
+                if (!_cloudPicker.ConfirmCoordinateMode(this, Text, targetCoordinateMode))
+                {
+                    return;
+                }
 
                 // R4: only one auto-sync transport per model; OneDrive must switch to Manual first.
                 if (!SyncTransportPrompt.ConfirmSingleAutoSyncTransport(this, Text, _database, SyncTransportKind.Cloud, target.AutoSyncEnabled, out var switchedOneDrive))
@@ -1756,6 +1853,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     _channelAutoSyncCheck.Checked = false;
                     RefreshChannelState();
                 }
+
+                UseWaitCursor = true;
+                _cloudStatusLabel.Text = Loc.Get("CloudSync.SyncingStatus");
 
                 var effectiveRole = !string.IsNullOrWhiteSpace(ping.EffectiveRole)
                     ? ping.EffectiveRole
@@ -1785,23 +1885,31 @@ namespace BIMIssueManager.AddIn.Presentation
                     LastPullWatermarkUtc = sameTarget ? existing.LastPullWatermarkUtc : null
                 };
 
-                ChannelSyncRunResult runResult;
-                using (var coordinator = new CloudSyncCoordinator(
-                    _database,
-                    _syncService,
-                    binding,
-                    _modelKey,
-                    _modelDisplayName,
-                    updated =>
-                    {
-                        binding.LastPushWatermarkUtc = updated.LastPushWatermarkUtc;
-                        binding.LastPullWatermarkUtc = updated.LastPullWatermarkUtc;
-                    },
-                    enableBackgroundTimers: false))
+                var runResult = await Task.Run(() =>
                 {
-                    runResult = coordinator.SyncNow(forceFullPush: !sameTarget || !binding.LastPushWatermarkUtc.HasValue);
-                    binding.LastPushWatermarkUtc = coordinator.Binding.LastPushWatermarkUtc;
-                    binding.LastPullWatermarkUtc = coordinator.Binding.LastPullWatermarkUtc;
+                    using (var coordinator = new CloudSyncCoordinator(
+                        _database,
+                        _syncService,
+                        binding,
+                        _modelKey,
+                        _modelDisplayName,
+                        updated =>
+                        {
+                            binding.LastPushWatermarkUtc = updated.LastPushWatermarkUtc;
+                            binding.LastPullWatermarkUtc = updated.LastPullWatermarkUtc;
+                        },
+                        enableBackgroundTimers: false))
+                    {
+                        var res = coordinator.SyncNow(forceFullPush: !sameTarget || !binding.LastPushWatermarkUtc.HasValue, cancellationToken: ct);
+                        binding.LastPushWatermarkUtc = coordinator.Binding.LastPushWatermarkUtc;
+                        binding.LastPullWatermarkUtc = coordinator.Binding.LastPullWatermarkUtc;
+                        return res;
+                    }
+                }, ct);
+
+                if (IsDisposed || Disposing)
+                {
+                    return;
                 }
 
                 var settings = Loc.GetCurrentSettings();
@@ -1817,6 +1925,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 _cloudPicker.SyncFromBinding(binding);
+                SetCloudSyncBusy(false);
                 RefreshCloudState();
                 RefreshHistoryList();
                 RefreshManifestPreview();
@@ -1842,14 +1951,54 @@ namespace BIMIssueManager.AddIn.Presentation
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                cancelled = true;
+            }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!IsDisposed && !Disposing)
+                {
+                    UseWaitCursor = false;
+                    MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+            finally
+            {
+                _cloudSyncCts?.Dispose();
+                _cloudSyncCts = null;
+                if (!IsDisposed && !Disposing)
+                {
+                    SetCloudSyncBusy(false);
+                    if (_closeAfterCloudCancel)
+                    {
+                        _closeAfterCloudCancel = false;
+                        DialogResult = DialogResult.OK;
+                        Close();
+                    }
+                    else if (cancelled)
+                    {
+                        _cloudStatusLabel.Text = Loc.Get("CloudSync.CancelledStatus");
+                    }
+                    else
+                    {
+                        RefreshCloudState();
+                    }
+                }
+                else
+                {
+                    _closeAfterCloudCancel = false;
+                }
             }
         }
 
-        private void SyncNowCloudButton_Click(object sender, EventArgs e)
+        private async void SyncNowCloudButton_Click(object sender, EventArgs e)
         {
+            if (IsCloudOperationBusy)
+            {
+                return;
+            }
+
             var binding = GetCurrentCloudBinding();
             if (binding == null || !binding.IsConfigured)
             {
@@ -1861,19 +2010,24 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            var cancelled = false;
+            _cloudSyncCts = new CancellationTokenSource();
+            var ct = _cloudSyncCts.Token;
+            SetCloudSyncBusy(true, Loc.Get("CloudSync.SyncingStatus"));
+
             try
             {
-                ChannelSyncRunResult runResult;
-                var sameActive = _activeCloudCoordinator != null
-                    && string.Equals(_activeCloudCoordinator.Binding.ProjectId, binding.ProjectId, StringComparison.Ordinal)
-                    && string.Equals(_activeCloudCoordinator.Binding.BuildingId, binding.BuildingId, StringComparison.Ordinal);
+                var runResult = await Task.Run(() =>
+                {
+                    var sameActive = _activeCloudCoordinator != null
+                        && string.Equals(_activeCloudCoordinator.Binding.ProjectId, binding.ProjectId, StringComparison.Ordinal)
+                        && string.Equals(_activeCloudCoordinator.Binding.BuildingId, binding.BuildingId, StringComparison.Ordinal);
 
-                if (sameActive)
-                {
-                    runResult = _activeCloudCoordinator.SyncNow(false);
-                }
-                else
-                {
+                    if (sameActive)
+                    {
+                        return _activeCloudCoordinator.SyncNow(false, ct);
+                    }
+
                     using (var coordinator = new CloudSyncCoordinator(
                         _database,
                         _syncService,
@@ -1888,12 +2042,18 @@ namespace BIMIssueManager.AddIn.Presentation
                         },
                         enableBackgroundTimers: false))
                     {
-                        runResult = coordinator.SyncNow(false);
+                        return coordinator.SyncNow(false, ct);
                     }
+                }, ct);
+
+                if (IsDisposed || Disposing)
+                {
+                    return;
                 }
 
                 if (!string.IsNullOrWhiteSpace(runResult.ErrorMessage))
                 {
+                    UseWaitCursor = false;
                     MessageBox.Show(this, runResult.ErrorMessage, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
@@ -1904,6 +2064,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     DatabaseModified = true;
                 }
 
+                SetCloudSyncBusy(false);
                 RefreshCloudState();
                 RefreshHistoryList();
                 RefreshManifestPreview();
@@ -1926,9 +2087,44 @@ namespace BIMIssueManager.AddIn.Presentation
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                cancelled = true;
+            }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!IsDisposed && !Disposing)
+                {
+                    UseWaitCursor = false;
+                    MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+            finally
+            {
+                _cloudSyncCts?.Dispose();
+                _cloudSyncCts = null;
+                if (!IsDisposed && !Disposing)
+                {
+                    SetCloudSyncBusy(false);
+                    if (_closeAfterCloudCancel)
+                    {
+                        _closeAfterCloudCancel = false;
+                        DialogResult = DialogResult.OK;
+                        Close();
+                    }
+                    else if (cancelled)
+                    {
+                        _cloudStatusLabel.Text = Loc.Get("CloudSync.CancelledStatus");
+                    }
+                    else
+                    {
+                        RefreshCloudState();
+                    }
+                }
+                else
+                {
+                    _closeAfterCloudCancel = false;
+                }
             }
         }
 
@@ -2246,6 +2442,15 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (disposing)
             {
+                try
+                {
+                    _cloudSyncCts?.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                _cloudSyncCts?.Dispose();
+                _cloudSyncCts = null;
                 _toolTip.Dispose();
                 _manifestFont.Dispose();
                 if (_legacyChannelTab?.Parent == null)

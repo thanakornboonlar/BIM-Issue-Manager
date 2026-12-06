@@ -7,6 +7,7 @@ using System.Net.Http.Headers;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using System.Threading;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Auth;
 
@@ -371,7 +372,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             };
         }
 
-        public static CloudPingResponseDto Ping(string apiBaseUrl, string projectId, string buildingId, string token)
+        public static CloudPingResponseDto Ping(string apiBaseUrl, string projectId, string buildingId, string token, CancellationToken cancellationToken = default)
         {
             var baseUrl = CloudSyncBinding.NormalizeApiBaseUrl(apiBaseUrl);
             var url = baseUrl + "/api/cloud-sync/ping?projectId=" + Uri.EscapeDataString(projectId ?? string.Empty)
@@ -380,7 +381,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             using (var req = new HttpRequestMessage(HttpMethod.Get, url))
             {
                 ApplyAuth(req, token);
-                using (var resp = SharedHttp.SendAsync(req).GetAwaiter().GetResult())
+                using (var resp = SharedHttp.SendAsync(req, cancellationToken).GetAwaiter().GetResult())
                 {
                     var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                     var dto = TryDeserialize<CloudPingResponseDto>(body) ?? new CloudPingResponseDto();
@@ -458,7 +459,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             string summary,
             string packageId,
             string clientKind = null,
-            string sourceHostApp = null)
+            string sourceHostApp = null,
+            CancellationToken cancellationToken = default)
         {
             if (binding == null)
             {
@@ -475,7 +477,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             var bytes = File.ReadAllBytes(packageFilePath);
             var resolvedPackageId = (packageId ?? string.Empty).Trim();
-            var presign = TryPresignUpload(binding, resolvedPackageId, resolvedClient);
+            var presign = TryPresignUpload(binding, resolvedPackageId, resolvedClient, cancellationToken);
 
             string storageProvider = null;
             string storageKey = null;
@@ -499,7 +501,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 {
                     rawContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
                     putReq.Content = rawContent;
-                    using (var putResp = SharedTransferHttp.SendAsync(putReq).GetAwaiter().GetResult())
+                    using (var putResp = SharedTransferHttp.SendAsync(putReq, cancellationToken).GetAwaiter().GetResult())
                     {
                         if (!putResp.IsSuccessStatusCode)
                         {
@@ -547,7 +549,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 ApplyAuth(req, binding.Token);
                 req.Content = new StringContent(json, Encoding.UTF8, "application/json");
-                using (var resp = SharedHttp.SendAsync(req).GetAwaiter().GetResult())
+                using (var resp = SharedHttp.SendAsync(req, cancellationToken).GetAwaiter().GetResult())
                 {
                     var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                     var dto = TryDeserialize<CloudPushResponseDto>(body) ?? new CloudPushResponseDto();
@@ -564,7 +566,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        internal static CloudPresignResponseDto TryPresignUpload(CloudSyncBinding binding, string packageId, string clientKind = null)
+        internal static CloudPresignResponseDto TryPresignUpload(CloudSyncBinding binding, string packageId, string clientKind = null, CancellationToken cancellationToken = default)
         {
             if (binding == null)
             {
@@ -586,7 +588,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 ApplyAuth(req, binding.Token);
                 req.Content = new StringContent(json, Encoding.UTF8, "application/json");
-                using (var resp = SharedHttp.SendAsync(req).GetAwaiter().GetResult())
+                using (var resp = SharedHttp.SendAsync(req, cancellationToken).GetAwaiter().GetResult())
                 {
                     if (resp.StatusCode == HttpStatusCode.NotFound)
                     {
@@ -613,7 +615,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        internal static byte[] ResolvePackageBytes(CloudPullPackageDto pkg)
+        internal static byte[] ResolvePackageBytes(CloudPullPackageDto pkg, CancellationToken cancellationToken = default)
         {
             if (pkg == null)
             {
@@ -623,7 +625,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             if (!string.IsNullOrWhiteSpace(pkg.DownloadUrl))
             {
                 using (var req = new HttpRequestMessage(HttpMethod.Get, pkg.DownloadUrl))
-                using (var resp = SharedTransferHttp.SendAsync(req).GetAwaiter().GetResult())
+                using (var resp = SharedTransferHttp.SendAsync(req, cancellationToken).GetAwaiter().GetResult())
                 {
                     if (!resp.IsSuccessStatusCode)
                     {
@@ -646,7 +648,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             CloudSyncBinding binding,
             DateTime? sinceUtc,
             string clientKind = null,
-            bool includeSelf = true)
+            bool includeSelf = true,
+            CancellationToken cancellationToken = default)
         {
             if (binding == null)
             {
@@ -670,7 +673,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             using (var req = new HttpRequestMessage(HttpMethod.Get, url))
             {
                 ApplyAuth(req, binding.Token);
-                using (var resp = SharedHttp.SendAsync(req).GetAwaiter().GetResult())
+                using (var resp = SharedHttp.SendAsync(req, cancellationToken).GetAwaiter().GetResult())
                 {
                     var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                     var dto = TryDeserialize<CloudPullResponseDto>(body) ?? new CloudPullResponseDto();
@@ -692,20 +695,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        public static TeamDirectoryDocument FetchTeamDirectory(CloudSyncBinding binding)
+        public static TeamDirectoryDocument FetchTeamDirectory(CloudSyncBinding binding, CancellationToken cancellationToken = default)
         {
-            return ExchangeTeamDirectory(binding, null, false, false);
+            return ExchangeTeamDirectory(binding, null, false, false, cancellationToken);
         }
 
         public static TeamDirectoryDocument PushTeamDirectory(CloudSyncBinding binding, TeamDirectoryDocument document,
-            bool rulesOnly = false, bool includePresets = true)
+            bool rulesOnly = false, bool includePresets = true, CancellationToken cancellationToken = default)
         {
             if (document == null) throw new ArgumentNullException(nameof(document));
-            return ExchangeTeamDirectory(binding, document, rulesOnly, includePresets);
+            return ExchangeTeamDirectory(binding, document, rulesOnly, includePresets, cancellationToken);
         }
 
         private static TeamDirectoryDocument ExchangeTeamDirectory(CloudSyncBinding binding, TeamDirectoryDocument document,
-            bool rulesOnly, bool includePresets)
+            bool rulesOnly, bool includePresets, CancellationToken cancellationToken = default)
         {
             if (binding?.IsConfigured != true) throw new ArgumentException("Cloud binding is required.", nameof(binding));
             var baseUrl = CloudSyncBinding.NormalizeApiBaseUrl(binding.ApiBaseUrl);
@@ -715,7 +718,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             ApplyAuth(request, binding.Token);
             if (document != null)
                 request.Content = new StringContent(TeamDirectoryService.SerializeJson(document, binding.ProjectId, rulesOnly, includePresets), Encoding.UTF8, "application/json");
-            using var response = SharedHttp.SendAsync(request).GetAwaiter().GetResult();
+            using var response = SharedHttp.SendAsync(request, cancellationToken).GetAwaiter().GetResult();
             response.EnsureSuccessStatusCode();
             var body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
             return TeamDirectoryService.DeserializeJson(body, cloudResponse: true)

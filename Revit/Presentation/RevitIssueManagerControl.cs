@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Activity;
@@ -64,7 +65,37 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private Issue _pressedViewpointIssue;
         private System.Windows.Forms.Timer _toastClearTimer;
         private readonly System.Windows.Forms.Timer _searchDebounceTimer = new System.Windows.Forms.Timer { Interval = 175 };
+        private sealed class Win32OwnerWindow : IWin32Window
+        {
+            public IntPtr Handle { get; }
+            public Win32OwnerWindow(IntPtr handle) => Handle = handle;
+        }
+
+        private IWin32Window ResolveDialogOwner()
+        {
+            var form = FindForm();
+            if (form != null && !form.IsDisposed)
+            {
+                return form;
+            }
+
+            try
+            {
+                var mainHandle = Process.GetCurrentProcess().MainWindowHandle;
+                if (mainHandle != IntPtr.Zero)
+                {
+                    return new Win32OwnerWindow(mainHandle);
+                }
+            }
+            catch
+            {
+            }
+
+            return null;
+        }
+
         private volatile bool _needsRefreshOnShow;
+        private volatile bool _syncNowInFlight;
         private bool _isSectionBoxActive;
         private Guid? _sectionBoxIssueId;
         private double _lastSectionBoxRadiusMeters = 3.0;
@@ -186,13 +217,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
         }
 
-        public void TriggerSyncNow(bool showFeedbackDialog)
+        public async void TriggerSyncNow(bool showFeedbackDialog)
         {
             if (_database == null)
             {
                 if (showFeedbackDialog)
                 {
-                    MessageBox.Show(this, Loc.Get("Revit.SaveModelHint"), Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(ResolveDialogOwner(), Loc.Get("Revit.SaveModelHint"), Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
 
                 return;
@@ -204,126 +235,171 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
+            if (_syncNowInFlight)
+            {
+                return;
+            }
+
+            _syncNowInFlight = true;
+            var oneDriveCoordinator = _syncCoordinator;
+            var cloudCoordinator = _cloudSyncCoordinator;
+            ShowToast(Loc.Get("CloudSync.SyncingStatus"), isWarning: false);
+
             try
             {
-                var added = 0;
-                var updated = 0;
-                var deleted = 0;
-                var comments = 0;
-                var images = 0;
-                var attachments = 0;
-                var conflicts = 0;
-                var conflictFiles = new List<string>();
-                var actorHighlights = new List<string>();
-                var errors = new List<string>();
-
-                if (_syncCoordinator != null)
+                var result = await Task.Run(() =>
                 {
-                    var oneDriveRes = _syncCoordinator.SyncNow(false);
-                    if (!string.IsNullOrWhiteSpace(oneDriveRes.ErrorMessage))
-                    {
-                        errors.Add(oneDriveRes.ErrorMessage);
-                    }
-                    else
-                    {
-                        added += oneDriveRes.AddedCount;
-                        updated += oneDriveRes.UpdatedCount;
-                        deleted += oneDriveRes.DeletedCount;
-                        comments += oneDriveRes.CommentsAppended;
-                        images += oneDriveRes.ImagesAdded;
-                        attachments += oneDriveRes.AttachmentsAdded;
-                        conflicts += oneDriveRes.ConflictsDeferred;
-                        if (oneDriveRes.PendingConflictFiles != null)
-                        {
-                            conflictFiles.AddRange(oneDriveRes.PendingConflictFiles);
-                        }
-                        if (oneDriveRes.ActorHighlights != null)
-                        {
-                            actorHighlights.AddRange(oneDriveRes.ActorHighlights);
-                        }
-                    }
-                }
+                    var added = 0;
+                    var updated = 0;
+                    var deleted = 0;
+                    var comments = 0;
+                    var images = 0;
+                    var attachments = 0;
+                    var conflicts = 0;
+                    var conflictFiles = new List<string>();
+                    var actorHighlights = new List<string>();
+                    var errors = new List<string>();
 
-                if (_cloudSyncCoordinator != null)
-                {
-                    var cloudRes = _cloudSyncCoordinator.SyncNow(false);
-                    if (!string.IsNullOrWhiteSpace(cloudRes.ErrorMessage))
+                    if (oneDriveCoordinator != null)
                     {
-                        errors.Add(cloudRes.ErrorMessage);
-                    }
-                    else
-                    {
-                        added += cloudRes.AddedCount;
-                        updated += cloudRes.UpdatedCount;
-                        deleted += cloudRes.DeletedCount;
-                        comments += cloudRes.CommentsAppended;
-                        images += cloudRes.ImagesAdded;
-                        attachments += cloudRes.AttachmentsAdded;
-                        conflicts += cloudRes.ConflictsDeferred;
-                        if (cloudRes.ActorHighlights != null)
+                        var oneDriveRes = oneDriveCoordinator.SyncNow(false);
+                        if (!string.IsNullOrWhiteSpace(oneDriveRes.ErrorMessage))
                         {
-                            actorHighlights.AddRange(cloudRes.ActorHighlights);
+                            errors.Add(oneDriveRes.ErrorMessage);
+                        }
+                        else
+                        {
+                            added += oneDriveRes.AddedCount;
+                            updated += oneDriveRes.UpdatedCount;
+                            deleted += oneDriveRes.DeletedCount;
+                            comments += oneDriveRes.CommentsAppended;
+                            images += oneDriveRes.ImagesAdded;
+                            attachments += oneDriveRes.AttachmentsAdded;
+                            conflicts += oneDriveRes.ConflictsDeferred;
+                            if (oneDriveRes.PendingConflictFiles != null)
+                            {
+                                conflictFiles.AddRange(oneDriveRes.PendingConflictFiles);
+                            }
+                            if (oneDriveRes.ActorHighlights != null)
+                            {
+                                actorHighlights.AddRange(oneDriveRes.ActorHighlights);
+                            }
                         }
                     }
-                }
 
-                if (errors.Count > 0 && added + updated + deleted + comments + images + attachments == 0)
-                {
-                    var combinedErr = string.Join(Environment.NewLine, errors);
-                    ShowToast(combinedErr, isWarning: true);
-                    if (showFeedbackDialog)
+                    if (cloudCoordinator != null)
                     {
-                        MessageBox.Show(this, combinedErr, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        var cloudRes = cloudCoordinator.SyncNow(false);
+                        if (!string.IsNullOrWhiteSpace(cloudRes.ErrorMessage))
+                        {
+                            errors.Add(cloudRes.ErrorMessage);
+                        }
+                        else
+                        {
+                            added += cloudRes.AddedCount;
+                            updated += cloudRes.UpdatedCount;
+                            deleted += cloudRes.DeletedCount;
+                            comments += cloudRes.CommentsAppended;
+                            images += cloudRes.ImagesAdded;
+                            attachments += cloudRes.AttachmentsAdded;
+                            conflicts += cloudRes.ConflictsDeferred;
+                            if (cloudRes.ActorHighlights != null)
+                            {
+                                actorHighlights.AddRange(cloudRes.ActorHighlights);
+                            }
+                        }
                     }
 
+                    return new
+                    {
+                        Added = added,
+                        Updated = updated,
+                        Deleted = deleted,
+                        Comments = comments,
+                        Images = images,
+                        Attachments = attachments,
+                        Conflicts = conflicts,
+                        ConflictFiles = conflictFiles,
+                        ActorHighlights = actorHighlights,
+                        Errors = errors
+                    };
+                });
+
+                if (IsDisposed || Disposing)
+                {
                     return;
                 }
 
-                if (added + updated + deleted + comments + images + attachments > 0)
+                InvokeIfRequired(() =>
                 {
-                    RefreshIssuesFromDatabase();
-                }
-                else
-                {
-                    RefreshSyncBadges();
-                }
+                    if (result.Errors.Count > 0 && result.Added + result.Updated + result.Deleted + result.Comments + result.Images + result.Attachments == 0)
+                    {
+                        var combinedErr = string.Join(Environment.NewLine, result.Errors);
+                        ShowToast(combinedErr, isWarning: true);
+                        if (showFeedbackDialog)
+                        {
+                            MessageBox.Show(ResolveDialogOwner(), combinedErr, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
 
-                var conflictSuffix = conflicts > 0
-                    ? " · " + Loc.Format("Channel.StatusConflicts", Math.Max(conflicts, conflictFiles.Count))
-                    : string.Empty;
-                var distinctActors = actorHighlights
-                    .Where(a => !string.IsNullOrWhiteSpace(a))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Take(3)
-                    .ToList();
-                var highlightSuffix = distinctActors.Count > 0
-                    ? " · " + string.Join(", ", distinctActors)
-                    : string.Empty;
-                var msg = Loc.Format("Channel.SyncedNotice", added, updated, deleted, conflictSuffix) + highlightSuffix;
-                if (errors.Count > 0)
-                {
-                    msg += Environment.NewLine + string.Join("; ", errors);
-                }
+                        return;
+                    }
 
-                ShowToast(msg, isWarning: conflicts > 0 || errors.Count > 0);
+                    if (result.Added + result.Updated + result.Deleted + result.Comments + result.Images + result.Attachments > 0)
+                    {
+                        RefreshIssuesFromDatabase();
+                    }
+                    else
+                    {
+                        RefreshSyncBadges();
+                    }
 
-                if (showFeedbackDialog)
-                {
-                    MessageBox.Show(this, msg, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
+                    var conflictSuffix = result.Conflicts > 0
+                        ? " · " + Loc.Format("Channel.StatusConflicts", Math.Max(result.Conflicts, result.ConflictFiles.Count))
+                        : string.Empty;
+                    var distinctActors = result.ActorHighlights
+                        .Where(a => !string.IsNullOrWhiteSpace(a))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Take(3)
+                        .ToList();
+                    var highlightSuffix = distinctActors.Count > 0
+                        ? " · " + string.Join(", ", distinctActors)
+                        : string.Empty;
+                    var msg = Loc.Format("Channel.SyncedNotice", result.Added, result.Updated, result.Deleted, conflictSuffix) + highlightSuffix;
+                    if (result.Errors.Count > 0)
+                    {
+                        msg += Environment.NewLine + string.Join("; ", result.Errors);
+                    }
 
-                if (conflictFiles.Count > 0)
-                {
-                    OpenConflictReview(conflictFiles[0]);
-                }
+                    ShowToast(msg, isWarning: result.Conflicts > 0 || result.Errors.Count > 0);
+
+                    if (showFeedbackDialog)
+                    {
+                        MessageBox.Show(ResolveDialogOwner(), msg, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+
+                    if (result.ConflictFiles.Count > 0)
+                    {
+                        OpenConflictReview(result.ConflictFiles[0]);
+                    }
+                });
             }
             catch (Exception ex)
             {
-                ShowToast(ex.Message, isWarning: true);
-                if (showFeedbackDialog)
+                if (!IsDisposed && !Disposing)
                 {
-                    MessageBox.Show(this, ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    InvokeIfRequired(() =>
+                    {
+                        ShowToast(ex.Message, isWarning: true);
+                        if (showFeedbackDialog)
+                        {
+                            MessageBox.Show(ResolveDialogOwner(), ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        }
+                    });
                 }
+            }
+            finally
+            {
+                _syncNowInFlight = false;
             }
         }
 
@@ -343,7 +419,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 _cloudSyncCoordinator,
                 _bridge.ActiveCoordinateMode))
             {
-                dialog.ShowDialog(FindForm());
+                dialog.ShowDialog(ResolveDialogOwner());
                 if (dialog.ChannelConfigChanged)
                 {
                     // R4: OneDrive was switched to Manual so Cloud Auto-Sync could be enabled.
@@ -381,7 +457,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             using (var dialog = new RevitOneDriveChannelDialog(currentBinding))
             {
-                if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
+                if (dialog.ShowDialog(ResolveDialogOwner()) != DialogResult.OK)
                 {
                     return;
                 }
@@ -420,7 +496,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private void ConnectChannelFolder(string folderPath, CoordinateSystemMode coordMode, bool autoSync)
         {
             // R4: only one auto-sync transport per model; Cloud Sync must switch to Manual first.
-            if (!SyncTransportPrompt.ConfirmSingleAutoSyncTransport(FindForm(), Loc.Get("Revit.PaneTitle"), _database, SyncTransportKind.OneDrive, autoSync, out var switchedCloud))
+            if (!SyncTransportPrompt.ConfirmSingleAutoSyncTransport(ResolveDialogOwner(), Loc.Get("Revit.PaneTitle"), _database, SyncTransportKind.OneDrive, autoSync, out var switchedCloud))
             {
                 return;
             }
@@ -1187,7 +1263,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     initialIssueId,
                     TeamDirectoryScope))
                 {
-                    if (form.ShowDialog(FindForm()) == DialogResult.OK && form.SelectedJumpIssueId.HasValue)
+                    if (form.ShowDialog(ResolveDialogOwner()) == DialogResult.OK && form.SelectedJumpIssueId.HasValue)
                     {
                         jumpIssueId = form.SelectedJumpIssueId.Value;
                     }
@@ -1843,7 +1919,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var captureRequested = false;
             using (var form = new RevitImageGalleryForm(issue, _imageService, allowCapture3D: true, allowAttachPhoto: canAttachMedia))
             {
-                form.ShowDialog(FindForm());
+                form.ShowDialog(ResolveDialogOwner());
                 captureRequested = form.Capture3DRequested;
                 if (form.ImagesAdded)
                 {
@@ -2036,7 +2112,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
                         using (var dlg = new RevitNewIssueForm(context, TeamDirectoryScope, knownAssignees))
                         {
-                            if (dlg.ShowDialog(FindForm()) != DialogResult.OK)
+                            if (dlg.ShowDialog(ResolveDialogOwner()) != DialogResult.OK)
                             {
                                 return;
                             }
@@ -2193,7 +2269,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var canAttach = CanAttachMedia(issue);
             using (var form = new IssueAttachmentsForm(issue, _attachmentService, viewOnly: !canAttach))
             {
-                form.ShowDialog(FindForm());
+                form.ShowDialog(ResolveDialogOwner());
                 if (form.AttachmentsChanged)
                 {
                     _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
@@ -2216,7 +2292,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 var history = _database.GetHistory(issue.Id);
                 using (var dialog = new IssueHistoryForm(issue.Title, history))
                 {
-                    dialog.ShowDialog(FindForm());
+                    dialog.ShowDialog(ResolveDialogOwner());
                 }
             }
             catch (Exception ex)
@@ -2252,7 +2328,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             AppSettings before = Loc.GetCurrentSettings().Clone();
             using (var form = new SettingsForm(teamSyncFolder: TeamDirectoryScope))
             {
-                if (form.ShowDialog(FindForm()) == DialogResult.OK && form.ResultSettings != null)
+                if (form.ShowDialog(ResolveDialogOwner()) == DialogResult.OK && form.ResultSettings != null)
                 {
                     Loc.ApplySettings(form.ResultSettings, true);
                     if (before.DefaultShowPushpins != form.ResultSettings.DefaultShowPushpins)
@@ -2293,7 +2369,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     binding?.LastPushWatermarkUtc);
                 using (var form = new SyncMergePreviewForm(_syncService, analysis))
                 {
-                    if (form.ShowDialog(FindForm()) == DialogResult.OK && form.MergeResult != null)
+                    if (form.ShowDialog(ResolveDialogOwner()) == DialogResult.OK && form.MergeResult != null)
                     {
                         if (form.MergeResult.LocalResolutions > 0)
                             coordinator?.MarkLocalDirtyAndSchedulePush();
@@ -2349,7 +2425,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
                 using (var form = new SyncMergePreviewForm(_syncService, analysis))
                 {
-                    if (form.ShowDialog(FindForm()) == DialogResult.OK && form.MergeResult != null)
+                    if (form.ShowDialog(ResolveDialogOwner()) == DialogResult.OK && form.MergeResult != null)
                     {
                         IssueSyncService.CleanupAnalysis(analysis);
                         analysis = null;
@@ -3223,7 +3299,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         {
             using (var dlg = new DesktopSignInForm("Revit"))
             {
-                dlg.ShowDialog(FindForm());
+                dlg.ShowDialog(ResolveDialogOwner());
                 if (dlg.SessionChangedByDialog)
                 {
                     UpdateAccountBadge();

@@ -2,9 +2,11 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Threading;
 using System.Xml;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.RegressionTests
 {
@@ -94,6 +96,83 @@ namespace BIMIssueManager.RegressionTests
                 True(retried, "Retry triggers another sync");
                 Equal(bad.AddMilliseconds(-1), persistedWatermark);
                 Equal(1, reopened.RecordPermanentFailure(poison, bad, "Still invalid", now.AddSeconds(4)).FailureCount);
+            });
+
+            RunPure("Cloud Sync progress localization keys exist in EN/TH without literal double ampersands", () =>
+            {
+                var saved = Loc.GetCurrentSettings().Clone();
+                try
+                {
+                    var progressKeys = new[]
+                    {
+                        "CloudSync.SyncingButton",
+                        "CloudSync.ConnectingStatus",
+                        "CloudSync.SyncingStatus",
+                        "CloudSync.CancellingStatus",
+                        "CloudSync.CancelledStatus"
+                    };
+                    var singleAmpersandKeys = new[]
+                    {
+                        "CloudSync.AutoSyncCheck",
+                        "CloudSync.NotConnected",
+                        "Revit.CloudAutoSyncCheck",
+                        "CloudPicker.ModeCloud",
+                        "CloudPicker.RoleSuperAdmin",
+                        "CloudPicker.RoleTeamAdmin",
+                        "CloudPicker.RoleAssignee",
+                        "CloudPicker.ConnectAndSyncButton",
+                        "Tip.CloudPicker.ModeCloud"
+                    };
+
+                    foreach (var lang in new[] { AppLanguage.English, AppLanguage.Thai })
+                    {
+                        var next = saved.Clone();
+                        next.Language = lang;
+                        Loc.ApplySettings(next, persist: false);
+
+                        foreach (var key in progressKeys)
+                        {
+                            var val = Loc.Get(key);
+                            True(!string.IsNullOrWhiteSpace(val) && val != key, $"Loc key '{key}' exists for {lang}");
+                        }
+
+                        foreach (var key in singleAmpersandKeys)
+                        {
+                            var val = Loc.Get(key);
+                            True(!string.IsNullOrWhiteSpace(val) && val != key, $"Loc key '{key}' exists for {lang}");
+                            True(!val.Contains("&&"), $"Loc key '{key}' in {lang} must not contain literal '&&'");
+                        }
+                    }
+                }
+                finally
+                {
+                    Loc.ApplySettings(saved, persist: false);
+                }
+            });
+
+            RunFiles("Cancelled CloudSyncCoordinator.SyncNow throws OperationCanceledException without Offline/Error status", scope =>
+            {
+                var binding = Round3Cloud(true);
+                using var coordinator = new CloudSyncCoordinator(scope.Database, Sync(scope.Database), binding,
+                    scope.ModelKey, "TestModel.nwf", enableBackgroundTimers: false, conflictRetentionRoot: scope.Root);
+                using var cts = new CancellationTokenSource();
+                cts.Cancel();
+
+                var threwCanceled = false;
+                try
+                {
+                    coordinator.SyncNow(false, cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    threwCanceled = true;
+                }
+
+                True(threwCanceled, "Pre-cancelled SyncNow should throw OperationCanceledException immediately");
+                True(coordinator.CurrentSnapshot.Status != ChannelAutoSyncStatus.Offline
+                    && coordinator.CurrentSnapshot.Status != ChannelAutoSyncStatus.Error,
+                    "Cancelled SyncNow must not leave coordinator status Offline or Error");
+                Equal(string.Empty, coordinator.CurrentSnapshot.LastError ?? string.Empty);
             });
         }
     }

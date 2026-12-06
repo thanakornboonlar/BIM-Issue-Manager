@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.11.0.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.11.0.1`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.11.0.1** | **Non-Blocking Async Cloud Sync, Revit Modal Owner Fix & Web 3D/UX Polish**: ย้าย Ping/SyncNow เป็น Async พร้อม `CancellationToken` (กด Cancel/X ได้ทันทีโดยไม่ค้างหน้าจอ) ทั้ง Revit และ Navisworks, ผูก Revit DockablePane Modal Owner กับ `MainWindowHandle`, แก้ `&&` เกินใน Cloud Picker, และแก้ Web 3D Highlight/Isolate สำหรับโมเดล Revit/Async + Whole Building Section Box + Compact Header/Pills/Drawer + Mobile Scroll | v21 | `BIMIssueManager-Setup-3.11.0.1.exe` |
 | **v3.11.0.0** | **Unified Cloud Team Directory (Migration `015`), Cloud-First UI, Web 3D Navisworks Orbit/Zoom & Clash/Viewpoint Parity**: รวมรายชื่อทีม (`directory_role`/`department`/`discipline_code`), Role Presets และ Clash Auto-Assign Rules ไว้ที่ Supabase เป็นจุดเดียวผ่าน `/api/cloud-sync/team-directory` แก้คนซ้ำใน `@Mention`, ซ่อน Legacy OneDrive Channel ไว้ใน Settings (`ShowLegacyOneDriveSync`), ยกเครื่อง Web 3D Orbit แบบ Off-Axis Pivot (ไม่กระชาก) + ปุ่ม Select/Orbit/Pan + Smooth AABB Scroll Zoom (~24%/notch), เพิ่ม Batch Pre-fill Modal + Image Markup Canvas + Auto-Assign บน Web Clash และเพิ่ม `CameraPose.SectionBox` Fallback + คำสั่ง Materialize Saved Viewpoints บน Navisworks | v21 | `BIMIssueManager-Setup-3.11.0.0.exe` |
 | **v3.10.0.0** | **Cross-System Reliability, Server RBAC, 3D Precision, R2 Compaction & Realtime Handshake (`R1`–`R16`)**: รวม Cloud `ChannelId` รายอาคาร, รักษาฟิลด์ Desktop ↔ Web ครบทุกฟิลด์, Viewpoint Fallback (`CameraPose`/`PinMeters`), จัดสรร `DisplayId` กลาง, Field-Level Merge + Clock Skew Guard, ป้องกัน Dual Auto-Sync (Cloud vs OneDrive), Server-Side Per-Issue RBAC + `is_suspended` + `009` trigger fix, Web 3D Camera/SectionBox + `ifcExpress`/`revit` Refs + Per-Model `OriginOffset` (`013`) + เตือน `CoordinateMode`, Web Draft/Publish & Delete Tombstone, Reset Watermark หลัง Backup Restore, R2 Content-Addressed Media + Compaction + Poison Package Quarantine, Relational Cloud Issues + Supabase Realtime (`014`) + Signed Media Auto-Retry และ Client Version/Schema Handshake (`R10`) | v21 | `BIMIssueManager-Setup-3.10.0.0.exe` |
 | **v3.9.0.0** | **Direct 3-Way Cloud Sync (Revit ↔ Web Portal ↔ Navisworks)** ผ่าน Cloudflare R2 + Supabase พร้อม `includeSelf` hydration; เลือกโครงการ/อาคารจาก Cloud ด้วย `CloudProjectPickerControl` ใน Revit (`RevitCloudSyncDialog`) และ Navisworks (`SyncHubForm` แยกแท็บ Cloud Sync / OneDrive), เชื่อมแบบ Account-Bound โดยไม่ต้องวาง Pairing Code, Viewer (Pull-Only), เตือนสลับอาคารพร้อมรีเซ็ต Watermark และโหมดรอง `bimcloud://`; เพิ่ม `/api/cloud-sync/catalog` + ตรวจสิทธิ์โครงการร่วมกันใน ping/pull/presign/push และ Rich Hover Tooltips EN/TH | v21 | `BIMIssueManager-Setup-3.9.0.0.exe` |
@@ -57,6 +58,20 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.11.0.1** (2026-12-06) — Non-Blocking Async Cloud Sync, Revit Modal Owner Fix & Web 3D/UX Polish
+
+**English**
+
+- **Non-Blocking Async & Cancellable Cloud Sync (Revit & Navisworks)**: Updated `CloudSyncClient`, `CloudSyncCoordinator`, `RevitCloudSyncDialog`, `SyncHubForm`, and `RevitIssueManagerControl.TriggerSyncNow` to run HTTP Ping and full Pull/Export/Push sync off the UI thread via `Task.Run` with live connecting/syncing status updates and `CancellationToken` support so `Cancel` / `X` stops pending transfers cleanly without freezing the window or marking status Offline/Error.
+- **Revit DockablePane Modal Owner & Cloud Picker Strings Fix**: Added `ResolveDialogOwner()` fallback to Revit's `Process.MainWindowHandle` for modal dialogs opened from the WPF `DockablePane` (fixing `FindForm() == null`), and fixed 13 literal `&&` strings across `StringsEn.cs` / `StringsTh.cs` where `UseMnemonic = false` is set.
+- **Web Portal 3D Highlight/Isolate & Compact UX Polish**: Fixed 3D Highlight/Isolate (Dim/Hide) matching for renamed Revit models & async IndexedDB/R2 model mounts, added Whole Building (`±0.5m`) Section Box mode, compact shared-affix Model Pills, collapsed SectionBox HUD by default, segmented Pin | Clash toolbar, compact Issue Detail header/description, unified Member & Project Directory drawer, and mobile Issue List scrolling.
+
+**ภาษาไทย**
+
+- **แก้หน้า Sync Cloud ค้าง (Async + กดยกเลิกได้ทั้ง Revit & Navisworks)**: อัปเดต `CloudSyncClient`, `CloudSyncCoordinator`, `RevitCloudSyncDialog`, `SyncHubForm` และ `RevitIssueManagerControl.TriggerSyncNow` ให้ย้าย `Ping` และ `SyncNow` ไปทำงานบน Thread เบื้องหลัง (`Task.Run`) พร้อมสถานะสด, กันกดซ้ำ และรองรับ `CancellationToken` ให้กดปุ่ม `Cancel` หรือ `X` ยกเลิกได้ทันทีโดยไม่ค้างหน้าจอและไม่ติดสถานะ Offline/Error
+- **แก้ Modal Owner ใน Revit DockablePane & ข้อความ `&&` เกิน**: เพิ่ม `ResolveDialogOwner()` ผูกหน้าต่าง Modal กับ `MainWindowHandle` ของ Revit เมื่อเปิดจาก WPF `DockablePane` และแก้ข้อความ `&&` ที่แสดงเกิน 13 จุดใน `StringsEn.cs` / `StringsTh.cs`
+- **แก้ Web Portal 3D Highlight/Isolate & ปรับ UX กะทัดรัด**: แก้ปัญหา Dim/Hide สีแดง-เขียวไม่ตรงโมเดล Revit เมื่อเปลี่ยนชื่อหรือโหลดจาก IndexedDB/R2 แบบ async, เพิ่ม Section Box ครอบทั้งอาคาร, ย่อป้ายชื่อโมเดล, ซ่อน SectionBox HUD เริ่มต้น, รวมปุ่ม Pin | Clash, กระชับหัว/คำอธิบาย Issue, รวมหน้าต่างแก้ไขสมาชิกและทำเนียบทีมเป็น Drawer เดียว และแก้การเลื่อนรายการ Issue บนมือถือ
 
 ### **v3.11.0.0** (2026-12-06) — Unified Cloud Team Directory, Cloud-First UI, Web 3D Navisworks Orbit/Zoom & Clash/Viewpoint Parity
 
