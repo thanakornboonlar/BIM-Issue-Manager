@@ -7928,6 +7928,38 @@ test("navis dolly: zooming never stalls near the target and pushes the target fo
   // Zoom in then out by the same delta returns to the start along the ray.
   const back = navisOrbit.computeDepthAwareDolly({ cameraPos: far.cameraPos, target: far.target, cursorRayDir: v3(0, 0, -1), hitDistance: 50 - far.moveDistance, wheelDelta: 100, minTargetDist });
   assert.ok(Math.abs(back.cameraPos.z - 10) < 1e-6, `zoom out mirrors zoom in (z=${back.cameraPos.z})`);
+  assert.ok(far.moveDistance > 10 && far.moveDistance < 15, `100px notch steps ~24% of depth (${far.moveDistance})`);
+});
+
+test("navis dolly glide: exponential smoothing is frame-rate consistent and snaps cleanly to goal", () => {
+  const start = { cameraPos: v3(0, 0, 20), target: v3(0, 0, 0) };
+  const goal = { goalCameraPos: v3(0, 0, 10), goalTarget: v3(0, 0, -2) };
+
+  // Two 16ms ticks equal one 32ms tick (frame-rate independent half-life glide).
+  const one32 = navisOrbit.stepSmoothZoomGlide({ ...start, ...goal, dtMs: 32, halfLifeMs: 38 });
+  const twoA = navisOrbit.stepSmoothZoomGlide({ ...start, ...goal, dtMs: 16, halfLifeMs: 38 });
+  const twoB = navisOrbit.stepSmoothZoomGlide({ cameraPos: twoA.cameraPos, target: twoA.target, ...goal, dtMs: 16, halfLifeMs: 38 });
+  assert.ok(!one32.done && one32.cameraPos.z < 20 && one32.cameraPos.z > 10);
+  assert.ok(Math.abs(one32.cameraPos.z - twoB.cameraPos.z) < 1e-9);
+  assert.ok(Math.abs(one32.target.z - twoB.target.z) < 1e-9);
+
+  // dtMs = 0 leaves position unchanged and does not crash; huge dtMs clamps cleanly.
+  const zero = navisOrbit.stepSmoothZoomGlide({ ...start, ...goal, dtMs: 0, halfLifeMs: 38 });
+  assert.deepEqual(zero.cameraPos, start.cameraPos);
+  assert.equal(zero.done, false);
+
+  // Near the goal within snapEpsilon, stepSmoothZoomGlide snaps exactly and finishes.
+  const nearDone = navisOrbit.stepSmoothZoomGlide({
+    cameraPos: v3(0, 0, 10.0005),
+    target: v3(0, 0, -1.9996),
+    ...goal,
+    dtMs: 16,
+    halfLifeMs: 38,
+    snapEpsilon: 1e-3,
+  });
+  assert.equal(nearDone.done, true);
+  assert.deepEqual(nearDone.cameraPos, goal.goalCameraPos);
+  assert.deepEqual(nearDone.target, goal.goalTarget);
 });
 
 test("navis pivot: the point under the cursor beats an off-screen selection", () => {

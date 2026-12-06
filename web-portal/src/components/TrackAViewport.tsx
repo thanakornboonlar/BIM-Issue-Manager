@@ -97,6 +97,7 @@ import {
   isNdcInView,
   orbitAroundOffAxisPivot,
   selectOrbitPivot,
+  stepSmoothZoomGlide,
   type Vec3 as NavVec3,
 } from "@/lib/navis-orbit-math";
 
@@ -435,11 +436,17 @@ export default function TrackAViewport({
     startTime: number;
     durationMs: number;
   } | null>(null);
+  const wheelZoomGoalRef = useRef<{
+    cameraPos: THREE.Vector3;
+    target: THREE.Vector3;
+    lastFrameMs: number;
+  } | null>(null);
 
   const animateToDirection = useCallback((dir: Vec3) => {
     const cam = cameraRef.current;
     const ctrl = controlsRef.current;
     if (!cam || !ctrl) return;
+    wheelZoomGoalRef.current = null;
 
     const unit = normalizeDir(dir);
     const curOffset = cam.position.clone().sub(ctrl.target);
@@ -468,6 +475,7 @@ export default function TrackAViewport({
       if (!cam || !ctrl) return;
 
       cameraAnimRef.current = null;
+      wheelZoomGoalRef.current = null;
       const offset = cam.position.clone().sub(ctrl.target);
       const sph = new THREE.Spherical().setFromVector3(offset);
       sph.theta -= dx * 0.012;
@@ -763,6 +771,76 @@ export default function TrackAViewport({
     return hits.length > 0 ? hits[0] : null;
   }, []);
 
+  // Sub-millisecond AABB depth estimate for wheel zoom (avoids brute-force CPU triangle raycasts on large IFCs).
+  const estimateSurfaceDepthAtClient = useCallback((clientX: number, clientY: number): number | null => {
+    const renderer = rendererRef.current;
+    const cam = cameraRef.current;
+    const modelsRoot = modelsRootRef.current;
+    if (!renderer || !cam || !modelsRoot) return null;
+
+    const rect = renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+      -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+    );
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(ndc, cam);
+    const worldRay = raycaster.ray;
+    const planes = clipPlanesRef.current;
+
+    const isObjectVisibleInTree = (obj: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (!cur.visible) return false;
+        if (cur === modelsRoot) break;
+        cur = cur.parent;
+      }
+      return true;
+    };
+
+    const invMat = new THREE.Matrix4();
+    const localRay = new THREE.Ray();
+    const elemBox = new THREE.Box3();
+    const hitLocal = new THREE.Vector3();
+    const hitWorld = new THREE.Vector3();
+    let bestDist = Infinity;
+
+    modelsRoot.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !isObjectVisibleInTree(obj)) return;
+      if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+      const geomBox = obj.geometry.boundingBox;
+      if (!geomBox) return;
+
+      invMat.copy(obj.matrixWorld).invert();
+      localRay.copy(worldRay).applyMatrix4(invMat);
+      if (!localRay.intersectsBox(geomBox)) return;
+
+      const ud = obj.userData as { isBatched?: boolean; elementRanges?: BatchedElementRange[] };
+      if (ud.isBatched && Array.isArray(ud.elementRanges) && ud.elementRanges.length > 0) {
+        for (const r of ud.elementRanges) {
+          elemBox.min.set(r.boundsMin.x, r.boundsMin.y, r.boundsMin.z);
+          elemBox.max.set(r.boundsMax.x, r.boundsMax.y, r.boundsMax.z);
+          if (!localRay.intersectBox(elemBox, hitLocal)) continue;
+          hitWorld.copy(hitLocal).applyMatrix4(obj.matrixWorld);
+          if (!isPointInsideClipPlanes(hitWorld, planes)) continue;
+          const d = cam.position.distanceTo(hitWorld);
+          if (d > 0 && d < bestDist) bestDist = d;
+        }
+        return;
+      }
+
+      if (localRay.intersectBox(geomBox, hitLocal)) {
+        hitWorld.copy(hitLocal).applyMatrix4(obj.matrixWorld);
+        if (isPointInsideClipPlanes(hitWorld, planes)) {
+          const d = cam.position.distanceTo(hitWorld);
+          if (d > 0 && d < bestDist) bestDist = d;
+        }
+      }
+    });
+
+    return bestDist < Infinity ? bestDist : null;
+  }, []);
+
   const toScenePoint = useCallback(
     (bimPt: { x: number; y: number; z: number }, offset: OriginOffset) => {
       const p = bimMetersToThree(bimPt, offset);
@@ -866,6 +944,7 @@ export default function TrackAViewport({
     const ctrl = controlsRef.current;
     const modelsRoot = modelsRootRef.current;
     if (!cam || !ctrl || !modelsRoot) return;
+    wheelZoomGoalRef.current = null;
     frameCameraToRoot(modelsRoot, cam, ctrl);
   }, [frameCameraToRoot]);
 
@@ -1079,6 +1158,7 @@ export default function TrackAViewport({
         pivot: new THREE.Vector3(choice.point.x, choice.point.y, choice.point.z),
       };
       cameraAnimRef.current = null;
+      wheelZoomGoalRef.current = null;
       try {
         dom.setPointerCapture(e.pointerId);
       } catch {
@@ -1129,7 +1209,7 @@ export default function TrackAViewport({
     const onOrbitBlur = () => endPivotOrbit();
 
     const onPointerDownCapture = (e: PointerEvent) => {
-      setContextMenu(null);
+      setContextMenu((prev) => (prev ? null : prev));
       if (cameraAnimRef.current) {
         cameraAnimRef.current = null;
       }
@@ -1139,10 +1219,12 @@ export default function TrackAViewport({
         const nav = navInteractionRef.current;
         // Orbit mode: left-drag orbits around the surface under the cursor (Navigation Bar parity).
         if (nav.navMode === "orbit" && !nav.placing && !nav.measureOn) beginPivotOrbit(e);
+        else if (nav.navMode === "pan" && !nav.placing && !nav.measureOn) wheelZoomGoalRef.current = null;
         return;
       }
 
       if (e.button === 1) {
+        wheelZoomGoalRef.current = null;
         e.preventDefault();
         const now = performance.now();
         if (now - lastMiddleDownRef.current < 320) {
@@ -1160,6 +1242,7 @@ export default function TrackAViewport({
       }
 
       if (e.button === 2) {
+        wheelZoomGoalRef.current = null;
         rightDownPosRef.current = { x: e.clientX, y: e.clientY };
         // Shift + Right = constrained orbit; plain Right stays pan / context menu.
         if (e.shiftKey) beginPivotOrbit(e);
@@ -1172,12 +1255,12 @@ export default function TrackAViewport({
     const onAuxClick = (e: MouseEvent) => {
       if (e.button === 1) e.preventDefault();
     };
-    // Depth-aware cursor dolly: replaces OrbitControls.zoomToCursor, which stalls near its target.
+    // Depth-aware cursor dolly: uses fast AABB depth + 60fps RAF glide so scroll zoom never stalls or hitches.
     const wheelRay = new THREE.Raycaster();
     const wheelNdc = new THREE.Vector2();
     let wheelDepthCache: { x: number; y: number; at: number; hitDistance: number | null } | null = null;
     const onWheelDolly = (e: WheelEvent) => {
-      setContextMenu(null);
+      setContextMenu((prev) => (prev ? null : prev));
       cameraAnimRef.current = null;
       if (!controls.enabled) return;
       e.preventDefault();
@@ -1190,23 +1273,31 @@ export default function TrackAViewport({
       wheelRay.setFromCamera(wheelNdc, camera);
       const now = performance.now();
       const cache = wheelDepthCache;
-      // Reuse the last depth for a fast notch burst at the same cursor spot (one raycast per gesture).
+      // Reuse the cached AABB depth across a quick scroll burst at the same cursor neighborhood.
       const hitDistance =
-        cache && now - cache.at < 90 && Math.hypot(e.clientX - cache.x, e.clientY - cache.y) < 4
+        cache && now - cache.at < 400 && Math.hypot(e.clientX - cache.x, e.clientY - cache.y) < 14
           ? cache.hitDistance
-          : raycastSurfaceAtClient(e.clientX, e.clientY)?.distance ?? null;
+          : estimateSurfaceDepthAtClient(e.clientX, e.clientY);
       const scaleByMode = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? Math.max(1, dom.clientHeight) : 1;
+      const existingGoal = wheelZoomGoalRef.current;
       const next = computeDepthAwareDolly({
-        cameraPos: toNavVec(camera.position),
-        target: toNavVec(controls.target),
+        cameraPos: toNavVec(existingGoal ? existingGoal.cameraPos : camera.position),
+        target: toNavVec(existingGoal ? existingGoal.target : controls.target),
         cursorRayDir: toNavVec(wheelRay.ray.direction),
         hitDistance,
         wheelDelta: e.deltaY * scaleByMode,
         minTargetDist: NAV_MIN_TARGET_DIST,
       });
-      camera.position.set(next.cameraPos.x, next.cameraPos.y, next.cameraPos.z);
-      controls.target.set(next.target.x, next.target.y, next.target.z);
-      controls.update();
+      if (existingGoal) {
+        existingGoal.cameraPos.set(next.cameraPos.x, next.cameraPos.y, next.cameraPos.z);
+        existingGoal.target.set(next.target.x, next.target.y, next.target.z);
+      } else {
+        wheelZoomGoalRef.current = {
+          cameraPos: new THREE.Vector3(next.cameraPos.x, next.cameraPos.y, next.cameraPos.z),
+          target: new THREE.Vector3(next.target.x, next.target.y, next.target.z),
+          lastFrameMs: now,
+        };
+      }
       needsRenderRef.current = true;
       wheelDepthCache = {
         x: e.clientX,
@@ -1428,6 +1519,7 @@ export default function TrackAViewport({
       let walked = false;
       if (keys.size > 0) {
         cameraAnimRef.current = null;
+        wheelZoomGoalRef.current = null;
         const speed = 0.16;
         camera.getWorldDirection(walkForward);
         walkForward.y = 0;
@@ -1453,8 +1545,30 @@ export default function TrackAViewport({
         }
       }
 
+      let zoomGlideActive = false;
+      const zoomGoal = wheelZoomGoalRef.current;
+      if (zoomGoal) {
+        zoomGlideActive = true;
+        const now = performance.now();
+        const dtMs = now - zoomGoal.lastFrameMs;
+        zoomGoal.lastFrameMs = now;
+        const step = stepSmoothZoomGlide({
+          cameraPos: toNavVec(camera.position),
+          target: toNavVec(controls.target),
+          goalCameraPos: toNavVec(zoomGoal.cameraPos),
+          goalTarget: toNavVec(zoomGoal.target),
+          dtMs,
+          halfLifeMs: 38,
+        });
+        camera.position.set(step.cameraPos.x, step.cameraPos.y, step.cameraPos.z);
+        controls.target.set(step.target.x, step.target.y, step.target.z);
+        if (step.done) {
+          wheelZoomGoalRef.current = null;
+        }
+      }
+
       const ctrlMoved = controls.update();
-      if (!needsRenderRef.current && !animActive && !walked && !ctrlMoved) {
+      if (!needsRenderRef.current && !animActive && !walked && !zoomGlideActive && !ctrlMoved) {
         return;
       }
       needsRenderRef.current = false;
@@ -1498,6 +1612,7 @@ export default function TrackAViewport({
       sceneAnchorRef.current = { x: 0, y: 0, z: 0 };
       cancelAnimationFrame(animRef.current);
       animRef.current = 0;
+      wheelZoomGoalRef.current = null;
       resumeViewportRef.current = null;
       resizeObserver.disconnect();
       controls.removeEventListener("change", markDirty);
@@ -1546,7 +1661,7 @@ export default function TrackAViewport({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [projectPinsToScreen, raycastSurfaceAtClient, handleZoomExtents, selectHitObject]);
+  }, [projectPinsToScreen, raycastSurfaceAtClient, estimateSurfaceDepthAtClient, handleZoomExtents, selectHitObject]);
 
   useEffect(() => {
     viewportActiveRef.current = isActive;
@@ -2189,6 +2304,7 @@ export default function TrackAViewport({
     const cam = cameraRef.current;
     const ctrl = controlsRef.current;
     if (!cam || !ctrl) return;
+    wheelZoomGoalRef.current = null;
     ctrl.target.copy(target);
     cam.position.copy(target).add(offset);
     ctrl.update();
@@ -2286,6 +2402,7 @@ export default function TrackAViewport({
     const eye = toLocal(pose.eye);
     const target = toLocal(pose.target);
     cameraAnimRef.current = null;
+    wheelZoomGoalRef.current = null;
     const damping = ctrl.enableDamping;
     ctrl.enableDamping = false;
     ctrl.update();

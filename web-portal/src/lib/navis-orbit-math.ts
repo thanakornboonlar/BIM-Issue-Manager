@@ -141,7 +141,7 @@ export interface DepthAwareDollyInput {
   wheelDelta: number;
   /** Closest the orbit target may sit in front of the camera (scene units); also the minimum zoom depth. */
   minTargetDist: number;
-  /** Fraction-per-pixel sensitivity (default 0.0015 ≈ 14 % of the depth per 100 px notch). */
+  /** Fraction-per-pixel sensitivity (default 0.0028 ≈ 24.4 % of the depth per 100 px notch). */
   sensitivity?: number;
 }
 
@@ -175,7 +175,7 @@ export function computeDepthAwareDolly(input: DepthAwareDollyInput): DepthAwareD
   const hit = input.hitDistance;
   const rawDepth = hit != null && Number.isFinite(hit) && hit > 0 ? hit : length(sub(target, cameraPos));
   const depth = Math.max(minDepth, rawDepth);
-  const sensitivity = input.sensitivity ?? 0.0015;
+  const sensitivity = input.sensitivity ?? 0.0028;
   const step = Math.min(0.85, 1 - Math.exp(-Math.abs(wheelDelta) * sensitivity));
   // Zoom out by step/(1-step) so one notch in then out returns to the same place.
   const moveDistance = wheelDelta < 0 ? depth * step : -depth * (step / (1 - step));
@@ -227,4 +227,56 @@ export function dragToOrbitAngles(dx: number, dy: number, viewportHeight: number
     deltaAzimuth: (-2 * Math.PI * dx * speed) / h,
     deltaElevation: (2 * Math.PI * dy * speed) / h,
   };
+}
+
+export interface SmoothZoomGlideInput {
+  cameraPos: Vec3;
+  target: Vec3;
+  goalCameraPos: Vec3;
+  goalTarget: Vec3;
+  dtMs: number;
+  halfLifeMs?: number;
+  snapEpsilon?: number;
+}
+
+export interface SmoothZoomGlideResult {
+  cameraPos: Vec3;
+  target: Vec3;
+  done: boolean;
+}
+
+/**
+ * Exponential decay glide toward a wheel-zoom goal so rapid or stepped scroll notches feel fluid
+ * at 60+ fps without adding inertia to mouse orbit or pan.
+ */
+export function stepSmoothZoomGlide(input: SmoothZoomGlideInput): SmoothZoomGlideResult {
+  const { cameraPos, target, goalCameraPos, goalTarget } = input;
+  const clampedDt = Math.max(0, Math.min(100, Number.isFinite(input.dtMs) ? input.dtMs : 0));
+  const halfLife = Math.max(1, Number.isFinite(input.halfLifeMs) ? input.halfLifeMs! : 38);
+  const snapEpsilon = Math.max(EPS, Number.isFinite(input.snapEpsilon) ? input.snapEpsilon! : 1e-3);
+
+  if (
+    !isFiniteVec(cameraPos) ||
+    !isFiniteVec(target) ||
+    !isFiniteVec(goalCameraPos) ||
+    !isFiniteVec(goalTarget)
+  ) {
+    return { cameraPos: copy(cameraPos), target: copy(target), done: true };
+  }
+
+  const alpha = clampedDt <= 0 ? 0 : 1 - Math.pow(0.5, clampedDt / halfLife);
+  if (alpha >= 0.999) {
+    return { cameraPos: copy(goalCameraPos), target: copy(goalTarget), done: true };
+  }
+
+  const nextCam = add(cameraPos, scale(sub(goalCameraPos, cameraPos), alpha));
+  const nextTarget = add(target, scale(sub(goalTarget, target), alpha));
+  const remCam = length(sub(goalCameraPos, nextCam));
+  const remTarget = length(sub(goalTarget, nextTarget));
+
+  if (remCam <= snapEpsilon && remTarget <= snapEpsilon) {
+    return { cameraPos: copy(goalCameraPos), target: copy(goalTarget), done: true };
+  }
+
+  return { cameraPos: nextCam, target: nextTarget, done: false };
 }
