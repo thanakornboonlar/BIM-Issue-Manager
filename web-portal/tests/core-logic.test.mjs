@@ -7789,6 +7789,19 @@ test("R14 round-trips typed element references and only matches IDs in the appro
   assert.equal(dedup.issueRefMatchesIfcElement(ifc, { expressId: 42, globalId: "Different" }, names[0], names), false);
   assert.equal(dedup.issueRefMatchesIfcElement(ifc, { expressId: 43, globalId: "Ifc42" }, names[0], names), true);
   assert.equal(dedup.issueRefMatchesIfcElement(ifc, { expressId: 42, globalId: "Ifc42" }, names[1], names), false);
+
+  // Renamed NWC vs IFC fallback for Revit refs (e.g. SN-FP NWC vs SN IFC) + Name ":<id>" suffix fallback,
+  // while exact-stem models stay scoped and ifcExpress refs never cross-match another model.
+  const towerModels = ["ITG-T5C-EE-ALL-V26", "ITG-T5C-SN-ALL-V26", "ITG-T5C-AR-ALL-V26", "ITG-T5C-ST-ALL-V26"];
+  const snFpRef = { role: "SideB", model: "ITG_T5C_SN-FP_ALL_V26.nwc", elementId: 1684603, idKind: "revit" };
+  const stRef = { role: "SideA", model: "ITG_T5C_ST_ALL_V26.nwc", elementId: 9931331, idKind: "revit" };
+  const ifcMissingModelRef = { role: "SideA", model: "UNLOADED-MODEL.ifc", elementId: 77, idKind: "ifcExpress" };
+  assert.equal(dedup.issueRefMatchesIfcElement(snFpRef, { expressId: 12, revitElementId: "1684603" }, "ITG-T5C-SN-ALL-V26", towerModels), true);
+  assert.equal(dedup.issueRefMatchesIfcElement(snFpRef, { expressId: 12, name: "Pipe Types:Standard:1684603" }, "ITG-T5C-SN-ALL-V26", towerModels), true);
+  assert.equal(dedup.issueRefMatchesIfcElement(snFpRef, { expressId: 1684603 }, "ITG-T5C-SN-ALL-V26", towerModels), false);
+  assert.equal(dedup.issueRefMatchesIfcElement(stRef, { expressId: 5, revitElementId: "9931331" }, "ITG-T5C-ST-ALL-V26", towerModels), true);
+  assert.equal(dedup.issueRefMatchesIfcElement(stRef, { expressId: 5, revitElementId: "9931331" }, "ITG-T5C-SN-ALL-V26", towerModels), false);
+  assert.equal(dedup.issueRefMatchesIfcElement(ifcMissingModelRef, { expressId: 77 }, "ITG-T5C-ST-ALL-V26", towerModels), false);
 });
 
 test("R6 falls back to the building origin and aligns independently calibrated models", () => {

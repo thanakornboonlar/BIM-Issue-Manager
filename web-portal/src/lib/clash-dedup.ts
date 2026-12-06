@@ -75,18 +75,21 @@ export function clashModelMatches(
 }
 export function issueRefMatchesIfcElement(
   ref: Pick<IssueElementRef, "elementId" | "model" | "idKind" | "ifcGlobalId">,
-  entry: { expressId?: number; revitElementId?: string; globalId?: string },
+  entry: { expressId?: number; revitElementId?: string; globalId?: string; name?: string },
   modelName: string,
   loadedNames: string[],
 ): boolean {
   const isIfc = ref.idKind === "ifcExpress";
-  const modelCandidates = ref.model ? [...loadedNames, ref.model] : loadedNames;
+  const modelCandidates = isIfc && ref.model ? [...loadedNames, ref.model] : loadedNames;
   if (!clashModelMatches(ref.model, modelName, modelCandidates)) return false;
   if (isIfc) {
     if (ref.ifcGlobalId && entry.globalId) return ref.ifcGlobalId === entry.globalId;
     return entry.expressId === ref.elementId;
   }
-  return entry.revitElementId?.trim() === String(ref.elementId);
+  const targetId = String(ref.elementId);
+  if (entry.revitElementId?.trim() === targetId) return true;
+  const nameId = entry.name ? /:(\d+)$/.exec(entry.name.trim())?.[1] : undefined;
+  return nameId === targetId;
 }
 
 function modelKey(model: string) {

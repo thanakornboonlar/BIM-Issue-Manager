@@ -90,7 +90,7 @@ import type {
   RoomModel,
 } from "@/lib/types";
 
-import { issueRefMatchesIfcElement, clashModelMatches } from "@/lib/clash-dedup";
+import { issueRefMatchesIfcElement, clashModelMatches, normalizeModelKey } from "@/lib/clash-dedup";
 import type { ClashHighlight, ClashViewportApi } from "@/lib/clash-workspace";
 import { newSpatialIssue } from "@/lib/clash-workspace";
 import { clashViewpoint, spatialLocation, type ClashBatch } from "@/lib/clash-geometry";
@@ -371,6 +371,7 @@ export default function TrackAViewport({
   const [show3dGrids, setShow3dGrids] = useState(true);
   const [sceneReady, setSceneReady] = useState(false);
   const [sceneAnchorVersion, setSceneAnchorVersion] = useState(0);
+  const [modelsMountedVersion, setModelsMountedVersion] = useState(0);
   const [ifcError, setIfcError] = useState("");
   const restoredModelIdsRef = useRef<Set<string>>(new Set());
   const failedModelIdsRef = useRef<Set<string>>(new Set());
@@ -1803,22 +1804,29 @@ export default function TrackAViewport({
     const renderer = rendererRef.current;
     if (!modelsRoot || !scene || !renderer) return;
 
+    const modelVis = new Map(federatedModels.map((m) => [m.id, m.visible]));
     for (const group of modelsRoot.children) {
       if (group instanceof THREE.Group) {
+        if (modelVis.has(group.name)) {
+          group.visible = modelVis.get(group.name) !== false;
+        }
         alignModelOrigin(group, federatedModels.find(model => model.id === group.name), originOffset, sceneAnchorRef.current);
       }
     }
-    const modelVis = new Map(federatedModels.map((m) => [m.id, m.visible]));
     const hiddenSet = new Set(hiddenElementKeys);
     const refs = selectedIssue?.elementRefs ?? [];
     const modelNames = new Map(federatedModels.map(model => [model.id, model.name]));
     const allLoadedModelNames = Array.from(modelNames.values());
     const hasExplicitSideB = refs.some(ref => classifyElementRefSide(ref.role) === "sideB");
-    const leadModel = refs.find(ref => ref.model)?.model;
-    const matchesRef = (entry: { expressId?: number; revitElementId?: string; globalId?: string }, modelId?: string) =>
+    const leadModelKey = normalizeModelKey(refs.find(ref => ref.model)?.model);
+    const matchesRef = (entry: { expressId?: number; revitElementId?: string; globalId?: string; name?: string }, modelId?: string) =>
       refs.find(ref => issueRefMatchesIfcElement(ref, entry, modelNames.get(modelId ?? "") ?? "", allLoadedModelNames));
-    const sideForRef = (ref: typeof refs[number]) =>
-      !hasExplicitSideB && leadModel && ref.model && ref.model !== leadModel ? "sideB" : classifyElementRefSide(ref.role);
+    const sideForRef = (ref: typeof refs[number]) => {
+      const refModelKey = normalizeModelKey(ref.model);
+      return !hasExplicitSideB && leadModelKey && refModelKey && refModelKey !== leadModelKey
+        ? "sideB"
+        : classifyElementRefSide(ref.role);
+    };
 
     // Build Section Box 6 Planes if active
     let activePlanes: THREE.Plane[] = [];
@@ -2207,6 +2215,7 @@ export default function TrackAViewport({
     activeRoomCutId,
     selectedRoom,
     sceneAnchorVersion,
+    modelsMountedVersion,
     toScenePoint,
     computeRobustBounds,
     requestRender,
@@ -2803,6 +2812,7 @@ export default function TrackAViewport({
     alignModelOrigin(modelGroup, federatedModelsRef.current.find(model => model.id === modelId), originRef.current, anc);
     restoredModelIdsRef.current.add(modelId);
     failedModelIdsRef.current.delete(modelId);
+    setModelsMountedVersion((v) => v + 1);
 
     // Cache IFC payload in IndexedDB keyed by fileHash for instant repeat visits
     if (!options?.skipCacheWrite) {
@@ -2888,6 +2898,7 @@ export default function TrackAViewport({
             restoredModelIdsRef.current.delete(child.name);
             failedModelIdsRef.current.delete(child.name);
             setFailedModelIds(Array.from(failedModelIdsRef.current));
+            setModelsMountedVersion((v) => v + 1);
             requestRender();
           }
         }
