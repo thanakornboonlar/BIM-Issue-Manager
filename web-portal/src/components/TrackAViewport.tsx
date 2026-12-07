@@ -34,6 +34,7 @@ import {
   Database,
   Eye,
   EyeOff,
+  Globe,
   Grid3x3,
   Hand,
   Layers,
@@ -107,17 +108,19 @@ import { clashViewpoint, spatialLocation, type ClashBatch } from "@/lib/clash-ge
 import type { Point } from "@/lib/clash-xml-parser";
 import { ClashButton } from "./ClashControls";
 import {
+  computeCursorDepthPan,
   computeDepthAwareDolly,
   dragToOrbitAngles,
   isNdcInView,
   orbitAroundOffAxisPivot,
+  orbitFreeAroundOffAxisPivot,
   selectOrbitPivot,
   stepSmoothZoomGlide,
   type Vec3 as NavVec3,
 } from "@/lib/navis-orbit-math";
 
 /** Navisworks Navigation Bar modes for the left mouse button. */
-type NavMode = "select" | "orbit" | "pan";
+type NavMode = "select" | "orbit" | "freeOrbit" | "pan";
 /** Closest the orbit target may sit ahead of the camera (m); also the minimum wheel-zoom depth. */
 const NAV_MIN_TARGET_DIST = 0.6;
 const toNavVec = (v: { x: number; y: number; z: number }): NavVec3 => ({ x: v.x, y: v.y, z: v.z });
@@ -457,6 +460,33 @@ export default function TrackAViewport({
   const rightDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const selectedMeshCenterRef = useRef<THREE.Vector3 | null>(null);
   const pivotMarkerRef = useRef<THREE.Mesh | null>(null);
+  const pinnedPivotRef = useRef<THREE.Vector3 | null>(null);
+  const [hasPinnedPivot, setHasPinnedPivot] = useState(false);
+  const freeOrbitTiltedRef = useRef(false);
+  const syncCameraUpUpright = useCallback((cam: THREE.PerspectiveCamera | null, ctrl: OrbitControls | null) => {
+    freeOrbitTiltedRef.current = false;
+    if (!cam) return;
+    cam.up.set(0, 1, 0);
+    if (ctrl) {
+      const frame = ctrl as OrbitControls & { _quat?: THREE.Quaternion; _quatInverse?: THREE.Quaternion };
+      frame._quat?.set(0, 0, 0, 1);
+      frame._quatInverse?.set(0, 0, 0, 1);
+      ctrl.update();
+    }
+  }, []);
+  const clearPinnedPivot = useCallback(() => {
+    pinnedPivotRef.current = null;
+    setHasPinnedPivot(false);
+    if (pivotMarkerRef.current) {
+      (pivotMarkerRef.current.material as THREE.MeshBasicMaterial).color.setHex(0xea580c);
+      pivotMarkerRef.current.visible = false;
+      needsRenderRef.current = true;
+    }
+  }, []);
+  const clearPinnedPivotRef = useRef(clearPinnedPivot);
+  clearPinnedPivotRef.current = clearPinnedPivot;
+  const syncCameraUpUprightRef = useRef(syncCameraUpUpright);
+  syncCameraUpUprightRef.current = syncCameraUpUpright;
   /** Live interaction flags read by the once-initialized pointer handlers. */
   const navInteractionRef = useRef<{ navMode: NavMode; placing: boolean; measureOn: boolean }>({
     navMode: "select",
@@ -485,6 +515,7 @@ export default function TrackAViewport({
     const ctrl = controlsRef.current;
     if (!cam || !ctrl) return;
     wheelZoomGoalRef.current = null;
+    syncCameraUpUpright(cam, ctrl);
 
     const unit = normalizeDir(dir);
     const curOffset = cam.position.clone().sub(ctrl.target);
@@ -514,6 +545,7 @@ export default function TrackAViewport({
 
       cameraAnimRef.current = null;
       wheelZoomGoalRef.current = null;
+      syncCameraUpUpright(cam, ctrl);
       const offset = cam.position.clone().sub(ctrl.target);
       const sph = new THREE.Spherical().setFromVector3(offset);
       sph.theta -= dx * 0.012;
@@ -738,7 +770,9 @@ export default function TrackAViewport({
     setPickedElement(null);
     selectedMeshCenterRef.current = null;
     setContextMenu(null);
-  }, [resetSectionBoxOffsetsState]);
+    clearPinnedPivot();
+    syncCameraUpUpright(cameraRef.current, controlsRef.current);
+  }, [clearPinnedPivot, resetSectionBoxOffsetsState, syncCameraUpUpright]);
 
   const handleStepSectionBoxFace = useCallback(
     (face: SectionBoxFace, deltaOutward: number) => {
@@ -989,8 +1023,10 @@ export default function TrackAViewport({
     const modelsRoot = modelsRootRef.current;
     if (!cam || !ctrl || !modelsRoot) return;
     wheelZoomGoalRef.current = null;
+    clearPinnedPivot();
+    syncCameraUpUpright(cam, ctrl);
     frameCameraToRoot(modelsRoot, cam, ctrl);
-  }, [frameCameraToRoot]);
+  }, [clearPinnedPivot, frameCameraToRoot, syncCameraUpUpright]);
 
   const projectSectionHandlesToScreen = useCallback(() => {
     const cam = cameraRef.current;
@@ -1145,8 +1181,8 @@ export default function TrackAViewport({
     controls.maxPolarAngle = Math.PI - 0.05;
     controls.mouseButtons = {
       LEFT: null,
-      MIDDLE: THREE.MOUSE.PAN,
-      RIGHT: THREE.MOUSE.PAN,
+      MIDDLE: null,
+      RIGHT: null,
     };
     controls.target.set(11, 2.0, -8);
     controls.update();
@@ -1159,26 +1195,46 @@ export default function TrackAViewport({
 
     const dom = renderer.domElement;
 
-    const showPivotAt = (pt: THREE.Vector3) => {
+    const showPivotAt = (pt: THREE.Vector3, pinned = false) => {
       if (!pivotMarkerRef.current) return;
       pivotMarkerRef.current.position.copy(pt);
+      (pivotMarkerRef.current.material as THREE.MeshBasicMaterial).color.setHex(
+        pinned ? 0x10b981 : 0xea580c
+      );
       pivotMarkerRef.current.visible = true;
       needsRenderRef.current = true;
     };
 
     const hidePivot = () => {
-      if (pivotMarkerRef.current) {
+      if (!pivotMarkerRef.current) return;
+      if (pinnedPivotRef.current) {
+        pivotMarkerRef.current.position.copy(pinnedPivotRef.current);
+        (pivotMarkerRef.current.material as THREE.MeshBasicMaterial).color.setHex(0x10b981);
+        pivotMarkerRef.current.visible = true;
+      } else {
         pivotMarkerRef.current.visible = false;
-        needsRenderRef.current = true;
       }
+      needsRenderRef.current = true;
     };
 
-    // True off-axis pivot orbit (Navisworks): camera + target rotate rigidly around the pivot, so
-    // starting a drag never re-aims the camera. OrbitControls never sees these gestures.
-    let orbitDrag: { pointerId: number; lastX: number; lastY: number; pivot: THREE.Vector3 } | null = null;
+    // True off-axis pivot orbit + 1:1 cursor-depth pan (Navisworks parity).
+    let orbitDrag: { pointerId: number; lastX: number; lastY: number; pivot: THREE.Vector3; free: boolean } | null = null;
+    let panDrag: {
+      pointerId: number;
+      startX: number;
+      startY: number;
+      lastX: number;
+      lastY: number;
+      depth: number;
+      active: boolean;
+    } | null = null;
+    const activeTouchIds = new Set<number>();
 
-    const beginPivotOrbit = (e: PointerEvent) => {
+    const beginPivotOrbit = (e: PointerEvent, free: boolean) => {
       if (!controls.enabled) return false;
+      if (!free && freeOrbitTiltedRef.current) {
+        syncCameraUpUprightRef.current(camera, controls);
+      }
       const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
       const selected = selectedMeshCenterRef.current;
       const selectedInView = selected ? isNdcInView(toNavVec(selected.clone().project(camera))) : false;
@@ -1189,6 +1245,8 @@ export default function TrackAViewport({
         centerHit = c ? toNavVec(c.point) : null;
       }
       const choice = selectOrbitPivot({
+        pinnedPivot: pinnedPivotRef.current ? toNavVec(pinnedPivotRef.current) : null,
+        preferSelectionOverCursor: true,
         cursorHit: hit ? toNavVec(hit.point) : null,
         selectedCenter: selected ? toNavVec(selected) : null,
         isSelectedInView: selectedInView,
@@ -1200,7 +1258,9 @@ export default function TrackAViewport({
         lastX: e.clientX,
         lastY: e.clientY,
         pivot: new THREE.Vector3(choice.point.x, choice.point.y, choice.point.z),
+        free,
       };
+      panDrag = null;
       cameraAnimRef.current = null;
       wheelZoomGoalRef.current = null;
       try {
@@ -1208,38 +1268,151 @@ export default function TrackAViewport({
       } catch {
         /* Synthetic events cannot be captured. */
       }
-      showPivotAt(orbitDrag.pivot);
+      showPivotAt(orbitDrag.pivot, choice.source === "pinned");
       e.preventDefault();
       e.stopImmediatePropagation();
       return true;
     };
 
+    const beginCursorPan = (e: PointerEvent, immediate: boolean) => {
+      if (!controls.enabled) return false;
+      const est = estimateSurfaceDepthAtClient(e.clientX, e.clientY);
+      const fallbackDepth = camera.position.distanceTo(controls.target);
+      const depth = Math.max(
+        NAV_MIN_TARGET_DIST,
+        est != null && Number.isFinite(est) && est > 0 ? est : fallbackDepth
+      );
+      panDrag = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        depth,
+        active: immediate,
+      };
+      orbitDrag = null;
+      cameraAnimRef.current = null;
+      wheelZoomGoalRef.current = null;
+      if (immediate) {
+        try {
+          dom.setPointerCapture(e.pointerId);
+        } catch {
+          /* Synthetic events cannot be captured. */
+        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      return true;
+    };
+
+    const endCursorPan = (e?: PointerEvent) => {
+      const drag = panDrag;
+      if (!drag || (e && e.pointerId !== drag.pointerId)) return;
+      panDrag = null;
+      try {
+        dom.releasePointerCapture(drag.pointerId);
+      } catch {
+        /* Already released. */
+      }
+    };
+
     const onOrbitPointerMove = (e: PointerEvent) => {
       const drag = orbitDrag;
-      if (!drag || e.pointerId !== drag.pointerId) return;
+      if (drag && e.pointerId === drag.pointerId) {
+        e.stopImmediatePropagation();
+        const dx = e.clientX - drag.lastX;
+        const dy = e.clientY - drag.lastY;
+        drag.lastX = e.clientX;
+        drag.lastY = e.clientY;
+        if (!dx && !dy) return;
+        const { deltaAzimuth, deltaElevation } = dragToOrbitAngles(
+          dx,
+          dy,
+          dom.clientHeight,
+          1,
+          dom.clientWidth
+        );
+        if (drag.free) {
+          const next = orbitFreeAroundOffAxisPivot({
+            cameraPos: toNavVec(camera.position),
+            target: toNavVec(controls.target),
+            cameraUp: toNavVec(camera.up),
+            pivot: toNavVec(drag.pivot),
+            deltaAzimuth,
+            deltaElevation,
+          });
+          camera.position.set(next.cameraPos.x, next.cameraPos.y, next.cameraPos.z);
+          controls.target.set(next.target.x, next.target.y, next.target.z);
+          camera.up.set(next.cameraUp.x, next.cameraUp.y, next.cameraUp.z);
+          camera.lookAt(controls.target);
+          freeOrbitTiltedRef.current = true;
+        } else {
+          const next = orbitAroundOffAxisPivot({
+            cameraPos: toNavVec(camera.position),
+            target: toNavVec(controls.target),
+            pivot: toNavVec(drag.pivot),
+            deltaAzimuth,
+            deltaElevation,
+            minPolar: controls.minPolarAngle,
+            maxPolar: controls.maxPolarAngle,
+          });
+          camera.position.set(next.cameraPos.x, next.cameraPos.y, next.cameraPos.z);
+          controls.target.set(next.target.x, next.target.y, next.target.z);
+          camera.up.set(0, 1, 0);
+          freeOrbitTiltedRef.current = false;
+          controls.update();
+        }
+        needsRenderRef.current = true;
+        return;
+      }
+
+      const pan = panDrag;
+      if (!pan || e.pointerId !== pan.pointerId) return;
+      if (!pan.active) {
+        if (Math.hypot(e.clientX - pan.startX, e.clientY - pan.startY) <= 4) {
+          return;
+        }
+        pan.active = true;
+        pan.lastX = e.clientX;
+        pan.lastY = e.clientY;
+        try {
+          dom.setPointerCapture(e.pointerId);
+        } catch {
+          /* Synthetic events cannot be captured. */
+        }
+      }
       e.stopImmediatePropagation();
-      const dx = e.clientX - drag.lastX;
-      const dy = e.clientY - drag.lastY;
-      drag.lastX = e.clientX;
-      drag.lastY = e.clientY;
+      const dx = e.clientX - pan.lastX;
+      const dy = e.clientY - pan.lastY;
+      pan.lastX = e.clientX;
+      pan.lastY = e.clientY;
       if (!dx && !dy) return;
-      const { deltaAzimuth, deltaElevation } = dragToOrbitAngles(dx, dy, dom.clientHeight);
-      const next = orbitAroundOffAxisPivot({
+      const next = computeCursorDepthPan({
         cameraPos: toNavVec(camera.position),
         target: toNavVec(controls.target),
-        pivot: toNavVec(drag.pivot),
-        deltaAzimuth,
-        deltaElevation,
-        minPolar: controls.minPolarAngle,
-        maxPolar: controls.maxPolarAngle,
+        cameraUp: toNavVec(camera.up),
+        dx,
+        dy,
+        viewportHeight: dom.clientHeight,
+        fovDeg: camera.fov,
+        panDepth: pan.depth,
       });
       camera.position.set(next.cameraPos.x, next.cameraPos.y, next.cameraPos.z);
       controls.target.set(next.target.x, next.target.y, next.target.z);
-      controls.update();
+      if (freeOrbitTiltedRef.current) {
+        camera.lookAt(controls.target);
+      } else {
+        controls.update();
+      }
       needsRenderRef.current = true;
     };
 
     const endPivotOrbit = (e?: PointerEvent) => {
+      if (e?.pointerType === "touch") {
+        activeTouchIds.delete(e.pointerId);
+      }
+      endCursorPan(e);
       const drag = orbitDrag;
       if (!drag || (e && e.pointerId !== drag.pointerId)) return;
       orbitDrag = null;
@@ -1250,7 +1423,10 @@ export default function TrackAViewport({
       }
       hidePivot();
     };
-    const onOrbitBlur = () => endPivotOrbit();
+    const onOrbitBlur = () => {
+      activeTouchIds.clear();
+      endPivotOrbit();
+    };
 
     const onPointerDownCapture = (e: PointerEvent) => {
       setContextMenu((prev) => (prev ? null : prev));
@@ -1258,12 +1434,35 @@ export default function TrackAViewport({
         cameraAnimRef.current = null;
       }
 
+      if (e.pointerType === "touch") {
+        activeTouchIds.add(e.pointerId);
+        if (activeTouchIds.size > 1) {
+          endPivotOrbit();
+          return;
+        }
+      }
+
       if (e.button === 0) {
         leftDownPosRef.current = { x: e.clientX, y: e.clientY };
         const nav = navInteractionRef.current;
-        // Orbit mode: left-drag orbits around the surface under the cursor (Navigation Bar parity).
-        if (nav.navMode === "orbit" && !nav.placing && !nav.measureOn) beginPivotOrbit(e);
-        else if (nav.navMode === "pan" && !nav.placing && !nav.measureOn) wheelZoomGoalRef.current = null;
+        if (!nav.placing && !nav.measureOn) {
+          if (e.ctrlKey && (nav.navMode === "orbit" || nav.navMode === "freeOrbit")) {
+            const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
+            if (hit) {
+              pinnedPivotRef.current = hit.point.clone();
+              setHasPinnedPivot(true);
+              showPivotAt(hit.point, true);
+            } else {
+              clearPinnedPivotRef.current();
+            }
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+          }
+          if (nav.navMode === "orbit") beginPivotOrbit(e, false);
+          else if (nav.navMode === "freeOrbit") beginPivotOrbit(e, true);
+          else if (nav.navMode === "pan") beginCursorPan(e, true);
+        }
         return;
       }
 
@@ -1280,16 +1479,38 @@ export default function TrackAViewport({
         }
         lastMiddleDownRef.current = now;
 
-        // Shift + Middle = constrained orbit around the cursor pivot; plain Middle stays OrbitControls pan.
-        if (e.shiftKey) beginPivotOrbit(e);
+        // Ctrl + Middle-Click = Sticky Navisworks Pivot (click empty space to clear)
+        if (e.ctrlKey) {
+          const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
+          if (hit) {
+            pinnedPivotRef.current = hit.point.clone();
+            setHasPinnedPivot(true);
+            showPivotAt(hit.point, true);
+          } else {
+            clearPinnedPivotRef.current();
+          }
+          e.stopImmediatePropagation();
+          return;
+        }
+
+        // Shift + Middle = Orbit around pivot; plain Middle = 1:1 cursor-depth pan
+        if (e.shiftKey) {
+          beginPivotOrbit(e, navInteractionRef.current.navMode === "freeOrbit");
+        } else {
+          beginCursorPan(e, true);
+        }
         return;
       }
 
       if (e.button === 2) {
         wheelZoomGoalRef.current = null;
         rightDownPosRef.current = { x: e.clientX, y: e.clientY };
-        // Shift + Right = constrained orbit; plain Right stays pan / context menu.
-        if (e.shiftKey) beginPivotOrbit(e);
+        // Shift + Right = Orbit; plain Right = delayed pan (>4px) so right-click still opens context menu
+        if (e.shiftKey) {
+          beginPivotOrbit(e, navInteractionRef.current.navMode === "freeOrbit");
+        } else {
+          beginCursorPan(e, false);
+        }
       }
     };
 
@@ -1672,7 +1893,12 @@ export default function TrackAViewport({
         }
       }
 
-      const ctrlMoved = controls.update();
+      let ctrlMoved = false;
+      if (freeOrbitTiltedRef.current) {
+        camera.lookAt(controls.target);
+      } else {
+        ctrlMoved = controls.update();
+      }
       if (!needsRenderRef.current && !animActive && !walked && !zoomGlideActive && !ctrlMoved) {
         return;
       }
@@ -2442,6 +2668,7 @@ export default function TrackAViewport({
     const ctrl = controlsRef.current;
     if (!cam || !ctrl) return;
     wheelZoomGoalRef.current = null;
+    syncCameraUpUpright(cam, ctrl);
     ctrl.target.copy(target);
     cam.position.copy(target).add(offset);
     ctrl.update();
@@ -2540,6 +2767,8 @@ export default function TrackAViewport({
     const target = toLocal(pose.target);
     cameraAnimRef.current = null;
     wheelZoomGoalRef.current = null;
+    clearPinnedPivot();
+    freeOrbitTiltedRef.current = false;
     const damping = ctrl.enableDamping;
     ctrl.enableDamping = false;
     ctrl.update();
@@ -2569,6 +2798,7 @@ export default function TrackAViewport({
 
   const handleFocusIssue = () => {
     if (!selectedIssue || selectedIssue.pinMetersX == null || selectedIssue.pinMetersY == null) return;
+    clearPinnedPivot();
     const p3 = toScenePoint(
       {
         x: selectedIssue.pinMetersX,
@@ -3371,6 +3601,8 @@ export default function TrackAViewport({
   const focusClashPoint = (p:Point)=>{
     const cam=cameraRef.current,ctrl=controlsRef.current,renderer=rendererRef.current,container=mountRef.current;
     if(!cam || !ctrl)return;
+    clearPinnedPivot();
+    syncCameraUpUpright(cam,ctrl);
     if(renderer && container && container.clientWidth>0 && container.clientHeight>0){
       cam.aspect=container.clientWidth/container.clientHeight;
       cam.updateProjectionMatrix();
@@ -3442,15 +3674,17 @@ export default function TrackAViewport({
     }
     requestRender();
   }, [draftPinPoint, originOffset, placing, requestRender, toScenePoint]);
-  // Navigation Bar mode → left mouse button: Select (pick), Orbit (pivot orbit, handled in the
-  // pointer capture listener) or Pan (OrbitControls pan). Pin placing / measuring keep left-click.
+  // Navigation Bar mode → left mouse button: Select (pick), Constrained/Free Orbit or Pan
+  // (all 1:1 cursor/pivot driven in pointer capture listeners; OrbitControls retains touch pinch).
   useEffect(() => {
     navInteractionRef.current = { navMode, placing, measureOn };
     const ctrl = controlsRef.current;
     if (ctrl) {
       ctrl.mouseButtons = {
         ...ctrl.mouseButtons,
-        LEFT: navMode === "pan" && !placing && !measureOn ? THREE.MOUSE.PAN : null,
+        LEFT: null,
+        MIDDLE: null,
+        RIGHT: null,
       };
     }
   }, [navMode, placing, measureOn]);
@@ -3694,25 +3928,34 @@ export default function TrackAViewport({
                 icon: MousePointer2,
                 title: isTH ? "โหมดเลือก (Select)" : "Select mode",
                 description: isTH
-                  ? "คลิกซ้ายเลือกชิ้นงาน · ลากปุ่มกลาง/ขวา = แพน · Shift + กลาง/ขวา = หมุนรอบจุดใต้เมาส์"
-                  : "Left-click selects elements · Middle/Right drag pans · Shift + Middle/Right orbits around the point under the cursor.",
-                hint: isTH ? "ดับเบิลคลิกปุ่มกลาง = ซูมเต็มโมเดล" : "Double-click the middle button to zoom extents.",
+                  ? "คลิกซ้ายเลือกชิ้นงาน · ลากกลาง/ขวา = แพน 1:1 · Shift + กลาง/ขวา = หมุนรอบจุด · Ctrl + กลาง = ปัก Pivot"
+                  : "Left-click selects elements · Mid/Right drag pans 1:1 · Shift+Mid/Right orbits · Ctrl+Mid pins pivot.",
+                hint: isTH ? "ดับเบิลคลิกปุ่มกลาง = ซูมเต็มโมเดล" : "Double-click middle button to zoom extents.",
               },
               {
                 mode: "orbit" as const,
                 icon: Rotate3d,
-                title: isTH ? "โหมดหมุน (Orbit)" : "Orbit mode",
+                title: isTH ? "หมุนล็อกแกนตั้ง (Orbit)" : "Constrained Orbit",
                 description: isTH
-                  ? "ลากคลิกซ้ายเพื่อหมุนรอบจุดที่เมาส์ชี้ เหมือน Navigation Bar ของ Navisworks (ตึกไม่เอียง)"
-                  : "Left-drag orbits around the surface under the cursor, like the Navisworks Navigation Bar (no roll).",
-                hint: isTH ? "หยุดลากแล้วกล้องหยุดทันที · ปุ่มกลาง/ขวายังแพนได้ตามปกติ" : "Stops the instant you release · Middle/Right still pan.",
+                  ? "ลากคลิกซ้ายเพื่อหมุนรอบจุดปัก/ชิ้นที่เลือก/จุดใต้เมาส์ (ตึกไม่เอียง เหมือน Navisworks)"
+                  : "Left-drag orbits around pinned pivot, selected item, or cursor surface (no roll, Navisworks-style).",
+                hint: isTH ? "Ctrl+คลิกซ้ายหรือกลาง เพื่อปักจุด Pivot ค้างไว้ได้" : "Ctrl+Click/Middle pins a persistent pivot point.",
+              },
+              {
+                mode: "freeOrbit" as const,
+                icon: Globe,
+                title: isTH ? "หมุนอิสระ 360° (Free Orbit)" : "Free Orbit (360°)",
+                description: isTH
+                  ? "ลากคลิกซ้ายเพื่อหมุนอิสระทุกแกน 360° ส่องใต้ฝ้า/ปล่องงานระบบโดยไม่ติดล็อกขั้ว"
+                  : "Left-drag rotates freely across all axes (360° without pole lock) to inspect undersides and shafts.",
+                hint: isTH ? "กดกลับมาโหมด Orbit หรือ ViewCube เพื่อตั้งระดับพื้นให้ตรง" : "Switch back to Orbit or click ViewCube to level upright.",
               },
               {
                 mode: "pan" as const,
                 icon: Hand,
-                title: isTH ? "โหมดเลื่อน (Pan)" : "Pan mode",
-                description: isTH ? "ลากคลิกซ้ายเพื่อเลื่อนมุมมองขนานกับหน้าจอ" : "Left-drag pans the view parallel to the screen.",
-                hint: isTH ? "ล้อเมาส์ซูมตามความลึกใต้เคอร์เซอร์" : "The mouse wheel zooms by the depth under the cursor.",
+                title: isTH ? "โหมดเลื่อน (Pan 1:1)" : "Pan mode (1:1)",
+                description: isTH ? "ลากคลิกซ้ายเพื่อเลื่อนมุมมองติดเคอร์เซอร์ 1:1 ตามความลึกจริง" : "Left-drag pans 1:1 with the surface depth under the cursor.",
+                hint: isTH ? "ล้อเมาส์ซูมตามความลึกใต้เคอร์เซอร์" : "Mouse wheel zooms along the cursor depth.",
               },
             ]).map(({ mode, icon: Icon, title, description, hint }) => (
               <RichTooltip key={mode} title={title} description={description} hint={hint}>
@@ -3720,7 +3963,13 @@ export default function TrackAViewport({
                   type="button"
                   aria-label={title}
                   aria-pressed={navMode === mode}
-                  onClick={() => setNavMode(mode)}
+                  onClick={() => {
+                    if (mode !== "freeOrbit" && freeOrbitTiltedRef.current) {
+                      syncCameraUpUpright(cameraRef.current, controlsRef.current);
+                      requestRender();
+                    }
+                    setNavMode(mode);
+                  }}
                   className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
                     navMode === mode
                       ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
@@ -3732,6 +3981,25 @@ export default function TrackAViewport({
               </RichTooltip>
             ))}
           </div>
+          {hasPinnedPivot && (
+            <RichTooltip
+              title={isTH ? "ยกเลิกจุดหมุนที่ปักไว้ (Pivot)" : "Clear Pinned Pivot"}
+              description={isTH
+                ? "กำลังล็อกจุดหมุน Pivot สีเขียวไว้ · กดเพื่อกลับไปหมุนตามชิ้นงานหรือจุดใต้เมาส์อัตโนมัติ"
+                : "An explicit green pivot point is pinned. Click to return to automatic selection/cursor pivot."}
+              hint={isTH ? "หรือกด Esc / Ctrl+กลาง บนพื้นที่ว่างเพื่อล้าง" : "Or press Esc / Ctrl+Middle on empty space to clear."}
+            >
+              <button
+                type="button"
+                onClick={clearPinnedPivot}
+                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-emerald-600/40 bg-emerald-50 px-2 text-xs font-semibold text-emerald-800 shadow-xs transition-colors hover:border-emerald-600 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/40"
+              >
+                <Crosshair className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} aria-hidden />
+                <span>Pivot</span>
+                <X className="h-3 w-3 shrink-0" strokeWidth={2.2} aria-hidden />
+              </button>
+            </RichTooltip>
+          )}
 
           <SplitButton
             lang={lang}
@@ -4961,7 +5229,7 @@ export default function TrackAViewport({
             : selectedIssue?.pinMetersX != null
               ? `BIM Z-Up (${selectedIssue.pinMetersX.toFixed(2)}, ${(selectedIssue.pinMetersY ?? 0).toFixed(2)}, ${(selectedIssue.pinMetersZ ?? 0).toFixed(2)}m) · `
               : ""}
-          Navisworks: Mid/Right-Drag=Pan · Shift+Mid/Right-Drag=Orbit · Right-Click=Menu · Wheel=Zoom · Dbl-Mid/Home=Fit · WASD/QE=Walk
+          Navisworks: Mid/Right-Drag=Pan · Shift+Mid/Right=Orbit · Ctrl+Mid=Pin Pivot · Right-Click=Menu · Wheel=Zoom · Dbl-Mid/Home=Fit · WASD/QE=Walk
         </div>
       </div>
 

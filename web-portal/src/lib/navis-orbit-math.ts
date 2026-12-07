@@ -188,7 +188,7 @@ export function computeDepthAwareDolly(input: DepthAwareDollyInput): DepthAwareD
   return { cameraPos: nextCamera, target: nextTarget, moveDistance, targetPushed };
 }
 
-export type OrbitPivotSource = "cursor" | "selection" | "screen-center" | "target";
+export type OrbitPivotSource = "pinned" | "cursor" | "selection" | "screen-center" | "target";
 
 export interface OrbitPivotChoice {
   point: Vec3;
@@ -196,17 +196,27 @@ export interface OrbitPivotChoice {
 }
 
 /**
- * Navisworks pivot priority: the surface under the cursor always wins; a selected element's centre
- * is used only while it is on screen (an off-screen selection never warps the pivot across the
- * building); then whatever is at the screen centre; finally the current orbit target.
+ * Navisworks pivot priority:
+ * 1. Explicit sticky pivot pinned by the user (`Ctrl + Middle-Click`).
+ * 2. In-view selected element / focused issue when `preferSelectionOverCursor` is active
+ *    (so orbiting near a selected pipe never jumps to a distant background wall).
+ * 3. Surface under the cursor.
+ * 4. In-view selected element (default order).
+ * 5. Surface at screen centre, otherwise the current orbit target.
  */
 export function selectOrbitPivot(input: {
+  pinnedPivot?: Vec3 | null;
+  preferSelectionOverCursor?: boolean;
   cursorHit?: Vec3 | null;
   selectedCenter?: Vec3 | null;
   isSelectedInView?: boolean;
   screenCenterHit?: Vec3 | null;
   fallbackTarget: Vec3;
 }): OrbitPivotChoice {
+  if (isFiniteVec(input.pinnedPivot)) return { point: copy(input.pinnedPivot), source: "pinned" };
+  if (input.preferSelectionOverCursor === true && input.isSelectedInView === true && isFiniteVec(input.selectedCenter)) {
+    return { point: copy(input.selectedCenter), source: "selection" };
+  }
   if (isFiniteVec(input.cursorHit)) return { point: copy(input.cursorHit), source: "cursor" };
   if (input.isSelectedInView === true && isFiniteVec(input.selectedCenter)) {
     return { point: copy(input.selectedCenter), source: "selection" };
@@ -220,13 +230,125 @@ export function isNdcInView(ndc: Vec3 | null | undefined): boolean {
   return isFiniteVec(ndc) && ndc.z > -1 && ndc.z < 1 && Math.abs(ndc.x) <= 1 && Math.abs(ndc.y) <= 1;
 }
 
-/** Pixel drag → orbit angles, matching OrbitControls' rotate speed (a full-height drag = 2π). */
-export function dragToOrbitAngles(dx: number, dy: number, viewportHeight: number, speed = 1) {
+/**
+ * Calibrated Navisworks-style pixel drag → orbit angles (~260° horizontal per full-width drag,
+ * ~207° vertical per full-height drag). Falls back to `viewportHeight` when `viewportWidth` is omitted.
+ */
+export function dragToOrbitAngles(
+  dx: number,
+  dy: number,
+  viewportHeight: number,
+  speed = 1,
+  viewportWidth?: number,
+) {
   const h = Math.max(1, viewportHeight);
+  const w = Math.max(1, viewportWidth && viewportWidth > 0 ? viewportWidth : h);
   return {
-    deltaAzimuth: (-2 * Math.PI * dx * speed) / h,
-    deltaElevation: (2 * Math.PI * dy * speed) / h,
+    deltaAzimuth: (-Math.PI * 1.45 * dx * speed) / w,
+    deltaElevation: (Math.PI * 1.15 * dy * speed) / h,
   };
+}
+
+export interface CursorDepthPanInput {
+  cameraPos: Vec3;
+  target: Vec3;
+  cameraUp?: Vec3 | null;
+  dx: number;
+  dy: number;
+  viewportHeight: number;
+  fovDeg: number;
+  panDepth: number;
+}
+
+/**
+ * Navisworks 1:1 cursor-depth screen-space pan: moves camera + target along the camera plane
+ * scaled to the surface depth under the cursor at pointer down.
+ */
+export function computeCursorDepthPan(input: CursorDepthPanInput): { cameraPos: Vec3; target: Vec3 } {
+  const cameraPos = copy(input.cameraPos);
+  const target = copy(input.target);
+  const dx = Number.isFinite(input.dx) ? input.dx : 0;
+  const dy = Number.isFinite(input.dy) ? input.dy : 0;
+  if (dx === 0 && dy === 0) {
+    return { cameraPos, target };
+  }
+
+  const forward = normalize(sub(target, cameraPos));
+  if (!forward) {
+    return { cameraPos, target };
+  }
+
+  const rawDepth = Number.isFinite(input.panDepth) ? input.panDepth : length(sub(target, cameraPos));
+  const depth = Math.max(0.25, rawDepth);
+  const fovRad = (Math.max(5, Math.min(160, Number.isFinite(input.fovDeg) ? input.fovDeg : 48)) * Math.PI) / 180;
+  const unitsPerPx = (2 * depth * Math.tan(fovRad / 2)) / Math.max(1, input.viewportHeight);
+
+  const upHint = isFiniteVec(input.cameraUp) ? normalize(input.cameraUp) ?? WORLD_UP : WORLD_UP;
+  const right = normalize(cross(forward, upHint)) ?? normalize(cross(forward, WORLD_UP)) ?? vec(1, 0, 0);
+  const trueUp = normalize(cross(right, forward)) ?? WORLD_UP;
+
+  const shift = add(scale(right, -dx * unitsPerPx), scale(trueUp, dy * unitsPerPx));
+  return {
+    cameraPos: add(cameraPos, shift),
+    target: add(target, shift),
+  };
+}
+
+export type OrbitStyle = "constrained" | "free";
+
+export interface FreeOrbitInput {
+  cameraPos: Vec3;
+  target: Vec3;
+  cameraUp: Vec3;
+  pivot: Vec3;
+  deltaAzimuth: number;
+  deltaElevation: number;
+}
+
+export interface FreeOrbitResult {
+  cameraPos: Vec3;
+  target: Vec3;
+  cameraUp: Vec3;
+}
+
+/**
+ * Navisworks "Free Orbit": full 360° camera-local orbit around an arbitrary pivot with zero polar
+ * clamping or gimbal lock. Orthonormalizes `cameraUp` at every step to prevent floating-point drift.
+ */
+export function orbitFreeAroundOffAxisPivot(input: FreeOrbitInput): FreeOrbitResult {
+  const { pivot } = input;
+  let cameraPos = copy(input.cameraPos);
+  let target = copy(input.target);
+  let cameraUp = normalize(input.cameraUp) ?? copy(WORLD_UP);
+  const deltaAzimuth = Number.isFinite(input.deltaAzimuth) ? input.deltaAzimuth : 0;
+  const deltaElevation = Number.isFinite(input.deltaElevation) ? input.deltaElevation : 0;
+  if ((deltaAzimuth === 0 && deltaElevation === 0) || !isFiniteVec(pivot)) {
+    return { cameraPos, target, cameraUp };
+  }
+
+  let forward = normalize(sub(target, cameraPos));
+  if (!forward) {
+    return { cameraPos, target, cameraUp };
+  }
+  let right = normalize(cross(forward, cameraUp)) ?? normalize(cross(forward, WORLD_UP)) ?? vec(1, 0, 0);
+  cameraUp = normalize(cross(right, forward)) ?? cameraUp;
+
+  if (deltaAzimuth !== 0) {
+    cameraPos = rotatePointAroundPivot(cameraPos, pivot, cameraUp, deltaAzimuth);
+    target = rotatePointAroundPivot(target, pivot, cameraUp, deltaAzimuth);
+    forward = normalize(sub(target, cameraPos)) ?? forward;
+    right = normalize(cross(forward, cameraUp)) ?? right;
+  }
+
+  if (deltaElevation !== 0) {
+    cameraPos = rotatePointAroundPivot(cameraPos, pivot, right, deltaElevation);
+    target = rotatePointAroundPivot(target, pivot, right, deltaElevation);
+    cameraUp = rotateAroundAxis(cameraUp, right, deltaElevation);
+    forward = normalize(sub(target, cameraPos)) ?? forward;
+  }
+
+  cameraUp = normalize(cross(right, forward)) ?? cameraUp;
+  return { cameraPos, target, cameraUp };
 }
 
 export interface SmoothZoomGlideInput {

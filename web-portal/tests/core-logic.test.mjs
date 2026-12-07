@@ -8308,3 +8308,121 @@ test("clash-dedup subtype & group description helpers and UI Navisworks parity r
     assert.ok(modalSrc.includes(token), `CreateIssueModal missing expected parity token: ${token}`);
   }
 });
+
+test("navis orbit v2: sticky pivot, aspect-calibrated speed, 1:1 cursor-depth pan & Free Orbit", () => {
+  // 1. Pinned pivot beats selection & cursor; preferSelectionOverCursor keeps in-view element as pivot
+  const pinnedPivot = v3(1, 2, 3);
+  const selectedCenter = v3(5, 6, 7);
+  const cursorHit = v3(9, 10, 11);
+  const fallbackTarget = v3(0, 0, 0);
+
+  assert.deepEqual(
+    navisOrbit.selectOrbitPivot({
+      pinnedPivot,
+      preferSelectionOverCursor: true,
+      cursorHit,
+      selectedCenter,
+      isSelectedInView: true,
+      fallbackTarget,
+    }),
+    { point: pinnedPivot, source: "pinned" }
+  );
+  assert.deepEqual(
+    navisOrbit.selectOrbitPivot({
+      preferSelectionOverCursor: true,
+      cursorHit,
+      selectedCenter,
+      isSelectedInView: true,
+      fallbackTarget,
+    }),
+    { point: selectedCenter, source: "selection" }
+  );
+  assert.deepEqual(
+    navisOrbit.selectOrbitPivot({
+      preferSelectionOverCursor: true,
+      cursorHit,
+      selectedCenter,
+      isSelectedInView: false,
+      fallbackTarget,
+    }),
+    { point: cursorHit, source: "cursor" }
+  );
+
+  // 2. Aspect-calibrated dragToOrbitAngles scales horizontal orbit by viewport width
+  const narrow = navisOrbit.dragToOrbitAngles(100, 0, 800, 1, 800);
+  const wide = navisOrbit.dragToOrbitAngles(100, 0, 800, 1, 1600);
+  assert.ok(Math.abs(wide.deltaAzimuth - narrow.deltaAzimuth / 2) < 1e-12);
+  assert.ok(Math.abs(narrow.deltaAzimuth + Math.PI * 1.45 * (100 / 800)) < 1e-12);
+
+  // 3. computeCursorDepthPan shifts camera + target identically 1:1 to surface depth at cursor
+  const panStartCam = v3(0, 0, 10);
+  const panStartTarget = v3(0, 0, 0);
+  const fovDeg = 60;
+  const vh = 1000;
+  const panDepth = 5;
+  const panRes = navisOrbit.computeCursorDepthPan({
+    cameraPos: panStartCam,
+    target: panStartTarget,
+    cameraUp: v3(0, 1, 0),
+    dx: 100,
+    dy: 50,
+    viewportHeight: vh,
+    fovDeg,
+    panDepth,
+  });
+  const expectedUnitsPerPx = (2 * panDepth * Math.tan((fovDeg * Math.PI) / 360)) / vh;
+  assert.ok(Math.abs(panRes.cameraPos.x + 100 * expectedUnitsPerPx) < 1e-9);
+  assert.ok(Math.abs(panRes.cameraPos.y - 50 * expectedUnitsPerPx) < 1e-9);
+  assert.deepEqual(vsub(panRes.target, panRes.cameraPos), vsub(panStartTarget, panStartCam));
+
+  // Upside-down cameraUp in Free Orbit still pans smoothly with reversed right vector
+  const flippedPan = navisOrbit.computeCursorDepthPan({
+    cameraPos: panStartCam,
+    target: panStartTarget,
+    cameraUp: v3(0, -1, 0),
+    dx: 100,
+    dy: 0,
+    viewportHeight: vh,
+    fovDeg,
+    panDepth,
+  });
+  assert.ok(flippedPan.cameraPos.x > 0, "right-hand screen pan flips when cameraUp is inverted");
+
+  // 4. orbitFreeAroundOffAxisPivot crosses > 180 deg pitch cleanly without polar clamp or roll drift
+  const pivot = v3(2, 1, -1);
+  let fCam = v3(2, 1, 9);
+  let fTgt = v3(2, 1, -1);
+  let fUp = v3(0, 1, 0);
+  const initialPivotDist = vlen(vsub(fCam, pivot));
+  const initialViewDist = vlen(vsub(fTgt, fCam));
+  for (let i = 0; i < 16; i++) {
+    const res = navisOrbit.orbitFreeAroundOffAxisPivot({
+      cameraPos: fCam,
+      target: fTgt,
+      cameraUp: fUp,
+      pivot,
+      deltaAzimuth: 0.15,
+      deltaElevation: 0.35, // 16 * 0.35 = 5.6 rad (> 320 deg, crossing both poles)
+    });
+    fCam = res.cameraPos;
+    fTgt = res.target;
+    fUp = res.cameraUp;
+    assert.ok(Math.abs(vlen(vsub(fCam, pivot)) - initialPivotDist) < 1e-7);
+    assert.ok(Math.abs(vlen(vsub(fTgt, fCam)) - initialViewDist) < 1e-7);
+    const fwd = vnorm(vsub(fTgt, fCam));
+    assert.ok(Math.abs(vdot(fwd, fUp)) < 1e-9, "cameraUp remains orthogonal to forward");
+    assert.ok(Math.abs(vlen(fUp) - 1) < 1e-9, "cameraUp stays unit length");
+  }
+
+  // 5. TrackAViewport wires sticky pivot, 1:1 cursor pan, selection-first pivot & Free Orbit mode
+  const vpSrc = fs.readFileSync(path.join(rootDir, "src", "components", "TrackAViewport.tsx"), "utf8");
+  for (const token of [
+    "orbitFreeAroundOffAxisPivot",
+    "computeCursorDepthPan",
+    "pinnedPivotRef",
+    "preferSelectionOverCursor: true",
+    '"freeOrbit"',
+  ]) {
+    assert.ok(vpSrc.includes(token), `TrackAViewport missing Navisworks Orbit token: ${token}`);
+  }
+});
