@@ -8426,3 +8426,78 @@ test("navis orbit v2: sticky pivot, aspect-calibrated speed, 1:1 cursor-depth pa
     assert.ok(vpSrc.includes(token), `TrackAViewport missing Navisworks Orbit token: ${token}`);
   }
 });
+
+test("pin-settings normalizes, persists SSR-safely, formats labels & culls pins by render distance", () => {
+  const pinSettings = loadTsModule("src/lib/pin-settings.ts", { "./types": {} });
+
+  // 1. SSR-safe null storage + corrupt JSON fallback
+  assert.deepEqual(pinSettings.loadWebPushpinSettings(null), pinSettings.DEFAULT_WEB_PUSHPIN_SETTINGS);
+  assert.deepEqual(
+    pinSettings.loadWebPushpinSettings({ getItem: () => "{broken json" }),
+    pinSettings.DEFAULT_WEB_PUSHPIN_SETTINGS
+  );
+
+  // 2. Normalization expands #RGB hex, falls back on invalid shape/size, and saves round-trip
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, v),
+  };
+  const saved = pinSettings.saveWebPushpinSettings(
+    {
+      shape: "Hexagon",
+      size: "L",
+      labelFormat: "PrefixCode",
+      showCrosshairReticle: false,
+      dimUnselected: false,
+      defaultShowPushpins: false,
+      maxRenderDistanceMeters: 30,
+      statusColors: {
+        Open: "#f00",
+        InProgress: "bad-color",
+        InReview: "#ca8a04",
+        Pending: "#16a34a",
+        Closed: "#64748b",
+      },
+    },
+    mockStorage
+  );
+  assert.equal(saved.statusColors.Open, "#FF0000");
+  assert.equal(saved.statusColors.InProgress, pinSettings.WEB_PORTAL_PIN_COLORS.InProgress);
+  assert.deepEqual(pinSettings.loadWebPushpinSettings(mockStorage), saved);
+
+  // Invalid shape/size degrades gracefully
+  const fallbackNorm = pinSettings.normalizePushpinSettings({ shape: "Star", size: "XL", maxRenderDistanceMeters: -10 });
+  assert.equal(fallbackNorm.shape, "Lollipop");
+  assert.equal(fallbackNorm.size, "S");
+  assert.equal(fallbackNorm.maxRenderDistanceMeters, null);
+
+  // 3. Label formatting & scale mirror C# AppSettings
+  assert.equal(pinSettings.parseIssueNumberFromDisplayId("ISSUE-007"), 7);
+  assert.equal(pinSettings.formatPushpinLabel("ISSUE-001", "ShortNumber"), "#1");
+  assert.equal(pinSettings.formatPushpinLabel("ISSUE-099", "ShortNumber"), "#99");
+  assert.equal(pinSettings.formatPushpinLabel("ISSUE-100", "ShortNumber"), "100");
+  assert.equal(pinSettings.formatPushpinLabel("ISSUE-005", "PrefixCode"), "IS-05");
+  assert.equal(pinSettings.formatPushpinLabel("ISSUE-120", "PrefixCode"), "IS-120");
+  assert.equal(pinSettings.formatPushpinLabel("ISSUE-005", "None"), "");
+
+  assert.equal(pinSettings.getPushpinScale("S"), 1.0);
+  assert.equal(pinSettings.getPushpinScale("M"), 1.22);
+  assert.equal(pinSettings.getPushpinScale("L"), 1.44);
+
+  // 4. Distance culling keeps selected pins visible at any distance and respects limits for unselected pins
+  assert.equal(pinSettings.shouldShowPushpinAtDistance(45, 50, false), true);
+  assert.equal(pinSettings.shouldShowPushpinAtDistance(68, 50, false), false);
+  assert.equal(pinSettings.shouldShowPushpinAtDistance(68, 50, true), true);
+  assert.equal(pinSettings.shouldShowPushpinAtDistance(300, null, false), true);
+
+  // 5. UI integration regression assertions
+  const vpSrc = fs.readFileSync(path.join(rootDir, "src", "components", "TrackAViewport.tsx"), "utf8");
+  const settingsPanelSrc = fs.readFileSync(
+    path.join(rootDir, "src", "components", "workspace", "BuildingSettingsPanel.tsx"),
+    "utf8"
+  );
+  assert.ok(vpSrc.includes("PushpinMarkerSvg") && vpSrc.includes("PushpinSettingsModal"));
+  assert.ok(vpSrc.includes("shouldShowPushpinAtDistance"));
+  assert.ok(settingsPanelSrc.includes("PushpinSettingsPanel"));
+});

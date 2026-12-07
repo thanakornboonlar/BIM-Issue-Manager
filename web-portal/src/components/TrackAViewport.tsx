@@ -48,6 +48,7 @@ import {
   RotateCcw,
   Ruler,
   Scissors,
+  SlidersHorizontal,
   Trash2,
   Upload,
   Video,
@@ -56,10 +57,20 @@ import {
 import { ViewCubeOverlay } from "./ViewCubeOverlay";
 import { SectionBoxHud } from "./SectionBoxHud";
 import { IfcModelUploadModal } from "./IfcModelUploadModal";
+import { PushpinSettingsModal } from "./PushpinSettingsPanel";
 import { Button } from "./ui/Button";
+import { PushpinMarkerSvg } from "./ui/PushpinMarkerSvg";
 import { RichTooltip } from "./ui/RichTooltip";
 import { SplitButton } from "./ui/SplitButton";
 import { ViewportToolbarMenu } from "./ui/ViewportToolbarMenu";
+import {
+  DEFAULT_WEB_PUSHPIN_SETTINGS,
+  formatPushpinLabel,
+  loadWebPushpinSettings,
+  PUSHPIN_SETTINGS_EVENT,
+  shouldShowPushpinAtDistance,
+  type WebPushpinSettings,
+} from "@/lib/pin-settings";
 import { classifyElementRefSide } from "@/lib/element-refs";
 import { formatCompactModelLabels } from "@/lib/model-pill-label";
 import {
@@ -234,14 +245,6 @@ function syncClashMarkerTransform(marker: ClashMarkerRig, camera: THREE.Camera) 
   marker.coreMat.opacity = vis.coreOpacity;
 }
 
-const PIN_COLOR_HEX: Record<string, string> = {
-  Open: "#0E7490",
-  InProgress: "#B45309",
-  Pending: "#15803D",
-  InReview: "#A16207",
-  Closed: "#475569",
-};
-
 function inferDiscipline(ifcTypeName: string): string {
   const t = ifcTypeName.toUpperCase();
   if (/BEAM|COLUMN|FOOTING|PILE|SLAB|STRUCTURAL/.test(t)) return "ST";
@@ -404,6 +407,29 @@ export default function TrackAViewport({
     needsRenderRef.current = true;
   }, []);
   const [show3dGrids, setShow3dGrids] = useState(true);
+  const [pinSettings, setPinSettings] = useState<WebPushpinSettings>(DEFAULT_WEB_PUSHPIN_SETTINGS);
+  const [showPushpins, setShowPushpins] = useState<boolean>(DEFAULT_WEB_PUSHPIN_SETTINGS.defaultShowPushpins);
+  const [pinSettingsModalOpen, setPinSettingsModalOpen] = useState(false);
+  const pinSettingsRef = useRef(pinSettings);
+  pinSettingsRef.current = pinSettings;
+  const showPushpinsRef = useRef(showPushpins);
+  showPushpinsRef.current = showPushpins;
+  const selectedIssueIdRef = useRef<string | null>(selectedIssue?.id ?? null);
+  selectedIssueIdRef.current = selectedIssue?.id ?? null;
+
+  useEffect(() => {
+    const loaded = loadWebPushpinSettings();
+    setPinSettings(loaded);
+    setShowPushpins(loaded.defaultShowPushpins);
+    const onSettingsChanged = (ev: Event) => {
+      const custom = ev as CustomEvent<WebPushpinSettings>;
+      if (custom.detail) {
+        setPinSettings(custom.detail);
+      }
+    };
+    window.addEventListener(PUSHPIN_SETTINGS_EVENT, onSettingsChanged);
+    return () => window.removeEventListener(PUSHPIN_SETTINGS_EVENT, onSettingsChanged);
+  }, []);
   const [sceneReady, setSceneReady] = useState(false);
   const [sceneAnchorVersion, setSceneAnchorVersion] = useState(0);
   const [modelsMountedVersion, setModelsMountedVersion] = useState(0);
@@ -1103,10 +1129,15 @@ export default function TrackAViewport({
     if (width <= 0 || height <= 0) return;
 
     const projVec = new THREE.Vector3();
+    const worldPosVec = new THREE.Vector3();
+    const pinsEnabled = showPushpinsRef.current;
+    const maxPinDist = pinSettingsRef.current.maxRenderDistanceMeters;
+    const selIssueId = selectedIssueIdRef.current;
+
     for (const iss of issuesRef.current) {
       const el = pinElsRef.current.get(iss.id);
       if (!el) continue;
-      if (iss.pinMetersX == null || iss.pinMetersY == null) {
+      if (!pinsEnabled || iss.pinMetersX == null || iss.pinMetersY == null) {
         el.style.display = "none";
         continue;
       }
@@ -1114,7 +1145,13 @@ export default function TrackAViewport({
         { x: iss.pinMetersX, y: iss.pinMetersY, z: iss.pinMetersZ ?? 2.8 },
         originRef.current
       );
-      projVec.set(p3.x, p3.y, p3.z).project(cam);
+      worldPosVec.set(p3.x, p3.y, p3.z);
+      const camDist = cam.position.distanceTo(worldPosVec);
+      if (!shouldShowPushpinAtDistance(camDist, maxPinDist, iss.id === selIssueId)) {
+        el.style.display = "none";
+        continue;
+      }
+      projVec.copy(worldPosVec).project(cam);
       const visible = projVec.z >= -1 && projVec.z <= 1;
       if (!visible) {
         el.style.display = "none";
@@ -1123,7 +1160,7 @@ export default function TrackAViewport({
       const x = (projVec.x * 0.5 + 0.5) * width;
       const y = (-projVec.y * 0.5 + 0.5) * height;
       el.style.display = "";
-      el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -84.4%)`;
     }
     const draftEl = draftPinElRef.current;
     const draftPt = draftPinPointRef.current;
@@ -2660,7 +2697,7 @@ export default function TrackAViewport({
 
   useEffect(() => {
     requestRender();
-  }, [pinnedIssues, selectedIssue?.id, requestRender]);
+  }, [pinnedIssues, selectedIssue?.id, pinSettings, showPushpins, requestRender]);
 
   // Helper: Focus Camera on Selected Issue or Preset
   const flyToPoint = (target: THREE.Vector3, offset: THREE.Vector3) => {
@@ -4150,6 +4187,49 @@ export default function TrackAViewport({
             </Button>
           </RichTooltip>
 
+          <div className={`inline-flex h-8 items-center overflow-hidden rounded-md border text-xs font-semibold transition-colors ${
+            showPushpins
+              ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+              : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
+          }`}>
+            <RichTooltip
+              layout="contents"
+              title={isTH ? "แสดง/ซ่อนหมุด 3D (Pushpins)" : "Show / Hide 3D Pushpins"}
+              description={isTH
+                ? `เปิดหรือปิดการแสดงหมุดประเด็นบนโมเดล 3D (${pinSettings.shape} · ${pinSettings.size})`
+                : `Toggle 3D issue pushpin markers (${pinSettings.shape} · ${pinSettings.size}).`}
+              hint={isTH ? "คลิกไอคอนตั้งค่าด้านขวาเพื่อปรับรูปทรง/สีหมุด" : "Click the settings icon to customize pin style and colors."}
+            >
+              <button
+                type="button"
+                aria-pressed={showPushpins}
+                aria-label={isTH ? "แสดง/ซ่อนหมุด 3D" : "Toggle 3D Pushpins"}
+                onClick={() => setShowPushpins((v) => !v)}
+                className="inline-flex h-full cursor-pointer items-center gap-1 px-2 transition-colors hover:bg-black/5 focus-visible:outline-none"
+              >
+                <MapPin className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} aria-hidden />
+                <span className="hidden xl:inline">{isTH ? "หมุด" : "Pins"}</span>
+              </button>
+            </RichTooltip>
+            <RichTooltip
+              layout="contents"
+              title={isTH ? "ตั้งค่าการแสดงผลหมุด 3D" : "Configure 3D Pushpins"}
+              description={isTH
+                ? "เปิดหน้าต่างเลือกรูปทรง ขนาด ป้ายเลข ระยะซ่อน และสีหมุดตามสถานะ"
+                : "Customize pushpin shape, size, number format, render distance, and status colors."}
+              hint={isTH ? "ตั้งค่าได้ทั้งที่นี่และในแท็บตั้งค่าอาคาร" : "Also available in Building Settings › 3D Pushpins."}
+            >
+              <button
+                type="button"
+                aria-label={isTH ? "ตั้งค่าหมุด 3D" : "3D Pushpin Settings"}
+                onClick={() => setPinSettingsModalOpen(true)}
+                className="inline-flex h-full w-6 cursor-pointer items-center justify-center border-l border-current/20 transition-colors hover:bg-black/5 focus-visible:outline-none"
+              >
+                <SlidersHorizontal className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
+              </button>
+            </RichTooltip>
+          </div>
+
           <span className="mx-0.5 h-4 w-px bg-bim-line" aria-hidden="true" />
 
           <RichTooltip
@@ -4654,9 +4734,11 @@ export default function TrackAViewport({
             </span>
           </div>
         )}
-        {!activeClashHighlight && pinnedIssues.map((iss) => {
+        {showPushpins && !activeClashHighlight && pinnedIssues.map((iss) => {
           const isSel = iss.id === selectedIssue?.id;
-          const bg = PIN_COLOR_HEX[iss.status] ?? "#0369A1";
+          const color = pinSettings.statusColors[iss.status] ?? "#0369A1";
+          const label = formatPushpinLabel(iss.displayId, pinSettings.labelFormat);
+          const isDimmed = pinSettings.dimUnselected && Boolean(selectedIssue) && !isSel;
           return (
             <RichTooltip layout="contents" key={iss.id} title={`${iss.displayId} · ${iss.title}`}
               description={isTH ? "เลือกประเด็นที่ตรงกับหมุดนี้บนโมเดล" : "Select the issue associated with this model pin."} hint={isTH ? "รายละเอียดประเด็นจะเปิดในแผงด้านข้าง" : "The issue details open in the side panel."}>
@@ -4675,14 +4757,21 @@ export default function TrackAViewport({
                   left: 0,
                   top: 0,
                   display: "none",
-                  backgroundColor: bg,
                   pointerEvents: placing ? "none" : undefined,
                 }}
-                className={`absolute z-10 rounded-full border-2 border-white px-1 text-[9px] font-bold text-white shadow lg:px-1.5 lg:py-0.5 lg:text-[10px] ${
-                  isSel ? "ring-2 ring-bim-brand ring-offset-1" : "opacity-90 hover:opacity-100"
+                className={`absolute cursor-pointer transition-opacity duration-150 focus:outline-none ${
+                  isSel ? "z-20" : isDimmed ? "z-10 opacity-60 hover:opacity-100" : "z-10"
                 }`}
               >
-                {iss.displayId.replace(/^ISSUE-0*/i, "#") || "•"}
+                <PushpinMarkerSvg
+                  shape={pinSettings.shape}
+                  color={color}
+                  label={label}
+                  size={pinSettings.size}
+                  selected={isSel}
+                  showCrosshair={pinSettings.showCrosshairReticle}
+                  basePx={42}
+                />
               </button>
             </RichTooltip>
           );
@@ -5243,6 +5332,17 @@ export default function TrackAViewport({
         onClose={() => setModelModalState((s) => ({ ...s, open: false }))}
         onSubmit={handleModalModelSubmit}
       />
+      {pinSettingsModalOpen && (
+        <PushpinSettingsModal
+          lang={lang}
+          onClose={() => setPinSettingsModalOpen(false)}
+          onSaved={(next) => {
+            setPinSettings(next);
+            setShowPushpins(next.defaultShowPushpins);
+            setPinSettingsModalOpen(false);
+          }}
+        />
+      )}
     </section>
   );
 }
