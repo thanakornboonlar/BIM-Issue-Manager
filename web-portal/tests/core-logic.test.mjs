@@ -8750,6 +8750,15 @@ test("Edit Issue handles concurrent polls (#1), canonical timeline merge (#2), e
   const omittedXml = await (await JSZip.loadAsync(await bimsyncExporter.exportBimsyncArchive([omittedIssue], {}, []))).file("sync-manifest.xml").async("string");
   assert.equal(omittedXml.includes("<IssueType>"), false, "undefined issueType still omits <IssueType> per R1");
 
+  // P2: XML entity encoding on IssueType round-trips cleanly without double-decoding
+  const literalIssue = { ...concRes.updatedIssue, issueType: "Literal &lt; text" };
+  const literalArchive = await bimsyncExporter.exportBimsyncArchive([literalIssue], {}, []);
+  const literalReparsed = (await bimsyncParser.parseBimsyncArchive(literalArchive, [], [], false)).issues[0];
+  assert.equal(literalReparsed.issueType, "Literal &lt; text", "IssueType must not be double-decoded");
+  const entityArchive = await bimsyncExporter.exportBimsyncArchive([{ ...concRes.updatedIssue, issueType: `A & <B> "C" 'D'` }], {}, []);
+  const entityReparsed = (await bimsyncParser.parseBimsyncArchive(entityArchive, [], [], false)).issues[0];
+  assert.equal(entityReparsed.issueType, `A & <B> "C" 'D'`, "XML entities in IssueType round-trip cleanly");
+
   // #4 Required custom fields helper blocks empty text & unchecked checkbox
   assert.deepEqual(
     issueEdit.getMissingRequiredCustomFields(defs, { [cfZoneId]: "", [cfCheckId]: "" }).map((d) => d.id),
@@ -8760,10 +8769,45 @@ test("Edit Issue handles concurrent polls (#1), canonical timeline merge (#2), e
     []
   );
 
+  // P2: Live-merged required custom fields unblocked when teammate fills them concurrently,
+  // unless user explicitly touched & cleared that field
+  const baseWithMissingCf = { ...dialogBaseIssue, customFieldValues: { [cfZoneId]: "", [cfCheckId]: "" } };
+  const liveFilledCf = { ...baseWithMissingCf, customFieldValues: { [cfZoneId]: "Zone-B", [cfCheckId]: "true" } };
+  const untouchedCfDraft = { ...issueEdit.createIssueEditDraft(baseWithMissingCf), level: "FL04" };
+  const effectiveLiveValid = issueEdit.resolveEffectiveCustomFieldValues(
+    baseWithMissingCf.customFieldValues,
+    liveFilledCf.customFieldValues,
+    untouchedCfDraft.customFieldValues,
+    [],
+  );
+  assert.deepEqual(issueEdit.getMissingRequiredCustomFields(defs, effectiveLiveValid), []);
+  const clearedCfDraft = { ...untouchedCfDraft, customFieldValues: { [cfZoneId]: "", [cfCheckId]: "true" } };
+  const effectiveCleared = issueEdit.resolveEffectiveCustomFieldValues(
+    baseWithMissingCf.customFieldValues,
+    liveFilledCf.customFieldValues,
+    clearedCfDraft.customFieldValues,
+    [cfZoneId],
+  );
+  assert.deepEqual(issueEdit.getMissingRequiredCustomFields(defs, effectiveCleared).map((d) => d.id), [cfZoneId]);
+
+  // P3: Concurrent identical edit produces changedFields: [] so provider closes cleanly without duplicate push
+  const idempotentLive = { ...dialogBaseIssue, level: "FL03" };
+  const idempotentDraft = { ...issueEdit.createIssueEditDraft(dialogBaseIssue), level: "FL03" };
+  const idempotentRes = issueEdit.applyIssueEditDraft(idempotentLive, idempotentDraft, {
+    actor: "AssigneeA",
+    nowUtc: "2026-12-07T09:05:00.000Z",
+    allowPublishToggle: false,
+    baseIssue: dialogBaseIssue,
+  });
+  assert.deepEqual(idempotentRes.changedFields, []);
+  const providerSrc = fs.readFileSync(path.join(rootDir, "src", "components", "workspace", "BuildingWorkspaceProvider.tsx"), "utf8");
+  assert.ok(providerSrc.includes("Already up to date — latest issue matches your edits.") && providerSrc.includes("return { ok: true };"));
+
   // #4, #7, #8 EditIssueModal UI compliance checks
   const modalSrc = fs.readFileSync(path.join(rootDir, "src", "components", "EditIssueModal.tsx"), "utf8");
   assert.ok(modalSrc.includes("required={cf.isRequired}"), "EditIssueModal enforces required on custom fields");
   assert.ok(modalSrc.includes("getMissingRequiredCustomFields"), "EditIssueModal validates required custom fields even off-tab");
+  assert.ok(modalSrc.includes("resolveEffectiveCustomFieldValues"), "EditIssueModal validates against live-merged custom fields");
   assert.ok(modalSrc.includes("focus-visible:ring-2"), "EditIssueModal enforces visible focus rings");
   assert.equal(modalSrc.includes("h-8 "), false, "EditIssueModal uses h-9 (no h-8) for inputs/actions per AGENTS.md");
   assert.ok(modalSrc.includes('title={th ? "ปิดหน้าต่างแก้ไข" : "Close Edit Dialog"}'));
@@ -8772,4 +8816,66 @@ test("Edit Issue handles concurrent polls (#1), canonical timeline merge (#2), e
   assert.ok(modalSrc.includes('title={th ? "เพิ่มผู้ติดตาม" : "Add Watcher"}'));
   assert.ok(modalSrc.includes('title={th ? "ยกเลิกการแก้ไข" : "Cancel Edits"}'));
   assert.ok(modalSrc.includes('title={th ? "บันทึกการแก้ไข" : "Save Changes"}'));
+});
+
+test("issue-presets matches Desktop IssueTypePresets & PresetComboBox is wired across Create/Edit/Batch modals", () => {
+  const presets = loadTsModule("src/lib/issue-presets.ts");
+  assert.deepEqual(Array.from(presets.ISSUE_TYPE_PRESETS), [
+    "Coordination",
+    "Clash",
+    "Design",
+    "Quality",
+    "Safety",
+  ]);
+  assert.deepEqual(Array.from(presets.getIssueSubtypePresets("Clash")), [
+    "Hard Clash",
+    "Clearance",
+    "Duplicate",
+  ]);
+  assert.deepEqual(Array.from(presets.getIssueSubtypePresets("clash")), [
+    "Hard Clash",
+    "Clearance",
+    "Duplicate",
+  ]);
+  assert.deepEqual(Array.from(presets.getIssueSubtypePresets("Coordination")), [
+    "Cross-Discipline",
+    "Routing",
+    "Access & Maintenance",
+  ]);
+  assert.deepEqual(Array.from(presets.getIssueSubtypePresets("Design")), [
+    "Architectural",
+    "Structural",
+    "MEP",
+    "Missing Info",
+  ]);
+  assert.deepEqual(Array.from(presets.getIssueSubtypePresets("Quality")), [
+    "Modeling Standard",
+    "Naming / Metadata",
+    "Geometry",
+  ]);
+  assert.deepEqual(Array.from(presets.getIssueSubtypePresets("Safety")), [
+    "Egress / Fire",
+    "Guardrail / Fall",
+    "Equipment Clearance",
+  ]);
+  assert.deepEqual(
+    Array.from(presets.getIssueSubtypePresets("")),
+    Array.from(presets.ALL_ISSUE_SUBTYPE_PRESETS),
+  );
+  assert.deepEqual(
+    Array.from(presets.getIssueSubtypePresets("", { fallbackToAll: false })),
+    [],
+  );
+
+  const comboSrc = fs.readFileSync(path.join(rootDir, "src", "components", "ui", "PresetComboBox.tsx"), "utf8");
+  for (const token of ["h-9", "focus-visible:ring-2", "RichTooltip", 'role="listbox"', "stopPropagation"]) {
+    assert.ok(comboSrc.includes(token), `PresetComboBox missing expected token: ${token}`);
+  }
+
+  for (const rel of ["EditIssueModal.tsx", "CreateIssueModal.tsx", "BatchClashCreateModal.tsx"]) {
+    const src = fs.readFileSync(path.join(rootDir, "src", "components", rel), "utf8");
+    for (const token of ["PresetComboBox", "ISSUE_TYPE_PRESETS", "getIssueSubtypePresets"]) {
+      assert.ok(src.includes(token), `${rel} missing expected preset token: ${token}`);
+    }
+  }
 });

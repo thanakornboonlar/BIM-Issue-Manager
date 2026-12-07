@@ -79,6 +79,43 @@ function customFieldsChanged(
   return getChangedCustomFieldEntries(existing, draftValues).length > 0;
 }
 
+export function customFieldsDiffer(
+  aValues: Record<string, string> | undefined,
+  bValues: Record<string, string> | undefined,
+): boolean {
+  const a = normalizeCustomFieldsRecord(aValues);
+  const b = normalizeCustomFieldsRecord(bValues);
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of keys) {
+    if ((a[key] ?? "") !== (b[key] ?? "")) return true;
+  }
+  return false;
+}
+
+export function resolveEffectiveCustomFieldValues(
+  baseValues: Record<string, string> | undefined,
+  liveValues: Record<string, string> | undefined,
+  draftValues: Record<string, string>,
+  touchedFieldIds?: Iterable<string>,
+): Record<string, string> {
+  const merged = normalizeCustomFieldsRecord(liveValues ?? baseValues);
+  const changedIds = new Set(
+    getChangedCustomFieldEntries(baseValues, draftValues).map((e) => e.fieldId),
+  );
+  if (touchedFieldIds) {
+    for (const rawId of touchedFieldIds) {
+      const id = rawId.trim().toLowerCase();
+      if (id) changedIds.add(id);
+    }
+  }
+  const draftMap = normalizeCustomFieldsRecord(draftValues);
+  for (const id of changedIds) {
+    if (draftMap[id]) merged[id] = draftMap[id];
+    else delete merged[id];
+  }
+  return merged;
+}
+
 export function getMissingRequiredCustomFields(
   definitions: BimCustomFieldDefinition[] | undefined,
   values: Record<string, string>,
@@ -189,6 +226,7 @@ export function applyIssueEditDraft(
     allowPublishToggle: boolean;
     baseIssue?: BimIssueModel;
     customFieldDefinitions?: BimCustomFieldDefinition[];
+    touchedCustomFieldIds?: string[];
     newTimelineId?: () => string;
   },
 ): {
@@ -200,7 +238,14 @@ export function applyIssueEditDraft(
   const touchedFields = getChangedIssueEditFields(baseline, draft, {
     allowPublishToggle: options.allowPublishToggle,
   });
-  if (touchedFields.length === 0) {
+  const normalizedTouchedCfIds = Array.from(
+    new Set(
+      (options.touchedCustomFieldIds ?? [])
+        .map((id) => id.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  );
+  if (touchedFields.length === 0 && normalizedTouchedCfIds.length === 0) {
     return { changedFields: [], updatedIssue: existing, timelineEntries: [] };
   }
   if (touchedFields.includes("Title") && !normText(draft.title)) {
@@ -226,12 +271,16 @@ export function applyIssueEditDraft(
   if (touchedFields.includes("Visibility") && options.allowPublishToggle) {
     patchedDraft.isPublished = draft.isPublished;
   }
-  if (touchedFields.includes("Custom Fields")) {
+  if (touchedFields.includes("Custom Fields") || normalizedTouchedCfIds.length > 0) {
     const userCfChanges = getChangedCustomFieldEntries(baseline.customFieldValues, draft.customFieldValues);
     const nextCfMap = { ...patchedDraft.customFieldValues };
     for (const cf of userCfChanges) {
       // Keep explicit "" on cleared keys so mergeCustomFieldValues deletes them from existing.
       nextCfMap[cf.fieldId] = cf.next;
+    }
+    for (const touchedId of normalizedTouchedCfIds) {
+      const val = normText(draft.customFieldValues?.[touchedId]);
+      nextCfMap[touchedId] = val;
     }
     patchedDraft.customFieldValues = nextCfMap;
   }

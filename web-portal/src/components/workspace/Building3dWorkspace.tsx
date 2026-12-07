@@ -1067,6 +1067,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             memberOptions={memberPickerOptions}
             rootCauseOptions={rootCauseOptions}
             customFieldDefinitions={activeBuilding.lastSync?.customFields}
+            liveIssue={liveEditingIssue}
             liveUpdatedAtUtc={liveEditingIssue?.updatedAtUtc}
             saveError={editSaveError}
             onClearSaveError={() => setEditSaveError(null)}
@@ -1074,8 +1075,13 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
               setEditSaveError(null);
               setEditingIssue(null);
             }}
-            onSave={(editDraft) => {
-              const result = handleUpdateIssueDetails(editingIssue.id, editDraft, editingIssue);
+            onSave={(editDraft, touchedCustomFieldIds) => {
+              const result = handleUpdateIssueDetails(
+                editingIssue.id,
+                editDraft,
+                editingIssue,
+                touchedCustomFieldIds,
+              );
               if (result.ok) {
                 setEditSaveError(null);
                 setEditingIssue(null);

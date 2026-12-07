@@ -196,6 +196,7 @@ function asArray<T>(val: T | T[] | undefined): T[] {
  */
 const RAW_TEXT_STOP_NODES = [
   "*.StartDate",
+  "*.IssueType",
   "*.IssueSubtype",
   "*.ClosedBy",
   "*.ClosedAtUtc",

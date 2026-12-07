@@ -638,6 +638,7 @@ function useBuildingState() {
     issueId: string,
     editDraft: IssueEditDraft,
     baseIssue?: BimIssueModel,
+    touchedCustomFieldIds?: string[],
   ): { ok: boolean; error?: string } => {
     if (!activeProject || !activeBuilding) {
       const error = isTH
@@ -670,14 +671,16 @@ function useBuildingState() {
       allowPublishToggle: canToggleIssuePublish(target),
       baseIssue,
       customFieldDefinitions: activeBuilding.lastSync?.customFields,
+      touchedCustomFieldIds,
       newTimelineId: newIssueEditTimelineId,
     });
     if (changedFields.length === 0) {
-      const error = isTH
-        ? "ไม่มีรายการที่ต้องบันทึก — ข้อมูลล่าสุดตรงกับค่าที่แก้ไขแล้ว"
-        : "No changes to save — the latest issue already matches your edits.";
-      showActionToast(error);
-      return { ok: false, error };
+      showActionToast(
+        isTH
+          ? "ข้อมูลล่าสุดตรงกับค่าที่แก้ไขแล้ว"
+          : "Already up to date — latest issue matches your edits."
+      );
+      return { ok: true };
     }
 
     queueDebouncedWebPush(

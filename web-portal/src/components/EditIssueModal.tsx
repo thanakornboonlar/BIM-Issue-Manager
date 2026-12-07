@@ -4,16 +4,18 @@ import { type SetStateAction, useEffect, useMemo, useRef, useState } from "react
 import { createPortal } from "react-dom";
 import { AlertCircle, Check, Info, Layers, Pencil, Plus, User, Users, X } from "lucide-react";
 import { RichTooltip } from "@/components/ui/RichTooltip";
+import { PresetComboBox } from "@/components/ui/PresetComboBox";
 import {
   ISSUE_STATUS_OPTIONS,
-  ISSUE_SUBTYPE_SUGGESTIONS,
-  ISSUE_TYPE_SUGGESTIONS,
   ROOT_CAUSE_PRESETS,
 } from "@/components/CreateIssueModal";
+import { ISSUE_TYPE_PRESETS, getIssueSubtypePresets } from "@/lib/issue-presets";
 import {
   createIssueEditDraft,
+  customFieldsDiffer,
   getChangedIssueEditFields,
   getMissingRequiredCustomFields,
+  resolveEffectiveCustomFieldValues,
   type IssueEditDraft,
 } from "@/lib/issue-edit";
 import type { MemberPickerOption } from "@/lib/clash-workspace";
@@ -36,11 +38,12 @@ export interface EditIssueModalProps {
   memberOptions?: MemberPickerOption[];
   rootCauseOptions?: string[];
   customFieldDefinitions?: BimCustomFieldDefinition[];
+  liveIssue?: BimIssueModel;
   liveUpdatedAtUtc?: string;
   saveError?: string | null;
   onClearSaveError?: () => void;
   onCancel: () => void;
-  onSave: (draft: IssueEditDraft) => void;
+  onSave: (draft: IssueEditDraft, touchedCustomFieldIds?: string[]) => void;
 }
 
 export function EditIssueModal({
@@ -50,6 +53,7 @@ export function EditIssueModal({
   memberOptions = [],
   rootCauseOptions = [],
   customFieldDefinitions = [],
+  liveIssue,
   liveUpdatedAtUtc,
   saveError,
   onClearSaveError,
@@ -61,6 +65,7 @@ export function EditIssueModal({
   const [draft, setDraftState] = useState<IssueEditDraft>(() => createIssueEditDraft(issue));
   const [modalTab, setModalTab] = useState<"general" | "custom">("general");
   const [watcherInput, setWatcherInput] = useState("");
+  const [touchedCustomFieldIds, setTouchedCustomFieldIds] = useState<string[]>([]);
 
   const setDraft = (updater: SetStateAction<IssueEditDraft>) => {
     onClearSaveError?.();
@@ -148,6 +153,7 @@ export function EditIssueModal({
   const setCustomFieldValue = (fieldId: string, val: string) => {
     const key = fieldId.trim().toLowerCase();
     if (!key) return;
+    setTouchedCustomFieldIds((prev) => (prev.includes(key) ? prev : [...prev, key]));
     setDraft((prev) => ({
       ...prev,
       customFieldValues: {
@@ -157,25 +163,58 @@ export function EditIssueModal({
     }));
   };
 
-  const changedFields = useMemo(
+  const effectiveCustomFieldValues = useMemo(
     () =>
-      getChangedIssueEditFields(issue, draft, {
-        allowPublishToggle: canTogglePublish,
-      }),
-    [issue, draft, canTogglePublish],
+      resolveEffectiveCustomFieldValues(
+        issue.customFieldValues,
+        liveIssue?.customFieldValues,
+        draft.customFieldValues,
+        touchedCustomFieldIds,
+      ),
+    [
+      issue.customFieldValues,
+      liveIssue?.customFieldValues,
+      draft.customFieldValues,
+      touchedCustomFieldIds,
+    ],
   );
 
+  const changedFields = useMemo(() => {
+    const fields = getChangedIssueEditFields(issue, draft, {
+      allowPublishToggle: canTogglePublish,
+    });
+    if (
+      !fields.includes("Custom Fields") &&
+      touchedCustomFieldIds.length > 0 &&
+      customFieldsDiffer(
+        liveIssue?.customFieldValues ?? issue.customFieldValues,
+        effectiveCustomFieldValues,
+      )
+    ) {
+      fields.push("Custom Fields");
+    }
+    return fields;
+  }, [
+    issue,
+    draft,
+    canTogglePublish,
+    touchedCustomFieldIds,
+    liveIssue?.customFieldValues,
+    effectiveCustomFieldValues,
+  ]);
+
   const missingRequiredCustomFields = useMemo(
-    () => getMissingRequiredCustomFields(activeCustomFields, draft.customFieldValues),
-    [activeCustomFields, draft.customFieldValues],
+    () => getMissingRequiredCustomFields(activeCustomFields, effectiveCustomFieldValues),
+    [activeCustomFields, effectiveCustomFieldValues],
   );
   const missingCustomFieldIdSet = useMemo(
     () => new Set(missingRequiredCustomFields.map((cf) => cf.id.trim().toLowerCase())),
     [missingRequiredCustomFields],
   );
 
+  const effectiveLiveUpdatedAtUtc = liveIssue?.updatedAtUtc ?? liveUpdatedAtUtc;
   const hasRemoteUpdateWhileOpen =
-    Boolean(liveUpdatedAtUtc) && liveUpdatedAtUtc !== issue.updatedAtUtc;
+    Boolean(effectiveLiveUpdatedAtUtc) && effectiveLiveUpdatedAtUtc !== issue.updatedAtUtc;
 
   const canSubmit =
     Boolean(draft.title.trim()) &&
@@ -199,20 +238,9 @@ export function EditIssueModal({
         onSubmit={(e) => {
           e.preventDefault();
           if (!canSubmit) return;
-          onSave(draft);
+          onSave(draft, touchedCustomFieldIds);
         }}
       >
-        <datalist id="edit-issue-type-options">
-          {ISSUE_TYPE_SUGGESTIONS.map((item) => (
-            <option key={item} value={item} />
-          ))}
-        </datalist>
-        <datalist id="edit-issue-subtype-options">
-          {ISSUE_SUBTYPE_SUGGESTIONS.map((item) => (
-            <option key={item} value={item} />
-          ))}
-        </datalist>
-
         {/* Modal Header */}
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-canvas px-5 py-3.5">
           <div className="flex items-center gap-2">
@@ -387,31 +415,47 @@ export function EditIssueModal({
               </label>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="grid gap-1 font-medium text-bim-ink2">
+                <div className="grid gap-1 font-medium text-bim-ink2">
                   <span>{th ? "ประเภทประเด็น (Type)" : "Issue type"}</span>
-                  <input
-                    type="text"
-                    list="edit-issue-type-options"
-                    className={inputClass}
+                  <PresetComboBox
+                    lang={lang}
                     value={draft.issueType}
-                    onChange={(e) =>
-                      setDraft((prev) => ({ ...prev, issueType: e.target.value }))
+                    onChange={(nextType) =>
+                      setDraft((prev) => ({ ...prev, issueType: nextType }))
                     }
+                    options={ISSUE_TYPE_PRESETS}
+                    placeholder={th ? "เลือกหรือพิมพ์ประเภท..." : "Select or type issue type..."}
+                    ariaLabel={th ? "เลือกประเภทประเด็น" : "Select issue type"}
+                    tooltipTitle={th ? "เลือกประเภทประเด็น (Type)" : "Select Issue Type"}
+                    tooltipDescription={
+                      th
+                        ? "เลือกประเภทมาตรฐาน (Coordination, Clash, Design, Quality, Safety) หรือพิมพ์เอง"
+                        : "Pick a standard type (Coordination, Clash, Design, Quality, Safety) or enter custom text."
+                    }
+                    tooltipHint={th ? "ประเภทย่อยจะปรับตามประเภทที่เลือกอัตโนมัติ" : "Subtype options update dynamically when Type changes."}
                   />
-                </label>
+                </div>
 
-                <label className="grid gap-1 font-medium text-bim-ink2">
+                <div className="grid gap-1 font-medium text-bim-ink2">
                   <span>{th ? "ประเภทย่อย (Subtype)" : "Subtype"}</span>
-                  <input
-                    type="text"
-                    list="edit-issue-subtype-options"
-                    className={inputClass}
+                  <PresetComboBox
+                    lang={lang}
                     value={draft.issueSubtype}
-                    onChange={(e) =>
-                      setDraft((prev) => ({ ...prev, issueSubtype: e.target.value }))
+                    onChange={(nextSubtype) =>
+                      setDraft((prev) => ({ ...prev, issueSubtype: nextSubtype }))
                     }
+                    options={getIssueSubtypePresets(draft.issueType)}
+                    placeholder={th ? "เลือกหรือพิมพ์ประเภทย่อย..." : "Select or type subtype..."}
+                    ariaLabel={th ? "เลือกประเภทย่อย" : "Select issue subtype"}
+                    tooltipTitle={th ? "เลือกประเภทย่อย (Subtype)" : "Select Issue Subtype"}
+                    tooltipDescription={
+                      th
+                        ? "เลือกรายการย่อยตามประเภทที่เลือก (เช่น Hard Clash, Clearance, Duplicate) หรือพิมพ์เอง"
+                        : "Pick a subtype for the selected Issue Type (e.g. Hard Clash, Clearance, Duplicate) or enter custom text."
+                    }
+                    tooltipHint={th ? "เลือกแถวแรกเพื่อล้างค่าได้ทันที" : "Choose the first row to clear Subtype."}
                   />
-                </label>
+                </div>
 
                 <label className="grid gap-1 font-medium text-bim-ink2">
                   <span>{th ? "สถานะ (Status)" : "Status"}</span>
@@ -684,7 +728,7 @@ export function EditIssueModal({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {activeCustomFields.map((cf) => {
                 const key = cf.id.trim().toLowerCase();
-                const val = draft.customFieldValues[key] ?? "";
+                const val = effectiveCustomFieldValues[key] ?? "";
                 const fType = (cf.fieldType ?? "").trim().toLowerCase();
                 const options = (cf.optionsText ?? "")
                   .split(/[\r\n|;]+/)

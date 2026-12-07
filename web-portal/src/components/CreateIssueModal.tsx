@@ -5,6 +5,12 @@ import { createPortal } from "react-dom";
 import { Check, PenLine, Plus, RotateCcw, Sparkles, User, Users, X } from "lucide-react";
 import { ClashButton, tr, type Language } from "./ClashControls";
 import { ImageMarkupEditor } from "./ui/ImageMarkupEditor";
+import { PresetComboBox } from "./ui/PresetComboBox";
+import {
+  ALL_ISSUE_SUBTYPE_PRESETS,
+  ISSUE_TYPE_PRESETS,
+  getIssueSubtypePresets,
+} from "@/lib/issue-presets";
 import type { MemberPickerOption } from "@/lib/clash-workspace";
 import type { BimCustomFieldDefinition, BimIssueModel, IssuePriority, IssueStatus } from "@/lib/types";
 
@@ -15,25 +21,9 @@ export interface ClashAutoAssignPrefill {
   priority?: IssuePriority;
 }
 
-export const ISSUE_TYPE_SUGGESTIONS = [
-  "Clash",
-  "Coordination",
-  "Design Review",
-  "Constructability",
-  "Clearance",
-  "Model Error",
-  "Safety",
-  "RFI",
-];
+export const ISSUE_TYPE_SUGGESTIONS: string[] = [...ISSUE_TYPE_PRESETS];
 
-export const ISSUE_SUBTYPE_SUGGESTIONS = [
-  "Hard Clash",
-  "Clearance",
-  "Duplicate",
-  "Soft Clash",
-  "Design Coordination",
-  "Constructability",
-];
+export const ISSUE_SUBTYPE_SUGGESTIONS: string[] = [...ALL_ISSUE_SUBTYPE_PRESETS];
 
 export const ISSUE_STATUS_OPTIONS: IssueStatus[] = [
   "Open",
@@ -207,7 +197,7 @@ export function CreateIssueModal({
   };
 
   const field = (
-    key: "title" | "issueType" | "issueSubtype" | "startDate" | "dueDate" | "level" | "location",
+    key: "title" | "startDate" | "dueDate" | "level" | "location",
     en: string,
     thai: string,
     type = "text",
@@ -217,13 +207,6 @@ export function CreateIssueModal({
       <input
         required={key === "title"}
         type={type}
-        list={
-          key === "issueType"
-            ? "create-issue-type-options"
-            : key === "issueSubtype"
-              ? "create-issue-subtype-options"
-              : undefined
-        }
         className="h-9 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
         value={issue[key] ?? ""}
         onChange={(e) => setIssue({ ...issue, [key]: e.target.value })}
@@ -281,16 +264,6 @@ export function CreateIssueModal({
           }
         }}
       >
-        <datalist id="create-issue-type-options">
-          {ISSUE_TYPE_SUGGESTIONS.map((item) => (
-            <option key={item} value={item} />
-          ))}
-        </datalist>
-        <datalist id="create-issue-subtype-options">
-          {ISSUE_SUBTYPE_SUGGESTIONS.map((item) => (
-            <option key={item} value={item} />
-          ))}
-        </datalist>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="create-issue-title" className="text-sm font-bold text-bim-ink">
             {th ? "สร้างประเด็น BIM" : "Create BIM Issue"}
@@ -428,8 +401,42 @@ export function CreateIssueModal({
         </section>
         {field("title", "Title", "ชื่อประเด็น")}
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {field("issueType", "Issue type", "ประเภทประเด็น")}
-          {field("issueSubtype", "Subtype", "ประเภทย่อย (Subtype)")}
+          <div className="grid gap-1 text-xs font-medium text-bim-ink2">
+            <span>{th ? "ประเภทประเด็น (Type)" : "Issue type"}</span>
+            <PresetComboBox
+              lang={lang}
+              value={issue.issueType ?? ""}
+              onChange={(nextType) => setIssue({ ...issue, issueType: nextType })}
+              options={ISSUE_TYPE_PRESETS}
+              placeholder={th ? "เลือกหรือพิมพ์ประเภท..." : "Select or type issue type..."}
+              ariaLabel={th ? "เลือกประเภทประเด็น" : "Select issue type"}
+              tooltipTitle={th ? "เลือกประเภทประเด็น (Type)" : "Select Issue Type"}
+              tooltipDescription={
+                th
+                  ? "เลือกประเภทมาตรฐาน (Coordination, Clash, Design, Quality, Safety) หรือพิมพ์เอง"
+                  : "Pick a standard type (Coordination, Clash, Design, Quality, Safety) or type a custom value."
+              }
+              tooltipHint={th ? "ประเภทย่อยจะปรับตามประเภทที่เลือกอัตโนมัติ" : "Subtype suggestions update dynamically from Type."}
+            />
+          </div>
+          <div className="grid gap-1 text-xs font-medium text-bim-ink2">
+            <span>{th ? "ประเภทย่อย (Subtype)" : "Subtype"}</span>
+            <PresetComboBox
+              lang={lang}
+              value={issue.issueSubtype ?? ""}
+              onChange={(nextSubtype) => setIssue({ ...issue, issueSubtype: nextSubtype })}
+              options={getIssueSubtypePresets(issue.issueType)}
+              placeholder={th ? "เลือกหรือพิมพ์ประเภทย่อย..." : "Select or type subtype..."}
+              ariaLabel={th ? "เลือกประเภทย่อย" : "Select issue subtype"}
+              tooltipTitle={th ? "เลือกประเภทย่อย (Subtype)" : "Select Issue Subtype"}
+              tooltipDescription={
+                th
+                  ? "เลือกรายการย่อยตามประเภทที่เลือก (เช่น Hard Clash, Clearance, Duplicate) หรือพิมพ์เอง"
+                  : "Pick a subtype matching the chosen Issue Type (e.g. Hard Clash, Clearance, Duplicate) or enter custom text."
+              }
+              tooltipHint={th ? "เลือกช่องแรกเพื่อล้างค่าได้ทันที" : "Select the first row to clear Subtype."}
+            />
+          </div>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <label className="grid gap-1 text-xs font-medium text-bim-ink2">
