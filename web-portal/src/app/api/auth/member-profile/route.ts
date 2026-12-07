@@ -420,47 +420,53 @@ export async function PATCH(req: NextRequest) {
         ? existingData.user.user_metadata
         : {};
 
-    const nextMeta = {
-      ...existingMeta,
-      bim_display_name: profile.displayName,
-      full_name: profile.displayName,
-      job_role: profile.jobRole,
-      company: profile.company,
-      avatar_tone: profile.avatarTone,
-      default_lang: profile.defaultLang,
-      notif_prefs: profile.notifPrefs,
-    };
-
-    const { error: updateErr } = await supabase.auth.admin.updateUserById(targetUserId, {
-      user_metadata: nextMeta,
-    });
-
-    if (updateErr) {
-      return NextResponse.json(
-        { error: `Failed to save member profile: ${updateErr.message}` },
-        { status: 502, headers: NO_STORE_HEADERS }
-      );
-    }
-
     resolvedStatus = "Active";
 
+    // Only Super Admins (or the user themselves) may overwrite global auth user_metadata or app_admins;
+    // a TeamAdmin scoped to one project updates project_members and projects.team_members_json below.
+    if (isActorSuperAdmin || targetUserId === auth.user.id) {
+      const nextMeta = {
+        ...existingMeta,
+        bim_display_name: profile.displayName,
+        full_name: profile.displayName,
+        job_role: profile.jobRole,
+        company: profile.company,
+        avatar_tone: profile.avatarTone,
+        default_lang: profile.defaultLang,
+        notif_prefs: profile.notifPrefs,
+      };
+
+      const { error: updateErr } = await supabase.auth.admin.updateUserById(targetUserId, {
+        user_metadata: nextMeta,
+      });
+
+      if (updateErr) {
+        return NextResponse.json(
+          { error: `Failed to save member profile: ${updateErr.message}` },
+          { status: 502, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      try {
+        await supabase
+          .from("app_admins")
+          .update({ display_name: profile.displayName })
+          .eq("user_id", targetUserId);
+      } catch {
+        // non-fatal
+      }
+    }
+  }
+
+  if (isActorSuperAdmin) {
     try {
       await supabase
         .from("app_admins")
         .update({ display_name: profile.displayName })
-        .eq("user_id", targetUserId);
+        .ilike("email", email);
     } catch {
       // non-fatal
     }
-  }
-
-  try {
-    await supabase
-      .from("app_admins")
-      .update({ display_name: profile.displayName })
-      .ilike("email", email);
-  } catch {
-    // non-fatal
   }
 
   // Sync displayName / jobRole / company into projects.team_members_json (all projects for Super Admin, or scoped projectId for TeamAdmin)

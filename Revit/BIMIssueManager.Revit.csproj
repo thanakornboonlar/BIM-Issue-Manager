@@ -9,10 +9,10 @@
     <LangVersion>latest</LangVersion>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>3.11.0.1</Version>
-    <AssemblyVersion>3.11.0.1</AssemblyVersion>
-    <FileVersion>3.11.0.1</FileVersion>
-    <InformationalVersion>3.11.0.1</InformationalVersion>
+    <Version>3.11.0.2</Version>
+    <AssemblyVersion>3.11.0.2</AssemblyVersion>
+    <FileVersion>3.11.0.2</FileVersion>
+    <InformationalVersion>3.11.0.2</InformationalVersion>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <SkipResolvePackageAssets>true</SkipResolvePackageAssets>
@@ -20,10 +20,23 @@
     <AssemblySearchPaths>{HintPathFromItem};{RawFileName}</AssemblySearchPaths>
     <DefineConstants>$(DefineConstants);BIM_REVIT_ADDIN</DefineConstants>
     <NoWarn>$(NoWarn);MSB3277;CA1416</NoWarn>
-    <NetCoreDir Condition="'$(NetCoreDir)' == ''">C:\Program Files\dotnet\shared\Microsoft.NETCore.App\10.0.15</NetCoreDir>
-    <NetDesktopDir Condition="'$(NetDesktopDir)' == ''">C:\Program Files\dotnet\shared\Microsoft.WindowsDesktop.App\10.0.15</NetDesktopDir>
-    <RevitApiDir Condition="'$(RevitApiDir)' == ''">C:\Program Files\Autodesk\Revit 2026</RevitApiDir>
-    <SqliteNet46Dir Condition="'$(SqliteNet46Dir)' == ''">C:\Users\bol12\.nuget\packages\stub.system.data.sqlite.core.netframework\1.0.119</SqliteNet46Dir>
+    <_ProgramFilesDir Condition="'$(ProgramW6432)' != ''">$(ProgramW6432)</_ProgramFilesDir>
+    <_ProgramFilesDir Condition="'$(_ProgramFilesDir)' == ''">C:\Program Files</_ProgramFilesDir>
+    <_DotNetSharedRoot>$(_ProgramFilesDir)\dotnet\shared</_DotNetSharedRoot>
+    <_TargetRuntimePrefix Condition="$(RevitTargetFramework.StartsWith('net8.0'))">8.0.</_TargetRuntimePrefix>
+    <_TargetRuntimePrefix Condition="'$(_TargetRuntimePrefix)' == ''">10.0.</_TargetRuntimePrefix>
+    <_NetCoreCandidates Condition="'$(NetCoreDir)' == '' And Exists('$(_DotNetSharedRoot)\Microsoft.NETCore.App')">$([System.String]::Join(';', $([System.IO.Directory]::GetDirectories('$(_DotNetSharedRoot)\Microsoft.NETCore.App', '$(_TargetRuntimePrefix)*'))))</_NetCoreCandidates>
+    <NetCoreDir Condition="'$(NetCoreDir)' == '' And '$(_NetCoreCandidates)' != ''">$([System.Text.RegularExpressions.Regex]::Match('$(_NetCoreCandidates)', '[^;]+$').Value)</NetCoreDir>
+    <_NetDesktopCandidates Condition="'$(NetDesktopDir)' == '' And Exists('$(_DotNetSharedRoot)\Microsoft.WindowsDesktop.App')">$([System.String]::Join(';', $([System.IO.Directory]::GetDirectories('$(_DotNetSharedRoot)\Microsoft.WindowsDesktop.App', '$(_TargetRuntimePrefix)*'))))</_NetDesktopCandidates>
+    <NetDesktopDir Condition="'$(NetDesktopDir)' == '' And '$(_NetDesktopCandidates)' != ''">$([System.Text.RegularExpressions.Regex]::Match('$(_NetDesktopCandidates)', '[^;]+$').Value)</NetDesktopDir>
+    <RevitApiDir Condition="'$(RevitApiDir)' == '' And $(RevitTargetFramework.StartsWith('net8.0')) And Exists('$(_ProgramFilesDir)\Autodesk\Revit 2025\RevitAPI.dll')">$(_ProgramFilesDir)\Autodesk\Revit 2025</RevitApiDir>
+    <RevitApiDir Condition="'$(RevitApiDir)' == '' And Exists('$(_ProgramFilesDir)\Autodesk\Revit 2027\RevitAPI.dll')">$(_ProgramFilesDir)\Autodesk\Revit 2027</RevitApiDir>
+    <RevitApiDir Condition="'$(RevitApiDir)' == '' And Exists('$(_ProgramFilesDir)\Autodesk\Revit 2026\RevitAPI.dll')">$(_ProgramFilesDir)\Autodesk\Revit 2026</RevitApiDir>
+    <RevitApiDir Condition="'$(RevitApiDir)' == '' And Exists('$(_ProgramFilesDir)\Autodesk\Revit 2025\RevitAPI.dll')">$(_ProgramFilesDir)\Autodesk\Revit 2025</RevitApiDir>
+    <RevitApiDir Condition="'$(RevitApiDir)' == ''">$(_ProgramFilesDir)\Autodesk\Revit 2026</RevitApiDir>
+    <_NuGetPackagesRoot Condition="'$(NuGetPackageRoot)' != ''">$(NuGetPackageRoot)</_NuGetPackagesRoot>
+    <_NuGetPackagesRoot Condition="'$(_NuGetPackagesRoot)' == ''">$([System.Environment]::GetFolderPath(System.Environment+SpecialFolder.UserProfile))\.nuget\packages</_NuGetPackagesRoot>
+    <SqliteNet46Dir Condition="'$(SqliteNet46Dir)' == ''">$(_NuGetPackagesRoot)\stub.system.data.sqlite.core.netframework\1.0.119</SqliteNet46Dir>
   </PropertyGroup>
 
   <!-- Shared Core Domain, SQLite, Sync, Spatial Math, and WinForms UI Helpers -->

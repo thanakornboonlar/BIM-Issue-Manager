@@ -1,15 +1,14 @@
 "use client";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { CalendarDays, Check, Eye, EyeOff, Flag, Layers, Sparkles, Tag, User, Users, Wrench } from "lucide-react";
+import { CalendarDays, Check, Eye, EyeOff, Flag, Layers, Sparkles, User, Users, Wrench } from "lucide-react";
 import { RichTooltip } from "@/components/ui/RichTooltip";
-import { PresetComboBox } from "@/components/ui/PresetComboBox";
+import { IssueTypeSubtypeFields } from "@/components/ui/IssueTypeSubtypeFields";
 import { ClashButton, type Language } from "./ClashControls";
 import {
   ISSUE_STATUS_OPTIONS,
   ROOT_CAUSE_PRESETS,
 } from "./CreateIssueModal";
-import { ISSUE_TYPE_PRESETS, getIssueSubtypePresets } from "@/lib/issue-presets";
 import type { MemberPickerOption } from "@/lib/clash-workspace";
 import type { BatchClashIssueOverrides } from "@/lib/clash-dedup";
 import type { IssuePriority, IssueStatus } from "@/lib/types";
@@ -405,48 +404,14 @@ export function BatchClashCreateModal({
             </span>
             <input type="date" className={inputClass} value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
           </label>
-          <div className="grid gap-1 text-xs font-medium text-bim-ink2">
-            <span className="inline-flex items-center gap-1">
-              <Tag className="h-3.5 w-3.5 text-bim-ink3" aria-hidden />
-              {th ? "ประเภทประเด็น" : "Issue type"}
-            </span>
-            <PresetComboBox
-              lang={lang}
-              value={issueType}
-              onChange={setIssueType}
-              options={ISSUE_TYPE_PRESETS}
-              placeholder={th ? "เลือกหรือพิมพ์ประเภท..." : "Select or type issue type..."}
-              ariaLabel={th ? "เลือกประเภทประเด็น" : "Select issue type"}
-              tooltipTitle={th ? "เลือกประเภทประเด็น (Type)" : "Select Issue Type"}
-              tooltipDescription={
-                th
-                  ? "เลือกประเภทมาตรฐาน (Coordination, Clash, Design, Quality, Safety) หรือพิมพ์เอง"
-                  : "Pick a standard type (Coordination, Clash, Design, Quality, Safety) or type a custom value."
-              }
-              tooltipHint={th ? "ประเภทย่อยจะปรับตามประเภทที่เลือกอัตโนมัติ" : "Subtype options follow the selected Issue Type."}
-            />
-          </div>
-          <div className="grid gap-1 text-xs font-medium text-bim-ink2">
-            <span className="inline-flex items-center gap-1">
-              <Tag className="h-3.5 w-3.5 text-bim-ink3" aria-hidden />
-              {th ? "ประเภทย่อย (Subtype)" : "Subtype"}
-            </span>
-            <PresetComboBox
-              lang={lang}
-              value={issueSubtype}
-              onChange={setIssueSubtype}
-              options={getIssueSubtypePresets(issueType)}
-              placeholder={th ? "เลือกหรือพิมพ์ประเภทย่อย..." : "Select or type subtype..."}
-              ariaLabel={th ? "เลือกประเภทย่อย" : "Select issue subtype"}
-              tooltipTitle={th ? "เลือกประเภทย่อย (Subtype)" : "Select Issue Subtype"}
-              tooltipDescription={
-                th
-                  ? "เลือกรายการย่อยตามประเภทที่เลือก (เช่น Hard Clash, Clearance, Duplicate) หรือพิมพ์เอง"
-                  : "Pick a subtype for the chosen Issue Type (e.g. Hard Clash, Clearance, Duplicate) or enter custom text."
-              }
-              tooltipHint={th ? "เลือกแถวแรกเพื่อล้างค่าได้ทันที" : "Choose the first row to clear Subtype."}
-            />
-          </div>
+          <IssueTypeSubtypeFields
+            lang={lang}
+            showTagIcon
+            issueType={issueType}
+            issueSubtype={issueSubtype}
+            onIssueTypeChange={setIssueType}
+            onIssueSubtypeChange={setIssueSubtype}
+          />
           <label className="grid gap-1 text-xs font-medium text-bim-ink2">
             <span className="inline-flex items-center gap-1">
               <Wrench className="h-3.5 w-3.5 text-bim-ink3" aria-hidden />

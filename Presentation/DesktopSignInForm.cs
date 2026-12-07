@@ -502,9 +502,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private async void StartBrowserSignIn()
         {
             var portalUrl = DesktopAuthClient.NormalizePortalBaseUrl(_portalUrlBox.Text);
-            if (string.IsNullOrWhiteSpace(portalUrl)
-                || (!portalUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                    && !portalUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+            if (!DesktopAuthSession.IsAllowedPortalUrl(portalUrl))
             {
                 ShowFeedback(Loc.Get("Auth.UrlRequired"), isError: true);
                 return;
@@ -533,9 +531,18 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
+                if (!DesktopAuthSession.TryValidateVerificationUrl(portalUrl, startResp.VerificationUrl, out var safeVerificationUrl))
+                {
+                    _activeDeviceCode = string.Empty;
+                    _activeUserCode = string.Empty;
+                    _activeVerificationUrl = string.Empty;
+                    ShowFeedback(Loc.Format("Auth.StartFailed", "Untrusted verification URL rejected."), isError: true);
+                    return;
+                }
+
                 _activeDeviceCode = startResp.DeviceCode;
                 _activeUserCode = startResp.UserCode;
-                _activeVerificationUrl = startResp.VerificationUrl;
+                _activeVerificationUrl = safeVerificationUrl;
                 _codeExpiresAtUtc = DateTime.TryParse(
                     startResp.ExpiresAtUtc,
                     System.Globalization.CultureInfo.InvariantCulture,
@@ -570,7 +577,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void OpenVerificationUrlInBrowser()
         {
-            if (string.IsNullOrWhiteSpace(_activeVerificationUrl))
+            if (string.IsNullOrWhiteSpace(_activeVerificationUrl)
+                || !DesktopAuthSession.IsAllowedPortalUrl(_activeVerificationUrl))
             {
                 return;
             }

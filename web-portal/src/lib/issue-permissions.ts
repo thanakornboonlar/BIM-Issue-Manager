@@ -10,12 +10,76 @@ interface IssueLifecyclePermissions {
   userTokens: string[];
 }
 
+function extractParticipantKeys(rawSegment: string): string[] {
+  const seg = rawSegment.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!seg) return [];
+  const keys = new Set<string>([seg]);
+
+  const angleMatch = /^([^<]*?)\s*<([^>]+)>$/.exec(seg);
+  if (angleMatch) {
+    const base = angleMatch[1].trim();
+    const inner = angleMatch[2].trim();
+    if (base) keys.add(base);
+    if (inner) {
+      keys.add(inner);
+      const atIdx = inner.indexOf("@");
+      if (atIdx >= 2) keys.add(inner.slice(0, atIdx));
+    }
+  }
+
+  const withoutParens = seg.replace(/\s*\([^)]*\)\s*/g, " ").trim().replace(/\s+/g, " ");
+  if (withoutParens) keys.add(withoutParens);
+
+  const parenEmailMatch = /\(([^()]*@[^()]*)\)/.exec(seg);
+  if (parenEmailMatch) {
+    const emailInside = parenEmailMatch[1].trim();
+    if (emailInside) {
+      keys.add(emailInside);
+      const atIdx = emailInside.indexOf("@");
+      if (atIdx >= 2) keys.add(emailInside.slice(0, atIdx));
+    }
+  }
+
+  if (!seg.includes(" ") && seg.includes("@")) {
+    const atIdx = seg.indexOf("@");
+    if (atIdx >= 2) keys.add(seg.slice(0, atIdx));
+  }
+
+  return Array.from(keys);
+}
+
+function splitParticipantSegments(raw: string | null | undefined): string[] {
+  return (raw || "")
+    .split(/[,;\r\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function partitionIdentityTokens(userTokens: string[]): {
+  personalSet: Set<string>;
+  groupInners: Set<string>;
+} {
+  const personalSet = new Set<string>();
+  const groupInners = new Set<string>();
+  for (const rawTok of userTokens ?? []) {
+    const tok = rawTok.trim().toLowerCase().replace(/\s+/g, " ");
+    if (!tok) continue;
+    if (tok.startsWith("[") && tok.endsWith("]") && tok.length > 2) {
+      const inner = tok.slice(1, -1).trim();
+      if (inner) groupInners.add(inner);
+    } else {
+      personalSet.add(tok);
+    }
+  }
+  return { personalSet, groupInners };
+}
+
 export function canDeleteIssueOnWeb({ issue, isReadOnly, isAdmin, userTokens }: IssueLifecyclePermissions): boolean {
   if (isReadOnly || !issue) return false;
   if (isAdmin) return true;
-  const creator = issue.createdBy?.trim().toLowerCase();
-  return issue.isPublished === false && Boolean(creator) &&
-    userTokens.some((token) => token.trim().toLowerCase() === creator);
+  if (issue.isPublished !== false || !issue.createdBy?.trim()) return false;
+  const { personalSet } = partitionIdentityTokens(userTokens);
+  return extractParticipantKeys(issue.createdBy).some((k) => personalSet.has(k));
 }
 
 export function canToggleIssuePublishOnWeb(params: IssueLifecyclePermissions): boolean {
@@ -28,23 +92,48 @@ export function buildUserIdentityTokens(params: {
   teamMembers?: TeamMemberModel[];
 }): string[] {
   const raw: string[] = [];
-  if (params.displayName) raw.push(params.displayName);
-  if (params.email) {
-    raw.push(params.email);
-    const local = params.email.split("@")[0];
-    if (local) raw.push(local);
+  const actorName = (params.displayName ?? "").trim();
+  const actorEmail = (params.email ?? "").trim();
+  const actorEmailLower = actorEmail.toLowerCase();
+  const actorNameLower = actorName.toLowerCase();
+
+  if (actorName) raw.push(actorName);
+  if (actorEmail) {
+    raw.push(actorEmail);
+    const local = actorEmail.split("@")[0]?.trim() ?? "";
+    if (local.length >= 2) raw.push(local);
   }
 
-  const lowerSet = new Set(
-    raw.map((s) => s.trim().toLowerCase()).filter(Boolean)
-  );
+  const allTeam = params.teamMembers ?? [];
+  for (const tm of allTeam) {
+    const tmEmail = (tm.email ?? "").trim().toLowerCase();
+    const tmName = (tm.displayName ?? "").trim();
+    const tmNameLower = tmName.toLowerCase();
+    let matched = false;
 
-  for (const tm of params.teamMembers ?? []) {
-    const nameMatch = tm.displayName && lowerSet.has(tm.displayName.trim().toLowerCase());
-    if (nameMatch) {
-      if (tm.displayName) raw.push(tm.displayName);
-      if (tm.disciplineCode) raw.push(tm.disciplineCode);
-      if (tm.role) raw.push(tm.role);
+    if (actorEmailLower) {
+      if (tmEmail) {
+        matched = tmEmail === actorEmailLower;
+      } else if (tmNameLower && tmNameLower === actorNameLower) {
+        const claimedByOtherEmail = allTeam.some((other) => {
+          const otherEmail = (other.email ?? "").trim().toLowerCase();
+          return (
+            Boolean(otherEmail) &&
+            otherEmail !== actorEmailLower &&
+            (other.displayName ?? "").trim().toLowerCase() === tmNameLower
+          );
+        });
+        matched = !claimedByOtherEmail;
+      }
+    } else if (actorNameLower && tmNameLower) {
+      matched = tmNameLower === actorNameLower;
+    }
+
+    if (matched) {
+      if (tmName) raw.push(tmName);
+      const disc = (tm.disciplineCode ?? "").trim();
+      // Bracket discipline tokens so short codes like "AR"/"ST" only match Watcher tags and never match Assignee names.
+      if (disc) raw.push(`[${disc}]`);
     }
   }
 
@@ -59,31 +148,27 @@ export function resolveIssueParticipantRole(
 ): IssueParticipantRole {
   if (!userTokens || userTokens.length === 0) return "None";
 
-  const normTokens = userTokens.map((t) => t.trim().toLowerCase()).filter(Boolean);
-  const assignee = (issue.assignee || "").trim().toLowerCase();
+  const { personalSet, groupInners } = partitionIdentityTokens(userTokens);
 
-  if (assignee) {
-    for (const tok of normTokens) {
-      if (
-        assignee === tok ||
-        assignee.includes(tok) ||
-        (tok.length >= 3 && tok.includes(assignee))
-      ) {
-        return "Assignee";
-      }
+  for (const segment of splitParticipantSegments(issue.assignee)) {
+    if (extractParticipantKeys(segment).some((k) => personalSet.has(k))) {
+      return "Assignee";
     }
   }
 
-  for (const w of issue.watchers ?? []) {
-    const wn = w.trim().toLowerCase();
-    if (!wn) continue;
-    const stripped = wn.replace(/^\[|\]$/g, "");
-    for (const tok of normTokens) {
+  for (const watcherEntry of issue.watchers ?? []) {
+    for (const segment of splitParticipantSegments(watcherEntry)) {
+      const segLower = segment.toLowerCase().replace(/\s+/g, " ");
+      if (segLower.startsWith("[") && segLower.endsWith("]") && segLower.length > 2) {
+        const tag = segLower.slice(1, -1).trim();
+        if (groupInners.has(tag) || personalSet.has(tag)) {
+          return "Watcher";
+        }
+        continue;
+      }
       if (
-        wn === tok ||
-        stripped === tok ||
-        wn === `[${tok}]` ||
-        wn.includes(tok)
+        groupInners.has(segLower) ||
+        extractParticipantKeys(segment).some((k) => personalSet.has(k))
       ) {
         return "Watcher";
       }
@@ -245,19 +330,23 @@ export function extractMentionQuery(draft: string): string | null {
 export function detectMentionMatch(text: string, userTokens: string[]): boolean {
   if (!text || !userTokens || userTokens.length === 0) return false;
   const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
-  const tokens = userTokens.map(normalize).filter((token) => token.length >= 2);
-  if (!tokens.length) return false;
+  const normalizedAll = userTokens.map(normalize).filter((token) => token.length >= 2);
+  if (!normalizedAll.length) return false;
+  const personalTokens = normalizedAll.filter((token) => !(token.startsWith("[") && token.endsWith("]")));
+  const bracketInnerTokens = normalizedAll
+    .map((token) => (token.startsWith("[") && token.endsWith("]") ? token.slice(1, -1).trim() : token))
+    .filter((token) => token.length >= 2);
 
   // A preceding word character means the @ is part of an email or another token.
   const body = normalize(text);
   const mentions = body.matchAll(/(?:^|[\s(\["'])@(?:\[([^\]]+)\]|(?=[\p{L}\p{N}_]))/gu);
   for (const match of mentions) {
     if (match[1] !== undefined) {
-      if (tokens.includes(match[1].trim())) return true;
+      if (bracketInnerTokens.includes(match[1].trim())) return true;
       continue;
     }
     const start = match.index + match[0].length;
-    if (tokens.some((token) => {
+    if (personalTokens.some((token) => {
       if (!body.startsWith(token, start)) return false;
       const tail = body.slice(start + token.length);
       return !/^(?:[\p{L}\p{M}\p{N}_@-]|\.[\p{L}\p{N}_])/u.test(tail);

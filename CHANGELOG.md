@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.11.0.1`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.11.0.2`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.11.0.2** | **Security & RLS Hardening, R7 RBAC Fix, Revit Runtime Guard & Web Portal Edit/Preset Parity**: ปิดช่องโหว่ Supabase RLS (`016_rls_and_suspend_hardening.sql`) + Global Suspend Revocation, แก้ R7 Identity/DisplayName Spoofing บนเว็บ, ตรวจ `verificationUrl` ใน `DesktopSignInForm`, เพิ่ม Dynamic Runtime Path + Installer .NET 8/.NET 10 Guard ให้ Revit, และเพิ่ม Web Edit Issue Modal, 3D Pushpin Settings, Free Orbit และ `PresetComboBox` Type/Subtype | v21 | `BIMIssueManager-Setup-3.11.0.2.exe` |
 | **v3.11.0.1** | **Non-Blocking Async Cloud Sync, Revit Modal Owner Fix & Web 3D/UX Polish**: ย้าย Ping/SyncNow เป็น Async พร้อม `CancellationToken` (กด Cancel/X ได้ทันทีโดยไม่ค้างหน้าจอ) ทั้ง Revit และ Navisworks, ผูก Revit DockablePane Modal Owner กับ `MainWindowHandle`, แก้ `&&` เกินใน Cloud Picker, และแก้ Web 3D Highlight/Isolate สำหรับโมเดล Revit/Async + Whole Building Section Box + Compact Header/Pills/Drawer + Mobile Scroll | v21 | `BIMIssueManager-Setup-3.11.0.1.exe` |
 | **v3.11.0.0** | **Unified Cloud Team Directory (Migration `015`), Cloud-First UI, Web 3D Navisworks Orbit/Zoom & Clash/Viewpoint Parity**: รวมรายชื่อทีม (`directory_role`/`department`/`discipline_code`), Role Presets และ Clash Auto-Assign Rules ไว้ที่ Supabase เป็นจุดเดียวผ่าน `/api/cloud-sync/team-directory` แก้คนซ้ำใน `@Mention`, ซ่อน Legacy OneDrive Channel ไว้ใน Settings (`ShowLegacyOneDriveSync`), ยกเครื่อง Web 3D Orbit แบบ Off-Axis Pivot (ไม่กระชาก) + ปุ่ม Select/Orbit/Pan + Smooth AABB Scroll Zoom (~24%/notch), เพิ่ม Batch Pre-fill Modal + Image Markup Canvas + Auto-Assign บน Web Clash และเพิ่ม `CameraPose.SectionBox` Fallback + คำสั่ง Materialize Saved Viewpoints บน Navisworks | v21 | `BIMIssueManager-Setup-3.11.0.0.exe` |
 | **v3.10.0.0** | **Cross-System Reliability, Server RBAC, 3D Precision, R2 Compaction & Realtime Handshake (`R1`–`R16`)**: รวม Cloud `ChannelId` รายอาคาร, รักษาฟิลด์ Desktop ↔ Web ครบทุกฟิลด์, Viewpoint Fallback (`CameraPose`/`PinMeters`), จัดสรร `DisplayId` กลาง, Field-Level Merge + Clock Skew Guard, ป้องกัน Dual Auto-Sync (Cloud vs OneDrive), Server-Side Per-Issue RBAC + `is_suspended` + `009` trigger fix, Web 3D Camera/SectionBox + `ifcExpress`/`revit` Refs + Per-Model `OriginOffset` (`013`) + เตือน `CoordinateMode`, Web Draft/Publish & Delete Tombstone, Reset Watermark หลัง Backup Restore, R2 Content-Addressed Media + Compaction + Poison Package Quarantine, Relational Cloud Issues + Supabase Realtime (`014`) + Signed Media Auto-Retry และ Client Version/Schema Handshake (`R10`) | v21 | `BIMIssueManager-Setup-3.10.0.0.exe` |
@@ -58,6 +59,22 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.11.0.2** (2026-12-07) — Security & RLS Hardening, R7 RBAC Fix, Revit Runtime Guard & Web Portal Edit/Preset Parity
+
+**English**
+
+- **Supabase RLS & Global Suspension Hardening (Migration `016`)**: Locked down `cloud_sync_tokens`, `cloud_sync_packages`, `cloud_sync_logs`, `cloud_building_models`, and 12 legacy Migration `001` tables (`service_role` only + revoked direct `authenticated` DML defaults), removed cross-tenant `issues_assignee_or_member_update`, restored `fn_is_super_admin()` inside `fn_user_has_project_access()`, blocked globally suspended JWTs in RLS, revoked `desktop_user_tokens` upon global suspension, and restricted `projects` `DELETE` to Super Admins.
+- **R7 Identity & Display Name Spoofing Fix (`web-portal`)**: Separated bracketed discipline watcher tokens (`[AR]`, `[MEP]`) from exact `,`/`;`-delimited Assignee tokens (eliminating substring & 2-letter code false positives), prevented conflicting/1-character display names in `/api/auth/profile` and `cloud-sync-push-guard.ts`, and scoped non-SuperAdmin `TeamAdmin` profile edits strictly to project metadata.
+- **Desktop Sign-In URL Validation & Revit Runtime Guard**: Enforced HTTPS (loopback HTTP only) and same-origin `verificationUrl` validation in `DesktopSignInForm` + `DesktopAuthSession`; replaced hardcoded machine paths in `Revit/BIMIssueManager.Revit.csproj` with dynamic SDK/NuGet discovery and added host `.NET 8` vs `.NET 10` runtime compatibility checks in `BIMIssueManagerSetup.cs`.
+- **Web Portal Edit Issue Modal, 3D Pushpin Settings, Free Orbit & Presets**: Added full `EditIssueModal` with base-snapshot concurrent diff patching, canonical timeline merge keys, required custom fields validation, live 3D Pushpin Settings parity, Navisworks-style Free Orbit, and desktop-matching `PresetComboBox` controls for `Type` and `Subtype` across Create/Edit/Batch modals.
+
+**ภาษาไทย**
+
+- **ปิดช่องโหว่ Supabase RLS & Global Suspend (Migration `016`)**: ล็อกตาราง Cloud Sync และ 12 ตารางจาก Migration `001` ให้เข้าถึงเฉพาะ `service_role` พร้อมลบ policy อ่าน/แก้ข้ามโครงการ, คืนสิทธิ์ `fn_is_super_admin()` ใน `fn_user_has_project_access()`, บล็อก JWT ที่ถูก Global Suspend ในระดับ RLS พร้อมเพิกถอน `desktop_user_tokens` และจำกัดสิทธิ์ลบ `projects` เฉพาะ Super Admin
+- **รัดกุม R7 RBAC & ป้องกันสวมรอย Display Name บน Web Portal**: แยกแท็กสายงาน (`[AR]`, `[MEP]`) ออกจากสิทธิ์ `Assignee` พร้อมเทียบแบบ exact token แทนการค้นคำย่อย, บล็อกชื่อซ้ำ/ชื่อ 1 ตัวอักษรใน `/api/auth/profile` และ `cloud-sync-push-guard.ts`, และจำกัดการแก้ไขข้อมูลสมาชิกโดย `TeamAdmin` ไว้เฉพาะภายในโปรเจกต์
+- **ตรวจสอบ URL เข้าสู่ระบบ & ตัวกันพลาด Runtime ของ Revit**: บังคับตรวจสอบ `https://` (ยกเว้น loopback) และ Origin ของ `verificationUrl` ใน `DesktopSignInForm` ก่อนเปิดเบราว์เซอร์; เปลี่ยน path ใน `BIMIssueManager.Revit.csproj` เป็นการค้นหา SDK/NuGet อัตโนมัติ และเพิ่มตัวตรวจ `.NET 8` vs `.NET 10` ของเครื่องผู้ใช้ใน Installer
+- **Web Edit Issue Modal, ตั้งค่าหมุด 3D, Free Orbit & PresetComboBox**: เพิ่มหน้าต่างแก้ไขประเด็นเต็มรูปแบบพร้อม patch เฉพาะฟิลด์ที่แก้จริง, ตั้งค่าหมุด 3D, Free Orbit และช่องเลือก+พิมพ์เอง (`PresetComboBox`) สำหรับ `Type` และ `Subtype` ตรงกับ Navisworks ครบทุกหน้าต่าง
 
 ### **v3.11.0.1** (2026-12-06) — Non-Blocking Async Cloud Sync, Revit Modal Owner Fix & Web 3D/UX Polish
 

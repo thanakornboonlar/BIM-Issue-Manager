@@ -325,6 +325,25 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
+    if (action === "suspend") {
+      try {
+        await supabase
+          .from("desktop_user_tokens")
+          .update({ is_revoked: true })
+          .eq("user_id", targetUserRecord.id);
+      } catch {
+        // non-fatal
+      }
+      try {
+        await supabase
+          .from("desktop_user_tokens")
+          .update({ is_revoked: true })
+          .ilike("email", email);
+      } catch {
+        // non-fatal
+      }
+    }
+
     if (action === "reactivate") {
       try {
         await supabase

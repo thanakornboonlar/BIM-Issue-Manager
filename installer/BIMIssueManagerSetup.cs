@@ -424,6 +424,61 @@ namespace BIMIssueManagerSetup
             return "2026";
         }
 
+        internal static string ExtractYearFromAddinsRoot(string addinsRoot)
+        {
+            if (string.IsNullOrWhiteSpace(addinsRoot))
+            {
+                return null;
+            }
+
+            var trimmed = addinsRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var parts = trimmed.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
+            for (var i = parts.Length - 1; i >= 0; i--)
+            {
+                foreach (var y in SupportedYears)
+                {
+                    if (string.Equals(parts[i], y, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return y;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        internal static int DetectHostDotNetMajor(string addinsRoot)
+        {
+            var year = ExtractYearFromAddinsRoot(addinsRoot);
+            if (!string.IsNullOrEmpty(year))
+            {
+                var revitDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                    "Autodesk",
+                    "Revit " + year);
+                foreach (var cfgName in new[] { "AddInManager.runtimeconfig.json", "UIFrameworkServices.runtimeconfig.json" })
+                {
+                    var cfgPath = Path.Combine(revitDir, cfgName);
+                    if (File.Exists(cfgPath))
+                    {
+                        try
+                        {
+                            var text = File.ReadAllText(cfgPath);
+                            if (text.IndexOf("\"net10.0\"", StringComparison.OrdinalIgnoreCase) >= 0) return 10;
+                            if (text.IndexOf("\"net8.0\"", StringComparison.OrdinalIgnoreCase) >= 0) return 8;
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+
+                return string.Equals(year, "2025", StringComparison.OrdinalIgnoreCase) ? 8 : 10;
+            }
+
+            return 10;
+        }
+
         internal static string GetAddinsFolder(string year, bool perUser)
         {
             var resolvedYear = string.IsNullOrWhiteSpace(year) ? DetectBestYear() : year.Trim();
@@ -583,7 +638,12 @@ namespace BIMIssueManagerSetup
 
             if (options.InstallRevit)
             {
-                InstallRevitInternal(revitRoot, options, log);
+                var installedRevit = InstallRevitInternal(revitRoot, options, log);
+                if (!installedRevit && !options.InstallNavisworks)
+                {
+                    throw new InvalidOperationException(
+                        "The bundled Revit add-in requires Autodesk Revit running .NET 10 (e.g., Revit 2026.5+ / 2027), which is incompatible with the selected .NET 8 Revit host.");
+                }
             }
 
             return true;
@@ -657,7 +717,7 @@ namespace BIMIssueManagerSetup
             }
         }
 
-        private static void InstallRevitInternal(string addinsRoot, SetupOptions options, Action<string> log)
+        private static bool InstallRevitInternal(string addinsRoot, SetupOptions options, Action<string> log)
         {
             Directory.CreateDirectory(addinsRoot);
             var installFolder = RevitLocator.GetInstallFolder(addinsRoot);
@@ -683,6 +743,56 @@ namespace BIMIssueManagerSetup
             try
             {
                 Payload.ExtractResourceTo("revit-payload.zip", staging);
+
+                var hostMajor = RevitLocator.DetectHostDotNetMajor(addinsRoot);
+                var payloadMajor = 10;
+                var runtimeMarkerPath = Path.Combine(staging, "revit-runtime.txt");
+                if (File.Exists(runtimeMarkerPath))
+                {
+                    try
+                    {
+                        var markerText = File.ReadAllText(runtimeMarkerPath);
+                        if (markerText.IndexOf("net8.0", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            payloadMajor = 8;
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                var net8StagingDir = Path.Combine(staging, "net8");
+                if (hostMajor == 8 && Directory.Exists(net8StagingDir) && File.Exists(Path.Combine(net8StagingDir, "BIMIssueManager.Revit.dll")))
+                {
+                    log("Detected .NET 8 Revit host; selecting .NET 8 compatibility add-in payload.");
+                    foreach (var net8File in Directory.GetFiles(net8StagingDir, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        File.Copy(net8File, Path.Combine(staging, Path.GetFileName(net8File)), true);
+                    }
+                    payloadMajor = 8;
+                }
+
+                TryDeleteDirectory(net8StagingDir);
+                if (File.Exists(runtimeMarkerPath))
+                {
+                    try { File.Delete(runtimeMarkerPath); } catch { }
+                }
+
+                if (payloadMajor > hostMajor)
+                {
+                    log("WARNING: Skipping Revit add-in deployment to " + addinsRoot + " because the host runs .NET " + hostMajor + " while this payload targets .NET " + payloadMajor + ".");
+                    try
+                    {
+                        if (backupFolder != null && Directory.Exists(backupFolder)) Directory.Move(backupFolder, installFolder);
+                        if (backupManifest != null && File.Exists(backupManifest)) File.Move(backupManifest, manifestPath);
+                    }
+                    catch
+                    {
+                    }
+                    return false;
+                }
+
                 Directory.CreateDirectory(installFolder);
 
                 var stagedManifest = Path.Combine(staging, Program.RevitManifestFileName);
@@ -735,6 +845,7 @@ namespace BIMIssueManagerSetup
                 }
 
                 log("Revit add-in installation completed at " + addinsRoot);
+                return true;
             }
             catch
             {

@@ -5,11 +5,10 @@ import { createPortal } from "react-dom";
 import { Check, PenLine, Plus, RotateCcw, Sparkles, User, Users, X } from "lucide-react";
 import { ClashButton, tr, type Language } from "./ClashControls";
 import { ImageMarkupEditor } from "./ui/ImageMarkupEditor";
-import { PresetComboBox } from "./ui/PresetComboBox";
+import { IssueTypeSubtypeFields } from "./ui/IssueTypeSubtypeFields";
 import {
   ALL_ISSUE_SUBTYPE_PRESETS,
   ISSUE_TYPE_PRESETS,
-  getIssueSubtypePresets,
 } from "@/lib/issue-presets";
 import type { MemberPickerOption } from "@/lib/clash-workspace";
 import type { BimCustomFieldDefinition, BimIssueModel, IssuePriority, IssueStatus } from "@/lib/types";
@@ -234,6 +233,7 @@ export function CreateIssueModal({
             const nextImages = issue.images.length
               ? [{ ...issue.images[0], dataUrl: chosenImage }, ...issue.images.slice(1)]
               : issue.images;
+            const cleanIssueType = issue.issueType?.trim() || undefined;
             const cleanSubtype = issue.issueSubtype?.trim() || undefined;
             const cleanStartDate = issue.startDate?.trim() || undefined;
             const cleanedCustomFields = issue.customFieldValues
@@ -250,6 +250,7 @@ export function CreateIssueModal({
               rootCause: issue.rootCause.trim(),
               level: issue.level.trim(),
               location: issue.location.trim(),
+              issueType: cleanIssueType,
               issueSubtype: cleanSubtype,
               startDate: cleanStartDate,
               customFieldValues:
@@ -401,42 +402,13 @@ export function CreateIssueModal({
         </section>
         {field("title", "Title", "ชื่อประเด็น")}
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <div className="grid gap-1 text-xs font-medium text-bim-ink2">
-            <span>{th ? "ประเภทประเด็น (Type)" : "Issue type"}</span>
-            <PresetComboBox
-              lang={lang}
-              value={issue.issueType ?? ""}
-              onChange={(nextType) => setIssue({ ...issue, issueType: nextType })}
-              options={ISSUE_TYPE_PRESETS}
-              placeholder={th ? "เลือกหรือพิมพ์ประเภท..." : "Select or type issue type..."}
-              ariaLabel={th ? "เลือกประเภทประเด็น" : "Select issue type"}
-              tooltipTitle={th ? "เลือกประเภทประเด็น (Type)" : "Select Issue Type"}
-              tooltipDescription={
-                th
-                  ? "เลือกประเภทมาตรฐาน (Coordination, Clash, Design, Quality, Safety) หรือพิมพ์เอง"
-                  : "Pick a standard type (Coordination, Clash, Design, Quality, Safety) or type a custom value."
-              }
-              tooltipHint={th ? "ประเภทย่อยจะปรับตามประเภทที่เลือกอัตโนมัติ" : "Subtype suggestions update dynamically from Type."}
-            />
-          </div>
-          <div className="grid gap-1 text-xs font-medium text-bim-ink2">
-            <span>{th ? "ประเภทย่อย (Subtype)" : "Subtype"}</span>
-            <PresetComboBox
-              lang={lang}
-              value={issue.issueSubtype ?? ""}
-              onChange={(nextSubtype) => setIssue({ ...issue, issueSubtype: nextSubtype })}
-              options={getIssueSubtypePresets(issue.issueType)}
-              placeholder={th ? "เลือกหรือพิมพ์ประเภทย่อย..." : "Select or type subtype..."}
-              ariaLabel={th ? "เลือกประเภทย่อย" : "Select issue subtype"}
-              tooltipTitle={th ? "เลือกประเภทย่อย (Subtype)" : "Select Issue Subtype"}
-              tooltipDescription={
-                th
-                  ? "เลือกรายการย่อยตามประเภทที่เลือก (เช่น Hard Clash, Clearance, Duplicate) หรือพิมพ์เอง"
-                  : "Pick a subtype matching the chosen Issue Type (e.g. Hard Clash, Clearance, Duplicate) or enter custom text."
-              }
-              tooltipHint={th ? "เลือกช่องแรกเพื่อล้างค่าได้ทันที" : "Select the first row to clear Subtype."}
-            />
-          </div>
+          <IssueTypeSubtypeFields
+            lang={lang}
+            issueType={issue.issueType ?? ""}
+            issueSubtype={issue.issueSubtype ?? ""}
+            onIssueTypeChange={(nextType) => setIssue({ ...issue, issueType: nextType })}
+            onIssueSubtypeChange={(nextSubtype) => setIssue({ ...issue, issueSubtype: nextSubtype })}
+          />
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <label className="grid gap-1 text-xs font-medium text-bim-ink2">

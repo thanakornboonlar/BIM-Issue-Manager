@@ -8868,14 +8868,128 @@ test("issue-presets matches Desktop IssueTypePresets & PresetComboBox is wired a
   );
 
   const comboSrc = fs.readFileSync(path.join(rootDir, "src", "components", "ui", "PresetComboBox.tsx"), "utf8");
-  for (const token of ["h-9", "focus-visible:ring-2", "RichTooltip", 'role="listbox"', "stopPropagation"]) {
+  for (const token of [
+    "h-9",
+    "focus-within:ring-2",
+    "focus-visible:ring-2",
+    "RichTooltip",
+    'role="listbox"',
+    "stopPropagation",
+    'document.addEventListener("keydown"',
+    "inputRef.current?.focus()",
+    "toggleAriaLabel",
+    "safeActiveIndex",
+  ]) {
     assert.ok(comboSrc.includes(token), `PresetComboBox missing expected token: ${token}`);
+  }
+
+  const sharedFieldsSrc = fs.readFileSync(
+    path.join(rootDir, "src", "components", "ui", "IssueTypeSubtypeFields.tsx"),
+    "utf8",
+  );
+  for (const token of ["PresetComboBox", "ISSUE_TYPE_PRESETS", "getIssueSubtypePresets", "htmlFor"]) {
+    assert.ok(sharedFieldsSrc.includes(token), `IssueTypeSubtypeFields missing expected token: ${token}`);
   }
 
   for (const rel of ["EditIssueModal.tsx", "CreateIssueModal.tsx", "BatchClashCreateModal.tsx"]) {
     const src = fs.readFileSync(path.join(rootDir, "src", "components", rel), "utf8");
-    for (const token of ["PresetComboBox", "ISSUE_TYPE_PRESETS", "getIssueSubtypePresets"]) {
-      assert.ok(src.includes(token), `${rel} missing expected preset token: ${token}`);
-    }
+    assert.ok(src.includes("IssueTypeSubtypeFields"), `${rel} must use shared IssueTypeSubtypeFields`);
   }
+
+  const createSrc = fs.readFileSync(path.join(rootDir, "src", "components", "CreateIssueModal.tsx"), "utf8");
+  assert.ok(createSrc.includes("issue.issueType?.trim()"), "CreateIssueModal trims issueType before save");
+
+  const editSrc = fs.readFileSync(path.join(rootDir, "src", "components", "EditIssueModal.tsx"), "utf8");
+  assert.ok(
+    editSrc.includes("prev.filter((id) => id !== key)"),
+    "EditIssueModal clears key from touchedCustomFieldIds when reverted to baseline",
+  );
+});
+
+test("Wave 1 P0 hardening: migration 016 RLS, R7 identity tokens & spoofing guards", () => {
+  // P0-1 & P0-2: Migration 016 locks down tables, restores Super Admin, blocks suspended JWTs, and protects projects DELETE
+  const mig016 = fs.readFileSync(
+    path.join(rootDir, "supabase/migrations/016_rls_and_suspend_hardening.sql"),
+    "utf8"
+  );
+  for (const fragment of [
+    "bim_account_suspended",
+    "public.fn_is_super_admin()",
+    "'cloud_sync_tokens'",
+    "'cloud_sync_packages'",
+    "'cloud_sync_logs'",
+    "'cloud_building_models'",
+    "issues_assignee_or_member_update",
+    "'issue_images'",
+    "'team_members'",
+    "'sync_packages'",
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated",
+    "p_projects_super_admin_delete",
+    "ALTER PUBLICATION supabase_realtime DROP TABLE",
+  ]) {
+    assert.ok(mig016.includes(fragment), `Migration 016 missing security fragment: ${fragment}`);
+  }
+
+  const memberStatusSrc = fs.readFileSync(
+    path.join(rootDir, "src/app/api/auth/member-status/route.ts"),
+    "utf8"
+  );
+  assert.ok(
+    memberStatusSrc.includes("desktop_user_tokens") && memberStatusSrc.includes("is_revoked: true"),
+    "member-status global suspend must revoke desktop_user_tokens"
+  );
+
+  const memberProfileSrc = fs.readFileSync(
+    path.join(rootDir, "src/app/api/auth/member-profile/route.ts"),
+    "utf8"
+  );
+  assert.ok(
+    memberProfileSrc.includes("isActorSuperAdmin || targetUserId === auth.user.id"),
+    "member-profile must restrict global user_metadata updates to SuperAdmin or self"
+  );
+
+  const profileRouteSrc = fs.readFileSync(
+    path.join(rootDir, "src/app/api/auth/profile/route.ts"),
+    "utf8"
+  );
+  assert.ok(
+    profileRouteSrc.includes("status: 409"),
+    "profile PATCH must block conflicting project member display names"
+  );
+
+  // P0-3: sanitizeProfilePatchInput rejects 1-char names ("a")
+  assert.equal(authRbac.sanitizeProfilePatchInput({ displayName: "a" }).ok, false);
+  assert.equal(authRbac.sanitizeProfilePatchInput({ displayName: "Al" }).ok, true);
+
+  // P0-3: disciplineCode "AR" never escalates Assignee on "Karn", "Mark", or "Structural", while keeping "[AR]" Watcher
+  const arTokens = issuePermissions.buildUserIdentityTokens({
+    displayName: "Wichai R.",
+    email: "wichai@bim.local",
+    teamMembers: [
+      { displayName: "Wichai R.", email: "wichai@bim.local", role: "Architect", department: "AR", disciplineCode: "AR", isAdmin: false },
+      { displayName: "Karn", email: "karn@bim.local", role: "Coordinator", department: "BIM", disciplineCode: "MEP", isAdmin: true },
+    ],
+  });
+  assert.equal(issuePermissions.resolveIssueParticipantRole({ assignee: "Karn", watchers: [] }, arTokens), "None");
+  assert.equal(issuePermissions.resolveIssueParticipantRole({ assignee: "Mark", watchers: [] }, arTokens), "None");
+  assert.equal(issuePermissions.resolveIssueParticipantRole({ assignee: "Structural", watchers: [] }, arTokens), "None");
+  assert.equal(issuePermissions.resolveIssueParticipantRole({ assignee: "Karn", watchers: ["[AR]"] }, arTokens), "Watcher");
+  assert.equal(issuePermissions.resolveIssueParticipantRole({ assignee: "Wichai R. (Architect)", watchers: [] }, arTokens), "Assignee");
+
+  // P0-3: Spoofing displayName="a" or another member's displayName ("Karn") cannot bypass R7 RBAC
+  const spoofTokens = issuePermissions.buildUserIdentityTokens({
+    displayName: "Karn",
+    email: "attacker@bim.local",
+    teamMembers: [
+      { displayName: "Karn", email: "karn@bim.local", role: "MEP Lead", department: "MEP", disciplineCode: "MEP", isAdmin: false },
+    ],
+  });
+  assert.equal(
+    issuePermissions.resolveIssueParticipantRole({ assignee: "Someone", watchers: ["[MEP]"] }, spoofTokens),
+    "None",
+    "email-mismatched user must never inherit another member's disciplineCode via displayName"
+  );
+
+  const aSpoofTokens = issuePermissions.buildUserIdentityTokens({ displayName: "a", email: "attacker@bim.local" });
+  assert.equal(issuePermissions.resolveIssueParticipantRole({ assignee: "Karn", watchers: ["Suda"] }, aSpoofTokens), "None");
 });

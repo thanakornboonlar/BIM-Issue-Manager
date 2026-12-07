@@ -19,6 +19,7 @@ export interface PresetComboBoxProps {
   lang: "th" | "en";
   placeholder?: string;
   ariaLabel: string;
+  toggleAriaLabel?: string;
   tooltipTitle: string;
   tooltipDescription: string;
   tooltipHint?: string;
@@ -35,9 +36,6 @@ interface MenuCoords {
   maxHeight: number;
 }
 
-const focusRingClass =
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40";
-
 export function PresetComboBox({
   value,
   onChange,
@@ -45,6 +43,7 @@ export function PresetComboBox({
   lang,
   placeholder,
   ariaLabel,
+  toggleAriaLabel,
   tooltipTitle,
   tooltipDescription,
   tooltipHint,
@@ -54,6 +53,8 @@ export function PresetComboBox({
 }: PresetComboBoxProps) {
   const th = lang === "th";
   const resolvedEmptyLabel = emptyLabel ?? (th ? "— ไม่ระบุ (ว่าง) —" : "— None (Clear) —");
+  const resolvedToggleLabel =
+    toggleAriaLabel ?? (th ? `เปิดรายการ${ariaLabel}` : `Toggle ${ariaLabel} options`);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listboxId = useId();
@@ -62,6 +63,7 @@ export function PresetComboBox({
   const [activeIndex, setActiveIndex] = useState(0);
 
   const menuItems = useMemo(() => ["", ...options], [options]);
+  const safeActiveIndex = Math.min(Math.max(activeIndex, 0), Math.max(0, menuItems.length - 1));
 
   const normalizedValue = value.trim().toLowerCase();
   const matchedIndex = useMemo(() => {
@@ -106,12 +108,22 @@ export function PresetComboBox({
       if (target && containerRef.current?.contains(target)) return;
       setOpen(false);
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        inputRef.current?.focus();
+      }
+    };
     const handleReflow = () => updateMenuPosition();
     document.addEventListener("pointerdown", handlePointerDown, true);
+    document.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("resize", handleReflow);
     window.addEventListener("scroll", handleReflow, true);
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown, true);
+      document.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("resize", handleReflow);
       window.removeEventListener("scroll", handleReflow, true);
     };
@@ -121,6 +133,7 @@ export function PresetComboBox({
     if (disabled) return;
     setActiveIndex(matchedIndex >= 0 ? matchedIndex : 0);
     setOpen(true);
+    inputRef.current?.focus();
   };
 
   const selectItem = (nextVal: string) => {
@@ -129,10 +142,40 @@ export function PresetComboBox({
     inputRef.current?.focus();
   };
 
+  const toggleButton = (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-label={resolvedToggleLabel}
+      aria-expanded={open}
+      aria-controls={listboxId}
+      onClick={() => {
+        if (open) {
+          setOpen(false);
+          inputRef.current?.focus();
+        } else {
+          openMenu();
+        }
+      }}
+      className={`inline-flex h-full w-8 shrink-0 cursor-pointer items-center justify-center rounded-r border-l border-bim-line bg-bim-surfaceAlt transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/40 ${
+        open
+          ? "bg-bim-brandSoft text-bim-brandDark"
+          : "text-bim-ink2 hover:bg-bim-brandSoft hover:text-bim-brandDark"
+      } disabled:cursor-not-allowed`}
+    >
+      <ChevronDown
+        className={`h-3.5 w-3.5 motion-safe:transition-transform motion-safe:duration-150 ${
+          open ? "rotate-180" : ""
+        }`}
+        aria-hidden
+      />
+    </button>
+  );
+
   return (
     <div ref={containerRef} className="relative flex w-full items-center">
       <div
-        className={`flex h-9 w-full overflow-hidden rounded border border-bim-lineStrong bg-bim-surface transition-colors focus-within:border-bim-brand ${
+        className={`flex h-9 w-full items-center rounded border border-bim-lineStrong bg-bim-surface transition-colors focus-within:border-bim-brand focus-within:ring-2 focus-within:ring-bim-brand/40 ${
           disabled ? "opacity-60" : ""
         }`}
       >
@@ -146,7 +189,7 @@ export function PresetComboBox({
           aria-controls={listboxId}
           aria-autocomplete="list"
           aria-activedescendant={
-            open && activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined
+            open && safeActiveIndex >= 0 ? `${listboxId}-opt-${safeActiveIndex}` : undefined
           }
           disabled={disabled}
           value={value}
@@ -158,18 +201,23 @@ export function PresetComboBox({
               if (!open) {
                 openMenu();
               } else {
-                setActiveIndex((prev) => (prev + 1) % menuItems.length);
+                setActiveIndex((safeActiveIndex + 1) % menuItems.length);
               }
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
               if (!open) {
                 openMenu();
               } else {
-                setActiveIndex((prev) => (prev - 1 + menuItems.length) % menuItems.length);
+                setActiveIndex((safeActiveIndex - 1 + menuItems.length) % menuItems.length);
               }
-            } else if (e.key === "Enter" && open && activeIndex >= 0 && activeIndex < menuItems.length) {
+            } else if (
+              e.key === "Enter" &&
+              open &&
+              safeActiveIndex >= 0 &&
+              safeActiveIndex < menuItems.length
+            ) {
               e.preventDefault();
-              selectItem(menuItems[activeIndex]);
+              selectItem(menuItems[safeActiveIndex]);
             } else if (e.key === "Escape" && open) {
               e.preventDefault();
               e.stopPropagation();
@@ -178,39 +226,21 @@ export function PresetComboBox({
               setOpen(false);
             }
           }}
-          className={`min-w-0 flex-1 bg-transparent px-2.5 text-xs text-bim-ink placeholder:text-bim-ink3 focus:outline-none ${focusRingClass}`}
+          className="min-w-0 flex-1 rounded-l bg-transparent px-2.5 text-xs text-bim-ink placeholder:text-bim-ink3 focus:outline-none"
         />
-        <RichTooltip
-          layout="contents"
-          align="right"
-          title={tooltipTitle}
-          description={tooltipDescription}
-          hint={tooltipHint}
-        >
-          <button
-            type="button"
-            disabled={disabled}
-            aria-label={ariaLabel}
-            aria-expanded={open}
-            aria-controls={listboxId}
-            onClick={() => {
-              if (open) setOpen(false);
-              else openMenu();
-            }}
-            className={`inline-flex h-full w-8 shrink-0 cursor-pointer items-center justify-center border-l border-bim-line bg-bim-surfaceAlt transition-colors duration-150 ${focusRingClass} ${
-              open
-                ? "bg-bim-brandSoft text-bim-brandDark"
-                : "text-bim-ink2 hover:bg-bim-brandSoft hover:text-bim-brandDark"
-            } disabled:cursor-not-allowed`}
+        {!open ? (
+          <RichTooltip
+            layout="contents"
+            align="right"
+            title={tooltipTitle}
+            description={tooltipDescription}
+            hint={tooltipHint}
           >
-            <ChevronDown
-              className={`h-3.5 w-3.5 motion-safe:transition-transform motion-safe:duration-150 ${
-                open ? "rotate-180" : ""
-              }`}
-              aria-hidden
-            />
-          </button>
-        </RichTooltip>
+            {toggleButton}
+          </RichTooltip>
+        ) : (
+          toggleButton
+        )}
       </div>
 
       {open && coords && (
@@ -231,7 +261,7 @@ export function PresetComboBox({
           {menuItems.map((item, idx) => {
             const isEmpty = item === "";
             const isSelected = matchedIndex === idx;
-            const isActive = activeIndex === idx;
+            const isActive = safeActiveIndex === idx;
             return (
               <li
                 key={isEmpty ? "__empty__" : item}

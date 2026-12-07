@@ -110,6 +110,86 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
+  const profileEmailLower = (auth.user.email ?? "").trim().toLowerCase();
+  const desiredLower = profile.displayName.trim().toLowerCase();
+  try {
+    const callerProjectIds = new Set<string>();
+    const { data: callerById } = await supabase
+      .from("project_members")
+      .select("project_id")
+      .eq("user_id", auth.user.id);
+    for (const row of callerById ?? []) {
+      const pid = String((row as { project_id?: unknown }).project_id ?? "").trim();
+      if (pid) callerProjectIds.add(pid);
+    }
+    if (profileEmailLower) {
+      const { data: callerByEmail } = await supabase
+        .from("project_members")
+        .select("project_id")
+        .ilike("email", profileEmailLower);
+      for (const row of callerByEmail ?? []) {
+        const pid = String((row as { project_id?: unknown }).project_id ?? "").trim();
+        if (pid) callerProjectIds.add(pid);
+      }
+    }
+
+    if (callerProjectIds.size > 0) {
+      const pidList = Array.from(callerProjectIds);
+      const { data: peerRows } = await supabase
+        .from("project_members")
+        .select("user_id, email, display_name")
+        .in("project_id", pidList);
+
+      for (const peer of (peerRows ?? []) as Array<Record<string, unknown>>) {
+        const peerId = String(peer.user_id ?? "").trim();
+        const peerEmail = String(peer.email ?? "").trim().toLowerCase();
+        if (
+          (peerId && peerId === auth.user.id) ||
+          (peerEmail && profileEmailLower && peerEmail === profileEmailLower)
+        ) {
+          continue;
+        }
+        const peerName = String(peer.display_name ?? "").trim().toLowerCase();
+        const peerLocal = peerEmail.split("@")[0]?.trim() ?? "";
+        if (
+          (peerName && peerName === desiredLower) ||
+          (peerEmail && peerEmail === desiredLower) ||
+          (peerLocal.length >= 2 && peerLocal === desiredLower)
+        ) {
+          return NextResponse.json(
+            { error: "Display name conflicts with another member in your project." },
+            { status: 409, headers: NO_STORE_HEADERS }
+          );
+        }
+      }
+
+      const { data: projRows } = await supabase
+        .from("projects")
+        .select("team_members_json")
+        .in("id", pidList);
+      for (const proj of (projRows ?? []) as Array<{ team_members_json?: unknown }>) {
+        for (const tm of parseTeamMemberJsonList(proj.team_members_json)) {
+          const tmEmail = (tm.email ?? "").trim().toLowerCase();
+          if (tmEmail && profileEmailLower && tmEmail === profileEmailLower) continue;
+          const tmName = (tm.displayName ?? "").trim().toLowerCase();
+          const tmLocal = tmEmail.split("@")[0]?.trim() ?? "";
+          if (
+            (tmName && tmName === desiredLower) ||
+            (tmEmail && tmEmail === desiredLower) ||
+            (tmLocal.length >= 2 && tmLocal === desiredLower)
+          ) {
+            return NextResponse.json(
+              { error: "Display name conflicts with another member in your project." },
+              { status: 409, headers: NO_STORE_HEADERS }
+            );
+          }
+        }
+      }
+    }
+  } catch {
+    // non-fatal lookup fallback; write still proceeds if schema column is absent
+  }
+
   const { data: existingData, error: fetchErr } = await supabase.auth.admin.getUserById(
     auth.user.id
   );

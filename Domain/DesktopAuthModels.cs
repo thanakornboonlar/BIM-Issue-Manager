@@ -196,6 +196,58 @@ namespace BIMIssueManager.AddIn.Domain
             return IsSamePortalOrigin(PortalBaseUrl, targetUrl);
         }
 
+        public static bool IsAllowedPortalUrl(string url)
+        {
+            var clean = (url ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(clean))
+            {
+                return false;
+            }
+
+            if (!Uri.TryCreate(clean, UriKind.Absolute, out var uri))
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrEmpty(uri.UserInfo) || string.IsNullOrWhiteSpace(uri.Host))
+            {
+                return false;
+            }
+
+            if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                && uri.IsLoopback;
+        }
+
+        public static bool TryValidateVerificationUrl(
+            string portalBaseUrl,
+            string verificationUrl,
+            out string safeVerificationUrl)
+        {
+            safeVerificationUrl = string.Empty;
+            if (!IsAllowedPortalUrl(portalBaseUrl) || !IsAllowedPortalUrl(verificationUrl))
+            {
+                return false;
+            }
+
+            if (!IsSamePortalOrigin(portalBaseUrl, verificationUrl))
+            {
+                return false;
+            }
+
+            if (!Uri.TryCreate(verificationUrl.Trim(), UriKind.Absolute, out var verifiedUri))
+            {
+                return false;
+            }
+
+            safeVerificationUrl = verifiedUri.AbsoluteUri;
+            return true;
+        }
+
         private static bool IsHttpOrHttps(Uri uri)
         {
             return uri != null

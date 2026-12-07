@@ -4,12 +4,11 @@ import { type SetStateAction, useEffect, useMemo, useRef, useState } from "react
 import { createPortal } from "react-dom";
 import { AlertCircle, Check, Info, Layers, Pencil, Plus, User, Users, X } from "lucide-react";
 import { RichTooltip } from "@/components/ui/RichTooltip";
-import { PresetComboBox } from "@/components/ui/PresetComboBox";
+import { IssueTypeSubtypeFields } from "@/components/ui/IssueTypeSubtypeFields";
 import {
   ISSUE_STATUS_OPTIONS,
   ROOT_CAUSE_PRESETS,
 } from "@/components/CreateIssueModal";
-import { ISSUE_TYPE_PRESETS, getIssueSubtypePresets } from "@/lib/issue-presets";
 import {
   createIssueEditDraft,
   customFieldsDiffer,
@@ -150,10 +149,27 @@ export function EditIssueModal({
     setWatcherInput("");
   };
 
+  const untouchedCustomFieldValues = useMemo(() => {
+    const source = (liveIssue ?? issue).customFieldValues ?? {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(source)) {
+      const clean = k.trim().toLowerCase();
+      if (clean) out[clean] = String(v ?? "").trim();
+    }
+    return out;
+  }, [issue, liveIssue]);
+
   const setCustomFieldValue = (fieldId: string, val: string) => {
     const key = fieldId.trim().toLowerCase();
     if (!key) return;
-    setTouchedCustomFieldIds((prev) => (prev.includes(key) ? prev : [...prev, key]));
+    const isReverted = val.trim() === (untouchedCustomFieldValues[key] ?? "");
+    setTouchedCustomFieldIds((prev) =>
+      isReverted
+        ? prev.filter((id) => id !== key)
+        : prev.includes(key)
+          ? prev
+          : [...prev, key],
+    );
     setDraft((prev) => ({
       ...prev,
       customFieldValues: {
@@ -415,47 +431,18 @@ export function EditIssueModal({
               </label>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="grid gap-1 font-medium text-bim-ink2">
-                  <span>{th ? "ประเภทประเด็น (Type)" : "Issue type"}</span>
-                  <PresetComboBox
-                    lang={lang}
-                    value={draft.issueType}
-                    onChange={(nextType) =>
-                      setDraft((prev) => ({ ...prev, issueType: nextType }))
-                    }
-                    options={ISSUE_TYPE_PRESETS}
-                    placeholder={th ? "เลือกหรือพิมพ์ประเภท..." : "Select or type issue type..."}
-                    ariaLabel={th ? "เลือกประเภทประเด็น" : "Select issue type"}
-                    tooltipTitle={th ? "เลือกประเภทประเด็น (Type)" : "Select Issue Type"}
-                    tooltipDescription={
-                      th
-                        ? "เลือกประเภทมาตรฐาน (Coordination, Clash, Design, Quality, Safety) หรือพิมพ์เอง"
-                        : "Pick a standard type (Coordination, Clash, Design, Quality, Safety) or enter custom text."
-                    }
-                    tooltipHint={th ? "ประเภทย่อยจะปรับตามประเภทที่เลือกอัตโนมัติ" : "Subtype options update dynamically when Type changes."}
-                  />
-                </div>
-
-                <div className="grid gap-1 font-medium text-bim-ink2">
-                  <span>{th ? "ประเภทย่อย (Subtype)" : "Subtype"}</span>
-                  <PresetComboBox
-                    lang={lang}
-                    value={draft.issueSubtype}
-                    onChange={(nextSubtype) =>
-                      setDraft((prev) => ({ ...prev, issueSubtype: nextSubtype }))
-                    }
-                    options={getIssueSubtypePresets(draft.issueType)}
-                    placeholder={th ? "เลือกหรือพิมพ์ประเภทย่อย..." : "Select or type subtype..."}
-                    ariaLabel={th ? "เลือกประเภทย่อย" : "Select issue subtype"}
-                    tooltipTitle={th ? "เลือกประเภทย่อย (Subtype)" : "Select Issue Subtype"}
-                    tooltipDescription={
-                      th
-                        ? "เลือกรายการย่อยตามประเภทที่เลือก (เช่น Hard Clash, Clearance, Duplicate) หรือพิมพ์เอง"
-                        : "Pick a subtype for the selected Issue Type (e.g. Hard Clash, Clearance, Duplicate) or enter custom text."
-                    }
-                    tooltipHint={th ? "เลือกแถวแรกเพื่อล้างค่าได้ทันที" : "Choose the first row to clear Subtype."}
-                  />
-                </div>
+                <IssueTypeSubtypeFields
+                  lang={lang}
+                  labelClassName="grid gap-1 font-medium text-bim-ink2"
+                  issueType={draft.issueType}
+                  issueSubtype={draft.issueSubtype}
+                  onIssueTypeChange={(nextType) =>
+                    setDraft((prev) => ({ ...prev, issueType: nextType }))
+                  }
+                  onIssueSubtypeChange={(nextSubtype) =>
+                    setDraft((prev) => ({ ...prev, issueSubtype: nextSubtype }))
+                  }
+                />
 
                 <label className="grid gap-1 font-medium text-bim-ink2">
                   <span>{th ? "สถานะ (Status)" : "Status"}</span>

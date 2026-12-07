@@ -611,6 +611,42 @@ namespace BIMIssueManager.RegressionTests
                     DesktopAuthService.SetSessionOverrideForTest(null, enableOverride: false);
                 }
             });
+            RunPure("DesktopAuthSession rejects untrusted verificationUrl schemes, UNC paths, remote HTTP, and cross-origin redirects", () =>
+            {
+                True(DesktopAuthSession.IsAllowedPortalUrl("https://portal.example.com"), "HTTPS portal allowed");
+                True(DesktopAuthSession.IsAllowedPortalUrl("http://localhost:3000"), "Loopback HTTP allowed");
+                True(DesktopAuthSession.IsAllowedPortalUrl("http://127.0.0.1:3000"), "IPv4 loopback HTTP allowed");
+                True(!DesktopAuthSession.IsAllowedPortalUrl("http://portal.example.com"), "Remote HTTP must be rejected");
+                True(!DesktopAuthSession.IsAllowedPortalUrl("https://user:pass@portal.example.com"), "UserInfo must be rejected");
+                True(!DesktopAuthSession.IsAllowedPortalUrl(@"\\attacker\share\payload.exe"), "UNC path must be rejected");
+                True(!DesktopAuthSession.IsAllowedPortalUrl("file:///C:/Windows/System32/cmd.exe"), "file scheme must be rejected");
+
+                True(
+                    DesktopAuthSession.TryValidateVerificationUrl(
+                        "https://portal.example.com",
+                        "https://portal.example.com/auth/desktop?code=ABCD",
+                        out var safeUrl)
+                    && safeUrl.StartsWith("https://portal.example.com/auth/desktop", StringComparison.Ordinal),
+                    "Same-origin HTTPS verification URL allowed");
+
+                True(!DesktopAuthSession.TryValidateVerificationUrl(
+                        "https://portal.example.com",
+                        "https://evil.example.com/auth/desktop?code=ABCD",
+                        out _),
+                    "Cross-origin verification URL rejected");
+
+                True(!DesktopAuthSession.TryValidateVerificationUrl(
+                        "https://portal.example.com",
+                        @"\\attacker\share\evil.exe",
+                        out _),
+                    "UNC payload rejected as verification URL");
+
+                True(!DesktopAuthSession.TryValidateVerificationUrl(
+                        "https://portal.example.com",
+                        "ms-msdt:/id PCWDiagnostic",
+                        out _),
+                    "Custom URI handler rejected as verification URL");
+            });
         }
     }
 }

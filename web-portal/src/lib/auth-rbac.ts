@@ -273,8 +273,8 @@ export function sanitizeProfilePatchInput(
   }
   const obj = body as Record<string, unknown>;
   const displayName = clampString(obj.displayName ?? obj.full_name, 80);
-  if (!displayName) {
-    return { ok: false, error: "Display name is required (1-80 characters)." };
+  if (!displayName || displayName.length < 2) {
+    return { ok: false, error: "Display name is required (2-80 characters)." };
   }
 
   const parsed = parseUserProfileMetadata({

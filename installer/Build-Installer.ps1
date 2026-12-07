@@ -90,6 +90,30 @@ else {
     Copy-Item (Join-Path $revitBuildDir 'SQLite.Interop.dll') (Join-Path $revitPackageDir 'x64\SQLite.Interop.dll') -Force
 }
 
+Set-Content -Path (Join-Path $revitPackageDir 'revit-runtime.txt') -Value ("tfm={0}" -f $RevitTargetFramework) -Encoding ASCII
+$revit2025Api = 'C:\Program Files\Autodesk\Revit 2025\RevitAPI.dll'
+if (-not $SkipBuild -and $RevitTargetFramework.StartsWith('net10.0') -and (Test-Path $revit2025Api)) {
+    $revitNet8Dir = Join-Path $stagingRoot 'revit-net8'
+    if (Test-Path $revitNet8Dir) { Remove-Item $revitNet8Dir -Recurse -Force }
+    New-Item -ItemType Directory -Path $revitNet8Dir -Force | Out-Null
+    Write-Host "Building Revit add-in (.NET 8 compatibility payload for Revit 2025)..." -ForegroundColor DarkGray
+    & dotnet build (Join-Path $repoRoot 'Revit\BIMIssueManager.Revit.csproj') `
+        --configuration $Configuration `
+        --no-restore `
+        -p:NuGetAudit=false `
+        -p:RevitTargetFramework=net8.0-windows `
+        -p:RevitApiDir=(Split-Path -Parent $revit2025Api) `
+        --output $revitNet8Dir
+    if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $revitNet8Dir 'BIMIssueManager.Revit.dll'))) {
+        $net8PkgDir = Join-Path $revitPackageDir 'net8'
+        New-Item -ItemType Directory -Path $net8PkgDir -Force | Out-Null
+        foreach ($fileName in @('BIMIssueManager.Revit.addin', 'BIMIssueManager.Revit.dll', 'System.Data.SQLite.dll', 'SQLite.Interop.dll')) {
+            $srcNet8 = Join-Path $revitNet8Dir $fileName
+            if (Test-Path $srcNet8) { Copy-Item $srcNet8 (Join-Path $net8PkgDir $fileName) -Force }
+        }
+    }
+}
+
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::CreateFromDirectory(
     $appDir,
