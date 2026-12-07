@@ -14,7 +14,7 @@ import { IssueMediaImage } from "@/components/ui/IssueMediaImage";
 import {
   ArrowDown, ArrowUp, Box, FileText, List, SlidersHorizontal,
   Check, ChevronDown, ChevronLeft,
-  ChevronRight, ChevronUp, RotateCcw, X, Clock, Eye, Layers, MapPin, Pencil, Plus, Target, User, UserPlus, Users, AlertTriangle, Camera, Lock, ShieldCheck,
+  ChevronRight, ChevronUp, RotateCcw, X, Clock, Eye, EyeOff, Layers, MapPin, Pencil, Plus, Target, User, UserPlus, Users, AlertTriangle, Camera, Lock, ShieldCheck,
   PanelLeftClose, PanelLeftOpen, PanelRightOpen, Send, Trash2, Unlock
 } from "lucide-react";
 import { getPriorityTheme, getStatusBadgeClass, ISSUE_STATUS_THEME } from "@/lib/status-theme";
@@ -54,6 +54,7 @@ import type {
 import { ActivityTimeline, IssueCommentComposer } from "@/components/ActivityTimeline";
 import { AttachmentsCard } from "@/components/AttachmentsCard";
 import { BeforeAfterWipe } from "@/components/BeforeAfterWipe";
+import { EditIssueModal } from "@/components/EditIssueModal";
 import { ElementRefsCard } from "@/components/ElementRefsCard";
 
 import { usePortal } from "@/components/portal/PortalProvider";
@@ -165,9 +166,11 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     lifecycleBusy,
     canDeleteIssue,
     canToggleIssuePublish,
+    canEditIssueDetails,
     handleDeleteIssue,
     handleToggleIssuePublish,
     handleUpdateIssueParticipants,
+    handleUpdateIssueDetails,
     handleApproveClose,
     handleSetImageRole,
     handleDeleteImage,
@@ -182,14 +185,19 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   const deleteDialogTitle = useId();
   const deleteDialogDescription = useId();
   const [issueToDelete, setIssueToDelete] = useState<BimIssueModel | null>(null);
+  const [editingIssue, setEditingIssue] = useState<BimIssueModel | null>(null);
   const [descExpanded, setDescExpanded] = useState(false);
   useEffect(() => {
     setDescExpanded(false);
   }, [selectedIssue?.id]);
   useEffect(() => {
-    if (!isActive) deleteDialog.current?.close();
+    if (!isActive) {
+      deleteDialog.current?.close();
+      setEditingIssue(null);
+    }
   }, [isActive]);
   const draftLabel = isTH ? "ฉบับร่าง" : "Draft";
+  const editIssueLabel = isTH ? "แก้ไขประเด็น" : "Edit issue";
   const deleteLabel = isTH ? "ลบประเด็น" : "Delete issue";
   const togglePublicationLabel = selectedIssue?.isPublished === false
     ? (isTH ? "เผยแพร่" : "Publish")
@@ -1044,6 +1052,22 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             onSave={issue=>saveIssues([issue],draft.confirmedDeletion)}
           />
         )}
+        {editingIssue && canEditIssueDetails(editingIssue) && isActive && (
+          <EditIssueModal
+            key={editingIssue.id}
+            issue={editingIssue}
+            lang={lang}
+            canTogglePublish={canToggleIssuePublish(editingIssue)}
+            memberOptions={memberPickerOptions}
+            rootCauseOptions={rootCauseOptions}
+            customFieldDefinitions={activeBuilding.lastSync?.customFields}
+            onCancel={() => setEditingIssue(null)}
+            onSave={(editDraft) => {
+              handleUpdateIssueDetails(editingIssue.id, editDraft);
+              setEditingIssue(null);
+            }}
+          />
+        )}
         <dialog ref={deleteDialog} onClose={() => setIssueToDelete(null)}
           aria-labelledby={deleteDialogTitle} aria-describedby={deleteDialogDescription}
           className="m-auto w-[min(26rem,calc(100%-2rem))] rounded-lg border border-bim-line bg-bim-surface p-5 text-bim-ink shadow-xl backdrop:bg-slate-950/35">
@@ -1215,8 +1239,30 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                         </span>
                       </RichTooltip>
                     </div>
-                    {(canToggleIssuePublish(selectedIssue) || canDeleteIssue(selectedIssue)) && (
+                    {(canEditIssueDetails(selectedIssue) || canToggleIssuePublish(selectedIssue) || canDeleteIssue(selectedIssue)) && (
                       <div className="flex shrink-0 items-center gap-1" aria-busy={lifecycleBusy}>
+                        {canEditIssueDetails(selectedIssue) && (
+                          <RichTooltip
+                            layout="contents"
+                            align="right"
+                            title={editIssueLabel}
+                            description={isTH
+                              ? "แก้ไขหัวข้อ รายละเอียด ประเภท ความสำคัญ วันที่ ชั้น ตำแหน่ง สาเหตุ และฟิลด์กำหนดเองทั้งหมด"
+                              : "Edit title, description, type, priority, dates, level, location, root cause, and custom fields."}
+                            hint={isTH ? "เหมือนหน้าต่าง Issue Editor ของ Navisworks" : "Matches the Desktop Navisworks Issue Editor."}
+                          >
+                            <button
+                              type="button"
+                              disabled={lifecycleBusy}
+                              aria-label={editIssueLabel}
+                              onClick={() => setEditingIssue(selectedIssue)}
+                              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-brandSoft hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              <Pencil size={13} strokeWidth={1.9} aria-hidden />
+                              <span>{isTH ? "แก้ไข" : "Edit"}</span>
+                            </button>
+                          </RichTooltip>
+                        )}
                         {canToggleIssuePublish(selectedIssue) && (
                           <RichTooltip
                             layout="contents"
@@ -1238,11 +1284,11 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                             >
                               {selectedIssue.isPublished === false
                                 ? <Send size={14} strokeWidth={1.85} aria-hidden />
-                                : <Pencil size={14} strokeWidth={1.85} aria-hidden />}
+                                : <EyeOff size={14} strokeWidth={1.85} aria-hidden />}
                             </button>
                           </RichTooltip>
                         )}
-                        {canToggleIssuePublish(selectedIssue) && canDeleteIssue(selectedIssue) && (
+                        {(canEditIssueDetails(selectedIssue) || canToggleIssuePublish(selectedIssue)) && canDeleteIssue(selectedIssue) && (
                           <span className="h-4 w-px shrink-0 bg-bim-line" aria-hidden />
                         )}
                         {canDeleteIssue(selectedIssue) && (
@@ -1371,11 +1417,19 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                     <div className="truncate">
                       <b>Root Cause:</b> {selectedIssue.rootCause || "—"}
                     </div>
+                    {(selectedIssue.issueType || selectedIssue.issueSubtype) && (
+                      <div className="col-span-2 truncate">
+                        <b>Type:</b> {[selectedIssue.issueType, selectedIssue.issueSubtype].filter(Boolean).join(" · ")}
+                      </div>
+                    )}
                     <div className="truncate">
                       <b>Created By:</b> {selectedIssue.createdBy || "—"}
                     </div>
                     <div className="truncate">
                       <b>Updated:</b> {selectedIssue.updatedBy || "—"}
+                      {selectedIssue.startDate && (
+                        <span> · Start {selectedIssue.startDate.slice(0, 10)}</span>
+                      )}
                       {selectedIssue.dueDate && (
                         <span className={isIssueOverdue(selectedIssue) ? " font-bold text-bim-danger" : ""}>
                           {" "}· Due {selectedIssue.dueDate.slice(0, 10)}
@@ -1384,6 +1438,23 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                       )}
                     </div>
                   </div>
+                  {(() => {
+                    const cfDefs = activeBuilding.lastSync?.customFields ?? [];
+                    const cfVals = selectedIssue.customFieldValues ?? {};
+                    const populated = cfDefs
+                      .filter((f) => f.isActive && (cfVals[f.id.trim().toLowerCase()] ?? "").trim())
+                      .sort((a, b) => a.displayOrder - b.displayOrder);
+                    if (populated.length === 0) return null;
+                    return (
+                      <div className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-1 rounded border border-bim-line bg-bim-surfaceAlt px-2 py-1.5 text-[10.5px] text-bim-ink2">
+                        {populated.map((cf) => (
+                          <div key={cf.id} className="truncate">
+                            <b>{cf.name}:</b> {cfVals[cf.id.trim().toLowerCase()]}
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
 
                   {/* Participants: Assignee + Watchers — RBAC-gated, synced to Cloud + .bimsync */}
                   <div className="mt-1.5 space-y-1.5 rounded-md border border-bim-line bg-bim-surfaceAlt p-1.5">

@@ -10,6 +10,7 @@ import {
   canAttachOrReplyOnWeb,
   canChangeIssueStatusOnWeb,
   canDeleteIssueOnWeb,
+  canEditIssueDetailsOnWeb,
   canToggleIssuePublishOnWeb,
   canEditIssueParticipantsOnWeb,
   isIssueOverdue,
@@ -17,6 +18,7 @@ import {
   resolveIssueIdFromQuery,
   resolveIssueParticipantRole
 } from "@/lib/issue-permissions";
+import { applyIssueEditDraft, type IssueEditDraft } from "@/lib/issue-edit";
 import {
   DEFAULT_ISSUE_SORT,
   sortIssuesDirectional,
@@ -430,6 +432,13 @@ function useBuildingState() {
   const lifecyclePermissions = { isReadOnly: effectiveReadOnly, isAdmin: isProjectAdmin, userTokens: actorIdentityTokens };
   const canDeleteIssue = (issue: BimIssueModel | null) => canDeleteIssueOnWeb({ issue, ...lifecyclePermissions });
   const canToggleIssuePublish = (issue: BimIssueModel | null) => canToggleIssuePublishOnWeb({ issue, ...lifecyclePermissions });
+  const canEditIssueDetails = (issue: BimIssueModel | null) =>
+    canEditIssueDetailsOnWeb({
+      issue,
+      isReadOnly: effectiveReadOnly,
+      isAdmin: isProjectAdmin,
+      userTokens: userIdentityTokens,
+    });
 
   const handleToggleIssuePublish = async (issueId: string) => {
     if (!activeProject || !activeBuilding || lifecycleInFlight.current) return;
@@ -623,6 +632,42 @@ function useBuildingState() {
         ? `อัปเดตผู้รับผิดชอบ/ผู้ติดตามของ ${target.displayId || issueId} แล้ว`
         : `Updated assignee/watchers for ${target.displayId || issueId}`
     );
+  };
+
+  const handleUpdateIssueDetails = (issueId: string, editDraft: IssueEditDraft): boolean => {
+    if (!activeProject || !activeBuilding) return false;
+    const target = getIssueForEdit(activeBuilding, issueId);
+    if (!target || !canEditIssueDetails(target)) return false;
+
+    const actorName = authUser?.displayName || authUser?.email || "Modeler";
+    const nowUtc = new Date().toISOString();
+    const { changedFields, updatedIssue } = applyIssueEditDraft(target, editDraft, {
+      actor: actorName,
+      nowUtc,
+      allowPublishToggle: canToggleIssuePublish(target),
+      newTimelineId: newIssueEditTimelineId,
+    });
+    if (changedFields.length === 0) return false;
+
+    queueDebouncedWebPush(
+      activeProject,
+      {
+        ...activeBuilding,
+        issues: activeBuilding.issues.map((issue) => (issue.id === issueId ? updatedIssue : issue)),
+      },
+      `${target.displayId || issueId}: Updated (${changedFields.join(", ")})`,
+      issueId
+    );
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      issues: b.issues.map((issue) => (issue.id === issueId ? updatedIssue : issue)),
+    }));
+    showActionToast(
+      isTH
+        ? `บันทึกการแก้ไข ${target.displayId || issueId} แล้ว (${changedFields.length} รายการ)`
+        : `Updated ${target.displayId || issueId} (${changedFields.join(", ")})`
+    );
+    return true;
   };
 
   const handleApproveClose = (issueId: string) => {
@@ -1412,9 +1457,11 @@ function useBuildingState() {
     lifecycleBusy,
     canDeleteIssue,
     canToggleIssuePublish,
+    canEditIssueDetails,
     handleDeleteIssue,
     handleToggleIssuePublish,
     handleUpdateIssueParticipants,
+    handleUpdateIssueDetails,
     handleApproveClose,
     handleSetImageRole,
     handleDeleteImage,

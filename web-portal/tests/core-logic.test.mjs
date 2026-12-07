@@ -8501,3 +8501,119 @@ test("pin-settings normalizes, persists SSR-safely, formats labels & culls pins 
   assert.ok(vpSrc.includes("shouldShowPushpinAtDistance"));
   assert.ok(settingsPanelSrc.includes("PushpinSettingsPanel"));
 });
+
+test("canEditIssueDetailsOnWeb & applyIssueEditDraft enforce RBAC, R1 presence contract & timeline diffs", () => {
+  const issueEdit = loadTsModule("src/lib/issue-edit.ts", {
+    "./issue-permissions": issuePermissions,
+    "./types": {},
+  });
+
+  const inactiveCfId = "11111111-1111-4111-8111-111111111111";
+  const activeCfId = "22222222-2222-4222-8222-222222222222";
+  const baseIssue = {
+    id: "iss-edit-1",
+    displayId: "ISSUE-029",
+    title: "Conduit clash",
+    description: "Old desc",
+    issueType: "Clash",
+    status: "Open",
+    priority: "Normal",
+    assignee: "Wichai",
+    watchers: ["Suda"],
+    dueDate: "2026-12-10",
+    level: "FL02",
+    location: "C.H-C.1",
+    rootCause: "Design Conflict",
+    isPublished: true,
+    coordinateMode: "Shared",
+    elementRefs: [],
+    images: [],
+    timeline: [],
+    createdBy: "Admin",
+    updatedBy: "Admin",
+    updatedAtUtc: "2026-12-01T00:00:00.000Z",
+    customFieldValues: { [inactiveCfId]: "KeepMe", [activeCfId]: "Zone-A" },
+  };
+
+  // 1. RBAC checks: Admin & Assignee allowed; Watcher, Non-participant, Read-only denied
+  assert.equal(
+    issuePermissions.canEditIssueDetailsOnWeb({ issue: baseIssue, isReadOnly: false, isAdmin: true, userTokens: ["Admin"] }),
+    true
+  );
+  assert.equal(
+    issuePermissions.canEditIssueDetailsOnWeb({ issue: baseIssue, isReadOnly: false, isAdmin: false, userTokens: ["Wichai"] }),
+    true
+  );
+  assert.equal(
+    issuePermissions.canEditIssueDetailsOnWeb({ issue: baseIssue, isReadOnly: false, isAdmin: false, userTokens: ["Suda"] }),
+    false
+  );
+  assert.equal(
+    issuePermissions.canEditIssueDetailsOnWeb({ issue: baseIssue, isReadOnly: false, isAdmin: false, userTokens: ["Outsider"] }),
+    false
+  );
+  assert.equal(
+    issuePermissions.canEditIssueDetailsOnWeb({ issue: baseIssue, isReadOnly: true, isAdmin: true, userTokens: ["Admin"] }),
+    false
+  );
+
+  // 2. Unchanged draft returns empty changedFields
+  const cleanDraft = issueEdit.createIssueEditDraft(baseIssue);
+  const noop = issueEdit.applyIssueEditDraft(baseIssue, cleanDraft, {
+    actor: "Wichai",
+    nowUtc: "2026-12-07T08:00:00.000Z",
+    allowPublishToggle: false,
+  });
+  assert.deepEqual(noop.changedFields, []);
+
+  // 3. Assignee edits multiple fields (without toggling publish, even if draft flips it) + closes issue
+  const editedDraft = {
+    ...cleanDraft,
+    title: "Conduit clash fixed",
+    priority: "High",
+    status: "Closed",
+    dueDate: "", // explicitly cleared previous date -> "" so Desktop clears it
+    level: "FL03",
+    isPublished: false, // ignored because allowPublishToggle: false
+    customFieldValues: { ...cleanDraft.customFieldValues, [activeCfId]: "Zone-B" },
+  };
+  let seq = 0;
+  const applied = issueEdit.applyIssueEditDraft(baseIssue, editedDraft, {
+    actor: "Wichai",
+    nowUtc: "2026-12-07T09:00:00.000Z",
+    allowPublishToggle: false,
+    newTimelineId: () => `tl-${++seq}`,
+  });
+
+  assert.equal(applied.changedFields.includes("Visibility"), false);
+  for (const f of ["Title", "Priority", "Status", "Due Date", "Level", "Custom Fields"]) {
+    assert.ok(applied.changedFields.includes(f), `Missing expected changed field: ${f}`);
+  }
+  assert.equal(applied.updatedIssue.title, "Conduit clash fixed");
+  assert.equal(applied.updatedIssue.dueDate, "");
+  assert.equal(applied.updatedIssue.startDate, undefined, "untouched optional startDate stays undefined (R1)");
+  assert.equal(applied.updatedIssue.isPublished, true, "Assignee cannot toggle published flag without lifecycle permission");
+  assert.equal(applied.updatedIssue.closedBy, "Wichai");
+  assert.equal(applied.updatedIssue.closedAtUtc, "2026-12-07T09:00:00.000Z");
+  assert.equal(applied.updatedIssue.customFieldValues[inactiveCfId], "KeepMe", "inactive custom field preserved");
+  assert.equal(applied.updatedIssue.customFieldValues[activeCfId], "Zone-B");
+  assert.ok(applied.timelineEntries.some((e) => e.kind === "StatusChanged" && e.newValue === "Closed"));
+
+  // 4. Assignee edit passes server-side cloud-sync-rbac validation cleanly (no 403)
+  const rbacResult = cloudSyncRbac.validateSyncPackageMutationsRbac({
+    parsed: { issues: [applied.updatedIssue] },
+    existingIssues: [baseIssue],
+    actorTokens: ["wichai"],
+    isAdmin: false,
+  });
+  assert.equal(rbacResult.ok, true);
+
+  // 5. Building3dWorkspace wires EditIssueModal, canEditIssueDetails, handleUpdateIssueDetails & EyeOff
+  const wsSrc = fs.readFileSync(
+    path.join(rootDir, "src", "components", "workspace", "Building3dWorkspace.tsx"),
+    "utf8"
+  );
+  for (const token of ["EditIssueModal", "canEditIssueDetails", "handleUpdateIssueDetails", "EyeOff"]) {
+    assert.ok(wsSrc.includes(token), `Building3dWorkspace missing Edit Issue token: ${token}`);
+  }
+});

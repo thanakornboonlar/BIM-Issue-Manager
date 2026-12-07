@@ -136,6 +136,20 @@ export function canEditIssueParticipantsOnWeb(params: {
 }
 
 /**
+ * Editing full issue metadata (Title, Description, Priority, Dates, Level, Location, Type/Subtype,
+ * Root Cause, Custom Fields) on the Web Portal. Mirrors `cloud-sync-rbac.ts` `METADATA_FIELDS`
+ * (`TeamAdmin` or the issue's current `Assignee` only; Watchers and Read-Only viewers are excluded).
+ */
+export function canEditIssueDetailsOnWeb(params: {
+  issue: Pick<BimIssueModel, "assignee" | "watchers"> | null | undefined;
+  isReadOnly: boolean;
+  isAdmin: boolean;
+  userTokens: string[];
+}): boolean {
+  return canEditIssueParticipantsOnWeb(params);
+}
+
+/**
  * Canonical watcher list: trims every entry, drops blanks, and de-duplicates
  * case-insensitively while preserving the first-seen casing and order, so
  * `[" Somchai ", "somchai", "", "Karn"]` becomes `["Somchai", "Karn"]`.
