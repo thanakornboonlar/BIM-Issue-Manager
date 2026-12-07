@@ -1,5 +1,6 @@
 import { normalizeWatcherList } from "./issue-permissions";
 import type {
+  BimCustomFieldDefinition,
   BimIssueModel,
   IssuePriority,
   IssueStatus,
@@ -46,18 +47,58 @@ function normalizeCustomFieldsRecord(raw: Record<string, string> | undefined | n
   return out;
 }
 
+interface ChangedCustomFieldEntry {
+  fieldId: string;
+  prev: string;
+  next: string;
+}
+
+function getChangedCustomFieldEntries(
+  baselineValues: Record<string, string> | undefined,
+  draftValues: Record<string, string>,
+): ChangedCustomFieldEntry[] {
+  const mergedDraft = mergeCustomFieldValues(baselineValues, draftValues);
+  const a = normalizeCustomFieldsRecord(baselineValues);
+  const b = normalizeCustomFieldsRecord(mergedDraft);
+  const keys = Array.from(new Set([...Object.keys(a), ...Object.keys(b)])).sort();
+  const entries: ChangedCustomFieldEntry[] = [];
+  for (const key of keys) {
+    const prev = a[key] ?? "";
+    const next = b[key] ?? "";
+    if (prev !== next) {
+      entries.push({ fieldId: key, prev, next });
+    }
+  }
+  return entries;
+}
+
 function customFieldsChanged(
   existing: Record<string, string> | undefined,
   draftValues: Record<string, string>,
 ): boolean {
-  const mergedDraft = mergeCustomFieldValues(existing, draftValues);
-  const a = normalizeCustomFieldsRecord(existing);
-  const b = normalizeCustomFieldsRecord(mergedDraft);
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  for (const key of keys) {
-    if ((a[key] ?? "") !== (b[key] ?? "")) return true;
+  return getChangedCustomFieldEntries(existing, draftValues).length > 0;
+}
+
+export function getMissingRequiredCustomFields(
+  definitions: BimCustomFieldDefinition[] | undefined,
+  values: Record<string, string>,
+): BimCustomFieldDefinition[] {
+  if (!definitions || definitions.length === 0) return [];
+  const normalizedValues = normalizeCustomFieldsRecord(values);
+  const missing: BimCustomFieldDefinition[] = [];
+  for (const cf of definitions) {
+    if (!cf.isActive || !cf.isRequired) continue;
+    const key = cf.id.trim().toLowerCase();
+    if (!key) continue;
+    const fType = (cf.fieldType ?? "").trim().toLowerCase();
+    const rawVal = normText(normalizedValues[key]);
+    if (fType === "checkbox" || fType === "bool" || fType === "boolean") {
+      if (rawVal.toLowerCase() !== "true") missing.push(cf);
+    } else if (!rawVal) {
+      missing.push(cf);
+    }
   }
-  return false;
+  return missing;
 }
 
 function mergeCustomFieldValues(
@@ -146,6 +187,8 @@ export function applyIssueEditDraft(
     actor: string;
     nowUtc: string;
     allowPublishToggle: boolean;
+    baseIssue?: BimIssueModel;
+    customFieldDefinitions?: BimCustomFieldDefinition[];
     newTimelineId?: () => string;
   },
 ): {
@@ -153,12 +196,52 @@ export function applyIssueEditDraft(
   updatedIssue: BimIssueModel;
   timelineEntries: IssueTimelineEntry[];
 } {
-  const nextTitle = normText(draft.title);
+  const baseline = options.baseIssue ?? existing;
+  const touchedFields = getChangedIssueEditFields(baseline, draft, {
+    allowPublishToggle: options.allowPublishToggle,
+  });
+  if (touchedFields.length === 0) {
+    return { changedFields: [], updatedIssue: existing, timelineEntries: [] };
+  }
+  if (touchedFields.includes("Title") && !normText(draft.title)) {
+    return { changedFields: [], updatedIssue: existing, timelineEntries: [] };
+  }
+
+  // Patch ONLY fields the user actually touched relative to `baseline` onto `existing`
+  // so concurrent poll updates to untouched fields are preserved.
+  const patchedDraft = createIssueEditDraft(existing);
+  if (touchedFields.includes("Title")) patchedDraft.title = draft.title;
+  if (touchedFields.includes("Description")) patchedDraft.description = draft.description;
+  if (touchedFields.includes("Type")) patchedDraft.issueType = draft.issueType;
+  if (touchedFields.includes("Subtype")) patchedDraft.issueSubtype = draft.issueSubtype;
+  if (touchedFields.includes("Status")) patchedDraft.status = draft.status;
+  if (touchedFields.includes("Priority")) patchedDraft.priority = draft.priority;
+  if (touchedFields.includes("Assignee")) patchedDraft.assignee = draft.assignee;
+  if (touchedFields.includes("Watchers")) patchedDraft.watchers = normalizeWatcherList(draft.watchers);
+  if (touchedFields.includes("Root Cause")) patchedDraft.rootCause = draft.rootCause;
+  if (touchedFields.includes("Start Date")) patchedDraft.startDate = draft.startDate;
+  if (touchedFields.includes("Due Date")) patchedDraft.dueDate = draft.dueDate;
+  if (touchedFields.includes("Level")) patchedDraft.level = draft.level;
+  if (touchedFields.includes("Location")) patchedDraft.location = draft.location;
+  if (touchedFields.includes("Visibility") && options.allowPublishToggle) {
+    patchedDraft.isPublished = draft.isPublished;
+  }
+  if (touchedFields.includes("Custom Fields")) {
+    const userCfChanges = getChangedCustomFieldEntries(baseline.customFieldValues, draft.customFieldValues);
+    const nextCfMap = { ...patchedDraft.customFieldValues };
+    for (const cf of userCfChanges) {
+      // Keep explicit "" on cleared keys so mergeCustomFieldValues deletes them from existing.
+      nextCfMap[cf.fieldId] = cf.next;
+    }
+    patchedDraft.customFieldValues = nextCfMap;
+  }
+
+  const nextTitle = normText(patchedDraft.title);
   if (!nextTitle) {
     return { changedFields: [], updatedIssue: existing, timelineEntries: [] };
   }
 
-  const changedFields = getChangedIssueEditFields(existing, draft, {
+  const changedFields = getChangedIssueEditFields(existing, patchedDraft, {
     allowPublishToggle: options.allowPublishToggle,
   });
   if (changedFields.length === 0) {
@@ -194,79 +277,93 @@ export function applyIssueEditDraft(
       actor: options.actor,
       occurredAtUtc: options.nowUtc,
       previousValue: existing.status,
-      newValue: draft.status,
+      newValue: patchedDraft.status,
     });
   }
   if (changedFields.includes("Title")) {
     addUpdate("Title", normText(existing.title), nextTitle);
   }
   if (changedFields.includes("Description")) {
-    addUpdate("Description", normText(existing.description), normText(draft.description));
+    addUpdate("Description", normText(existing.description), normText(patchedDraft.description));
   }
   if (changedFields.includes("Type")) {
-    addUpdate("Type", normText(existing.issueType), normText(draft.issueType));
+    addUpdate("IssueType", normText(existing.issueType), normText(patchedDraft.issueType));
   }
   if (changedFields.includes("Subtype")) {
-    addUpdate("Subtype", normText(existing.issueSubtype), normText(draft.issueSubtype));
+    addUpdate("IssueSubtype", normText(existing.issueSubtype), normText(patchedDraft.issueSubtype));
   }
   if (changedFields.includes("Priority")) {
-    addUpdate("Priority", existing.priority, draft.priority);
+    addUpdate("Priority", existing.priority, patchedDraft.priority);
   }
   if (changedFields.includes("Assignee")) {
-    addUpdate("Assignee", normText(existing.assignee) || "Unassigned", normText(draft.assignee) || "Unassigned");
+    addUpdate("Assignee", normText(existing.assignee) || "Unassigned", normText(patchedDraft.assignee) || "Unassigned");
   }
   if (changedFields.includes("Watchers")) {
     addUpdate(
       "Watchers",
       normalizeWatcherList(existing.watchers).join(", "),
-      normalizeWatcherList(draft.watchers).join(", "),
+      normalizeWatcherList(patchedDraft.watchers).join(", "),
     );
   }
   if (changedFields.includes("Root Cause")) {
-    addUpdate("Root Cause", normText(existing.rootCause), normText(draft.rootCause));
+    addUpdate("Root Cause", normText(existing.rootCause), normText(patchedDraft.rootCause));
   }
   if (changedFields.includes("Start Date")) {
-    addUpdate("Start Date", normDateOnly(existing.startDate), normDateOnly(draft.startDate));
+    addUpdate("Start Date", normDateOnly(existing.startDate), normDateOnly(patchedDraft.startDate));
   }
   if (changedFields.includes("Due Date")) {
-    addUpdate("Due Date", normDateOnly(existing.dueDate), normDateOnly(draft.dueDate));
+    addUpdate("Due Date", normDateOnly(existing.dueDate), normDateOnly(patchedDraft.dueDate));
   }
   if (changedFields.includes("Level")) {
-    addUpdate("Level", normText(existing.level), normText(draft.level));
+    addUpdate("Level", normText(existing.level), normText(patchedDraft.level));
   }
   if (changedFields.includes("Location")) {
-    addUpdate("Location", normText(existing.location), normText(draft.location));
+    addUpdate("Location", normText(existing.location), normText(patchedDraft.location));
   }
   if (changedFields.includes("Visibility")) {
     addUpdate(
-      "Visibility",
+      "IsPublished",
       existing.isPublished === false ? "Draft" : "Published",
-      draft.isPublished ? "Published" : "Draft",
+      patchedDraft.isPublished ? "Published" : "Draft",
     );
   }
   if (changedFields.includes("Custom Fields")) {
-    addUpdate("Custom Fields", "Updated", "Modified");
+    const cfNameById = new Map<string, string>();
+    for (const def of options.customFieldDefinitions ?? []) {
+      const idKey = def.id?.trim().toLowerCase();
+      const name = def.name?.trim();
+      if (idKey && name) cfNameById.set(idKey, name);
+    }
+    for (const cf of getChangedCustomFieldEntries(existing.customFieldValues, patchedDraft.customFieldValues)) {
+      const label = cfNameById.has(cf.fieldId)
+        ? `CF:${cfNameById.get(cf.fieldId)}`
+        : `CF:${cf.fieldId}`;
+      addUpdate(label, cf.prev, cf.next);
+    }
   }
 
   // R1 .bimsync presence contract: keep optional fields untouched when not changed;
   // emit trimmed string (including "" when cleared) only if modified.
+  const nextIssueType = changedFields.includes("Type")
+    ? normText(patchedDraft.issueType)
+    : existing.issueType;
   const nextSubtype = changedFields.includes("Subtype")
-    ? normText(draft.issueSubtype)
+    ? normText(patchedDraft.issueSubtype)
     : existing.issueSubtype;
   const nextStartDate = changedFields.includes("Start Date")
-    ? normDateOnly(draft.startDate)
+    ? normDateOnly(patchedDraft.startDate)
     : existing.startDate;
   const nextDueDate = changedFields.includes("Due Date")
-    ? normDateOnly(draft.dueDate)
+    ? normDateOnly(patchedDraft.dueDate)
     : existing.dueDate;
   const nextCustomFields = changedFields.includes("Custom Fields")
-    ? mergeCustomFieldValues(existing.customFieldValues, draft.customFieldValues)
+    ? mergeCustomFieldValues(existing.customFieldValues, patchedDraft.customFieldValues)
     : existing.customFieldValues;
 
   let nextClosedBy = existing.closedBy;
   let nextClosedAtUtc = existing.closedAtUtc;
   if (changedFields.includes("Status")) {
-    if (draft.status === "Closed") {
+    if (patchedDraft.status === "Closed") {
       nextClosedBy = options.actor;
       nextClosedAtUtc = options.nowUtc;
     } else if (existing.status === "Closed") {
@@ -275,25 +372,26 @@ export function applyIssueEditDraft(
     }
   }
 
-  const nextPublished = options.allowPublishToggle
-    ? draft.isPublished
-    : existing.isPublished;
+  const nextPublished =
+    changedFields.includes("Visibility") && options.allowPublishToggle
+      ? patchedDraft.isPublished
+      : existing.isPublished;
 
   const updatedIssue: BimIssueModel = {
     ...existing,
     title: nextTitle,
-    description: normText(draft.description),
-    issueType: normText(draft.issueType),
+    description: normText(patchedDraft.description),
+    ...(nextIssueType !== undefined ? { issueType: nextIssueType } : {}),
     ...(nextSubtype !== undefined ? { issueSubtype: nextSubtype } : {}),
-    status: draft.status,
-    priority: draft.priority,
-    assignee: normText(draft.assignee),
-    watchers: normalizeWatcherList(draft.watchers),
-    rootCause: normText(draft.rootCause),
+    status: patchedDraft.status,
+    priority: patchedDraft.priority,
+    assignee: normText(patchedDraft.assignee),
+    watchers: normalizeWatcherList(patchedDraft.watchers),
+    rootCause: normText(patchedDraft.rootCause),
     ...(nextStartDate !== undefined ? { startDate: nextStartDate } : {}),
     ...(nextDueDate !== undefined ? { dueDate: nextDueDate } : {}),
-    level: normText(draft.level),
-    location: normText(draft.location),
+    level: normText(patchedDraft.level),
+    location: normText(patchedDraft.location),
     ...(nextPublished !== undefined ? { isPublished: nextPublished } : {}),
     ...(nextCustomFields !== undefined ? { customFieldValues: nextCustomFields } : {}),
     ...(nextClosedBy !== undefined ? { closedBy: nextClosedBy } : {}),

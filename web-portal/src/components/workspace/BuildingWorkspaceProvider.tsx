@@ -634,10 +634,33 @@ function useBuildingState() {
     );
   };
 
-  const handleUpdateIssueDetails = (issueId: string, editDraft: IssueEditDraft): boolean => {
-    if (!activeProject || !activeBuilding) return false;
+  const handleUpdateIssueDetails = (
+    issueId: string,
+    editDraft: IssueEditDraft,
+    baseIssue?: BimIssueModel,
+  ): { ok: boolean; error?: string } => {
+    if (!activeProject || !activeBuilding) {
+      const error = isTH
+        ? "ไม่สามารถบันทึกได้: ไม่พบอาคารที่ใช้งานอยู่"
+        : "Cannot save: no active building selected.";
+      showActionToast(error);
+      return { ok: false, error };
+    }
     const target = getIssueForEdit(activeBuilding, issueId);
-    if (!target || !canEditIssueDetails(target)) return false;
+    if (!target) {
+      const error = isTH
+        ? "ไม่สามารถบันทึกได้: ประเด็นนี้ถูกลบหรือไม่พบในระบบแล้ว"
+        : "Cannot save: this issue was deleted or is no longer available.";
+      showActionToast(error);
+      return { ok: false, error };
+    }
+    if (!canEditIssueDetails(target)) {
+      const error = isTH
+        ? "ไม่สามารถบันทึกได้: สิทธิ์การแก้ไขของคุณเปลี่ยนไปแล้ว (ถูกโอนผู้รับผิดชอบหรือเป็นโหมดอ่านอย่างเดียว)"
+        : "Cannot save: your edit permission changed (reassigned or read-only).";
+      showActionToast(error);
+      return { ok: false, error };
+    }
 
     const actorName = authUser?.displayName || authUser?.email || "Modeler";
     const nowUtc = new Date().toISOString();
@@ -645,9 +668,17 @@ function useBuildingState() {
       actor: actorName,
       nowUtc,
       allowPublishToggle: canToggleIssuePublish(target),
+      baseIssue,
+      customFieldDefinitions: activeBuilding.lastSync?.customFields,
       newTimelineId: newIssueEditTimelineId,
     });
-    if (changedFields.length === 0) return false;
+    if (changedFields.length === 0) {
+      const error = isTH
+        ? "ไม่มีรายการที่ต้องบันทึก — ข้อมูลล่าสุดตรงกับค่าที่แก้ไขแล้ว"
+        : "No changes to save — the latest issue already matches your edits.";
+      showActionToast(error);
+      return { ok: false, error };
+    }
 
     queueDebouncedWebPush(
       activeProject,
@@ -667,7 +698,7 @@ function useBuildingState() {
         ? `บันทึกการแก้ไข ${target.displayId || issueId} แล้ว (${changedFields.length} รายการ)`
         : `Updated ${target.displayId || issueId} (${changedFields.join(", ")})`
     );
-    return true;
+    return { ok: true };
   };
 
   const handleApproveClose = (issueId: string) => {

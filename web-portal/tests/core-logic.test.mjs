@@ -8577,11 +8577,17 @@ test("canEditIssueDetailsOnWeb & applyIssueEditDraft enforce RBAC, R1 presence c
     isPublished: false, // ignored because allowPublishToggle: false
     customFieldValues: { ...cleanDraft.customFieldValues, [activeCfId]: "Zone-B" },
   };
+  const customFieldDefinitions = [
+    { id: inactiveCfId, name: "LegacyTag", fieldType: "Text", isRequired: false, isActive: false, displayOrder: 0 },
+    { id: activeCfId, name: "Zone", fieldType: "Dropdown", optionsText: "Zone-A|Zone-B", isRequired: true, isActive: true, displayOrder: 1 },
+  ];
+
   let seq = 0;
   const applied = issueEdit.applyIssueEditDraft(baseIssue, editedDraft, {
     actor: "Wichai",
     nowUtc: "2026-12-07T09:00:00.000Z",
     allowPublishToggle: false,
+    customFieldDefinitions,
     newTimelineId: () => `tl-${++seq}`,
   });
 
@@ -8598,6 +8604,11 @@ test("canEditIssueDetailsOnWeb & applyIssueEditDraft enforce RBAC, R1 presence c
   assert.equal(applied.updatedIssue.customFieldValues[inactiveCfId], "KeepMe", "inactive custom field preserved");
   assert.equal(applied.updatedIssue.customFieldValues[activeCfId], "Zone-B");
   assert.ok(applied.timelineEntries.some((e) => e.kind === "StatusChanged" && e.newValue === "Closed"));
+  // #6: Per-field custom field history uses "CF:<Name>" with prev -> next values
+  const cfTimeline = applied.timelineEntries.find((e) => e.fieldName === "CF:Zone");
+  assert.ok(cfTimeline, "Expected per-field custom field timeline entry CF:Zone");
+  assert.equal(cfTimeline.previousValue, "Zone-A");
+  assert.equal(cfTimeline.newValue, "Zone-B");
 
   // 4. Assignee edit passes server-side cloud-sync-rbac validation cleanly (no 403)
   const rbacResult = cloudSyncRbac.validateSyncPackageMutationsRbac({
@@ -8608,12 +8619,157 @@ test("canEditIssueDetailsOnWeb & applyIssueEditDraft enforce RBAC, R1 presence c
   });
   assert.equal(rbacResult.ok, true);
 
-  // 5. Building3dWorkspace wires EditIssueModal, canEditIssueDetails, handleUpdateIssueDetails & EyeOff
+  // 5. Building3dWorkspace wires EditIssueModal, canEditIssueDetails, handleUpdateIssueDetails & rejected-save error state (#5)
   const wsSrc = fs.readFileSync(
     path.join(rootDir, "src", "components", "workspace", "Building3dWorkspace.tsx"),
     "utf8"
   );
-  for (const token of ["EditIssueModal", "canEditIssueDetails", "handleUpdateIssueDetails", "EyeOff"]) {
+  for (const token of ["EditIssueModal", "canEditIssueDetails", "handleUpdateIssueDetails", "EyeOff", "result.ok", "setEditSaveError", "saveError={editSaveError}"]) {
     assert.ok(wsSrc.includes(token), `Building3dWorkspace missing Edit Issue token: ${token}`);
   }
+});
+
+test("Edit Issue handles concurrent polls (#1), canonical timeline merge (#2), empty IssueType (#3), required CF (#4) & UI rules (#7,#8)", async () => {
+  const issueEdit = loadTsModule("src/lib/issue-edit.ts", {
+    "./issue-permissions": issuePermissions,
+    "./types": {},
+  });
+
+  const cfZoneId = "22222222-2222-4222-8222-222222222222";
+  const cfCheckId = "33333333-3333-4333-8333-333333333333";
+  const defs = [
+    { id: cfZoneId, name: "Zone", fieldType: "Text", isRequired: true, isActive: true, displayOrder: 1 },
+    { id: cfCheckId, name: "Verified", fieldType: "Checkbox", isRequired: true, isActive: true, displayOrder: 2 },
+  ];
+
+  // #1 Concurrent poll safety: dialog opened with snapshot `dialogBaseIssue`; poll changes status & cfCheckId while open.
+  // Assignee A only touches `level` and clears `issueType`. Live changes from Admin B must survive cleanly.
+  const dialogBaseIssue = {
+    id: "iss-conc-1",
+    displayId: "ISSUE-029",
+    title: "Pipe vs Beam",
+    description: "Check height",
+    issueType: "Clash",
+    issueSubtype: "Hard Clash",
+    status: "Open",
+    priority: "Normal",
+    assignee: "AssigneeA",
+    watchers: [],
+    level: "FL02",
+    location: "G1",
+    rootCause: "",
+    isPublished: true,
+    coordinateMode: "Shared",
+    elementRefs: [],
+    images: [],
+    timeline: [],
+    createdBy: "AdminB",
+    updatedBy: "AdminB",
+    updatedAtUtc: "2026-12-07T08:00:00.000Z",
+    customFieldValues: { [cfZoneId]: "Zone-A", [cfCheckId]: "" },
+  };
+  const livePolledIssue = {
+    ...dialogBaseIssue,
+    status: "InReview",
+    updatedBy: "AdminB",
+    updatedAtUtc: "2026-12-07T08:30:00.000Z",
+    customFieldValues: { [cfZoneId]: "Zone-A", [cfCheckId]: "true" },
+  };
+
+  const userDraft = {
+    ...issueEdit.createIssueEditDraft(dialogBaseIssue),
+    level: "FL03",
+    issueType: "",
+  };
+  let seq = 0;
+  const concRes = issueEdit.applyIssueEditDraft(livePolledIssue, userDraft, {
+    actor: "AssigneeA",
+    nowUtc: "2026-12-07T09:00:00.000Z",
+    allowPublishToggle: false,
+    baseIssue: dialogBaseIssue,
+    customFieldDefinitions: defs,
+    newTimelineId: () => `tl-conc-${++seq}`,
+  });
+
+  assert.deepEqual(concRes.changedFields.sort(), ["Level", "Type"]);
+  assert.equal(concRes.updatedIssue.status, "InReview", "concurrent poll status change preserved");
+  assert.equal(concRes.updatedIssue.customFieldValues[cfCheckId], "true", "concurrent poll custom field change preserved");
+  assert.equal(concRes.updatedIssue.level, "FL03");
+  assert.equal(concRes.updatedIssue.issueType, "");
+  assert.equal(concRes.timelineEntries.some((e) => e.kind === "StatusChanged"), false, "no spurious StatusChanged timeline entry");
+
+  // #2 Canonical field names in timeline ("IssueType", "IssueSubtype", "IsPublished") participate in per-field merge
+  const canonDraft = {
+    ...issueEdit.createIssueEditDraft(dialogBaseIssue),
+    issueType: "RFI",
+    issueSubtype: "Clearance",
+    isPublished: false,
+  };
+  const webTypeEdit = issueEdit.applyIssueEditDraft(dialogBaseIssue, canonDraft, {
+    actor: "AdminB",
+    nowUtc: "2026-12-07T09:00:00.000Z",
+    allowPublishToggle: true,
+    newTimelineId: () => `tl-canon-${++seq}`,
+  });
+  assert.ok(webTypeEdit.timelineEntries.some((e) => e.fieldName === "IssueType" && e.previousValue === "Clash" && e.newValue === "RFI"));
+  assert.ok(webTypeEdit.timelineEntries.some((e) => e.fieldName === "IssueSubtype" && e.previousValue === "Hard Clash" && e.newValue === "Clearance"));
+  assert.ok(webTypeEdit.timelineEntries.some((e) => e.fieldName === "IsPublished" && e.previousValue === "Published" && e.newValue === "Draft"));
+
+  const desktopTitleEdit = {
+    ...dialogBaseIssue,
+    title: "Pipe vs Beam (Updated Title)",
+    updatedAtUtc: "2026-12-07T09:01:00.000Z",
+    updatedBy: "DesktopUser",
+    timeline: [
+      {
+        id: "tl-desk-1",
+        kind: "Updated",
+        category: "UPDATE",
+        actor: "DesktopUser",
+        occurredAtUtc: "2026-12-07T09:01:00.000Z",
+        fieldName: "Title",
+        previousValue: "Pipe vs Beam",
+        newValue: "Pipe vs Beam (Updated Title)",
+      },
+    ],
+  };
+  const [merged] = issueSnapshotMerge.mergeProjectedIssues([webTypeEdit.updatedIssue], [desktopTitleEdit], []);
+  assert.equal(merged.title, "Pipe vs Beam (Updated Title)");
+  assert.equal(merged.issueType, "RFI", "Web IssueType edit survives newer Desktop Title edit via FIELD_MERGE_KEYS");
+  assert.equal(merged.issueSubtype, "Clearance", "Web IssueSubtype edit survives newer Desktop Title edit");
+  assert.equal(merged.isPublished, false, "Web IsPublished edit survives newer Desktop Title edit");
+
+  // #3 Clearing IssueType emits <IssueType></IssueType> and round-trips as "" while undefined omits it
+  const clearedArchive = await bimsyncExporter.exportBimsyncArchive([concRes.updatedIssue], {}, []);
+  const clearedXml = await (await JSZip.loadAsync(clearedArchive)).file("sync-manifest.xml").async("string");
+  assert.ok(clearedXml.includes("<IssueType></IssueType>"), "cleared issueType must emit empty <IssueType> tag");
+  const reparsedCleared = (await bimsyncParser.parseBimsyncArchive(clearedArchive, [], [], false)).issues[0];
+  assert.equal(reparsedCleared.issueType, "");
+
+  const omittedIssue = { ...concRes.updatedIssue, issueType: undefined };
+  const omittedXml = await (await JSZip.loadAsync(await bimsyncExporter.exportBimsyncArchive([omittedIssue], {}, []))).file("sync-manifest.xml").async("string");
+  assert.equal(omittedXml.includes("<IssueType>"), false, "undefined issueType still omits <IssueType> per R1");
+
+  // #4 Required custom fields helper blocks empty text & unchecked checkbox
+  assert.deepEqual(
+    issueEdit.getMissingRequiredCustomFields(defs, { [cfZoneId]: "", [cfCheckId]: "" }).map((d) => d.id),
+    [cfZoneId, cfCheckId]
+  );
+  assert.deepEqual(
+    issueEdit.getMissingRequiredCustomFields(defs, { [cfZoneId]: "Zone-B", [cfCheckId]: "true" }),
+    []
+  );
+
+  // #4, #7, #8 EditIssueModal UI compliance checks
+  const modalSrc = fs.readFileSync(path.join(rootDir, "src", "components", "EditIssueModal.tsx"), "utf8");
+  assert.ok(modalSrc.includes("required={cf.isRequired}"), "EditIssueModal enforces required on custom fields");
+  assert.ok(modalSrc.includes("getMissingRequiredCustomFields"), "EditIssueModal validates required custom fields even off-tab");
+  assert.ok(modalSrc.includes("focus-visible:ring-2"), "EditIssueModal enforces visible focus rings");
+  assert.equal(modalSrc.includes("h-8 "), false, "EditIssueModal uses h-9 (no h-8) for inputs/actions per AGENTS.md");
+  assert.ok(modalSrc.includes('title={th ? "ปิดหน้าต่างแก้ไข" : "Close Edit Dialog"}'));
+  assert.ok(modalSrc.includes('title={th ? "แท็บข้อมูลทั่วไป" : "General Details Tab"}'));
+  assert.ok(modalSrc.includes('title={th ? "แท็บฟิลด์กำหนดเอง" : "Custom Fields Tab"}'));
+  assert.ok(modalSrc.includes('title={th ? "เพิ่มผู้ติดตาม" : "Add Watcher"}'));
+  assert.ok(modalSrc.includes('title={th ? "ยกเลิกการแก้ไข" : "Cancel Edits"}'));
+  assert.ok(modalSrc.includes('title={th ? "บันทึกการแก้ไข" : "Save Changes"}'));
 });

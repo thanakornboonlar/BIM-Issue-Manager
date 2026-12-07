@@ -510,7 +510,7 @@ export async function parseBimsyncArchive(
       sourceType: sourceType(el.SourceType),
       sourceReference: webSourceReference(el.SourceReference ? String(el.SourceReference) : undefined),
       clashTestName: el.ClashTestName ? String(el.ClashTestName) : undefined,
-      issueType: el.IssueType ? String(el.IssueType) : undefined,
+      issueType: optionalRawText(el.IssueType),
       displayId: String(el["@_displayId"] ?? el.DisplayId ?? ""),
       title: String(el.Title ?? "Untitled Issue"),
       description: String(el.Description ?? ""),

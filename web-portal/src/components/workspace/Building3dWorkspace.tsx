@@ -186,6 +186,11 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   const deleteDialogDescription = useId();
   const [issueToDelete, setIssueToDelete] = useState<BimIssueModel | null>(null);
   const [editingIssue, setEditingIssue] = useState<BimIssueModel | null>(null);
+  const [editSaveError, setEditSaveError] = useState<string | null>(null);
+  const liveEditingIssue = useMemo(
+    () => (editingIssue ? issues.find((issue) => issue.id === editingIssue.id) : undefined),
+    [editingIssue, issues],
+  );
   const [descExpanded, setDescExpanded] = useState(false);
   useEffect(() => {
     setDescExpanded(false);
@@ -194,6 +199,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     if (!isActive) {
       deleteDialog.current?.close();
       setEditingIssue(null);
+      setEditSaveError(null);
     }
   }, [isActive]);
   const draftLabel = isTH ? "ฉบับร่าง" : "Draft";
@@ -1061,10 +1067,24 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             memberOptions={memberPickerOptions}
             rootCauseOptions={rootCauseOptions}
             customFieldDefinitions={activeBuilding.lastSync?.customFields}
-            onCancel={() => setEditingIssue(null)}
-            onSave={(editDraft) => {
-              handleUpdateIssueDetails(editingIssue.id, editDraft);
+            liveUpdatedAtUtc={liveEditingIssue?.updatedAtUtc}
+            saveError={editSaveError}
+            onClearSaveError={() => setEditSaveError(null)}
+            onCancel={() => {
+              setEditSaveError(null);
               setEditingIssue(null);
+            }}
+            onSave={(editDraft) => {
+              const result = handleUpdateIssueDetails(editingIssue.id, editDraft, editingIssue);
+              if (result.ok) {
+                setEditSaveError(null);
+                setEditingIssue(null);
+              } else {
+                setEditSaveError(
+                  result.error ??
+                    (isTH ? "ไม่สามารถบันทึกการแก้ไขได้" : "Could not save changes."),
+                );
+              }
             }}
           />
         )}
@@ -1255,7 +1275,10 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                               type="button"
                               disabled={lifecycleBusy}
                               aria-label={editIssueLabel}
-                              onClick={() => setEditingIssue(selectedIssue)}
+                              onClick={() => {
+                                setEditSaveError(null);
+                                setEditingIssue(selectedIssue);
+                              }}
                               className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-brandSoft hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               <Pencil size={13} strokeWidth={1.9} aria-hidden />

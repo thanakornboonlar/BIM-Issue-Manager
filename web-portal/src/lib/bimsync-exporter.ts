@@ -180,6 +180,7 @@ export async function exportBimsyncArchive(
     lines.push(`      <RootCause>${escXml(iss.rootCause)}</RootCause>`);
     for (const [tag, value] of [
       ["StartDate", iss.startDate],
+      ["IssueType", iss.issueType],
       ["IssueSubtype", iss.issueSubtype],
       ["ClosedBy", iss.closedBy],
       ["ClosedAtUtc", iss.closedAtUtc],
@@ -200,7 +201,7 @@ export async function exportBimsyncArchive(
     }
     lines.push(`      <CoordinateMode>${escXml(iss.coordinateMode)}</CoordinateMode>`);
 
-    for (const [tag, value] of Object.entries({ SourceType: iss.sourceType, SourceReference: desktopSourceReference(iss.sourceReference), ClashTestName: iss.clashTestName, IssueType: iss.issueType })) {
+    for (const [tag, value] of Object.entries({ SourceType: iss.sourceType, SourceReference: desktopSourceReference(iss.sourceReference), ClashTestName: iss.clashTestName })) {
       if (value) lines.push(`      <${tag}>${escXml(value)}</${tag}>`);
     }
     if (iss.pinMetersX != null) lines.push("      <PinUnit>Meters</PinUnit>", `      <PinMetersX>${iss.pinMetersX}</PinMetersX>`);
