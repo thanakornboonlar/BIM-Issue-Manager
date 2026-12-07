@@ -180,6 +180,16 @@ interface IssueDelta {
   mediaEdited: boolean;
 }
 
+function isSameTimelinePayload(prior: IssueTimelineEntry, next: IssueTimelineEntry): boolean {
+  return (
+    normText(prior.kind) === normText(next.kind) &&
+    normText(prior.fieldName).toLowerCase() === normText(next.fieldName).toLowerCase() &&
+    normText(prior.previousValue) === normText(next.previousValue) &&
+    normText(prior.newValue) === normText(next.newValue) &&
+    normText(prior.commentBody) === normText(next.commentBody)
+  );
+}
+
 function diffIssue(existing: BimIssueModel, incoming: BimIssueModel): IssueDelta {
   const participants: string[] = [];
   if (incoming.assignee !== undefined && !sameAssignee(existing.assignee, incoming.assignee)) participants.push("assignee");
@@ -190,8 +200,11 @@ function diffIssue(existing: BimIssueModel, incoming: BimIssueModel): IssueDelta
     if (!sameField(field, existing[field], incoming[field])) metadata.push(field);
   }
 
-  const knownTimeline = new Set((existing.timeline ?? []).map((t) => lowerId(t.id)));
-  const timelineAppended = (incoming.timeline ?? []).filter((t) => !knownTimeline.has(lowerId(t.id)));
+  const knownTimeline = new Map((existing.timeline ?? []).map((t) => [lowerId(t.id), t]));
+  const timelineAppended = (incoming.timeline ?? []).filter((t) => {
+    const prior = knownTimeline.get(lowerId(t.id));
+    return !prior || !isSameTimelinePayload(prior, t);
+  });
 
   let mediaAdded = false;
   let mediaEdited = false;

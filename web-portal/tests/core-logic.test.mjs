@@ -843,6 +843,7 @@ test("R5 staged upload cleanup is receipt scoped and successful push stores the 
   let deny = true;
   const route = loadTsModule("src/app/api/cloud-sync/web-push/route.ts", {
     "next/server": { NextResponse },
+    "@/lib/bimsync-parser": bimsyncParser,
     "@/lib/cloud-sync-store": {
       CloudStoreError: Error,
       pushCloudSyncPackage: async (input) => {
@@ -8992,4 +8993,243 @@ test("Wave 1 P0 hardening: migration 016 RLS, R7 identity tokens & spoofing guar
 
   const aSpoofTokens = issuePermissions.buildUserIdentityTokens({ displayName: "a", email: "attacker@bim.local" });
   assert.equal(issuePermissions.resolveIssueParticipantRole({ assignee: "Karn", watchers: ["Suda"] }, aSpoofTokens), "None");
+});
+
+test("Wave 2 #6 & #8: presign defaults staged, push verifies uploadReceipt & promotes direct/staged R2 keys, rejects duplicate cross-scope packageId and oversized archives", async () => {
+  const { NextRequest, NextResponse } = require("next/server");
+  const os = await import("node:os");
+  const tmpDir = fs.mkdtempSync(path.join(os.default.tmpdir(), "bim-w2-push-"));
+  try {
+    const projectId = "prj-w2", buildingId = "bld-w2", userId = "uid-w2";
+    const directPkgId = "pkg-direct-1";
+    const directKey = r2Storage.buildBimsyncR2Key(projectId, buildingId, directPkgId);
+    const secret = "test-secret-w2";
+    const receipt = r2Storage.signUploadReceipt(
+      { scope: "bimsync", projectId, buildingId, storageKey: directKey, packageId: directPkgId, userId },
+      secret
+    );
+    const deleted = [], promoted = [];
+    const r2Mock = {
+      ...r2Storage,
+      isR2Configured: () => false,
+      verifyUploadReceipt: (value, expected) => r2Storage.verifyUploadReceipt(value, expected, secret),
+      deleteR2Object: async (key) => { deleted.push(key); return { ok: true }; },
+      putR2ObjectBytes: async (key, bytes) => { promoted.push({ key, bytes }); return true; },
+    };
+    const stagingMock = loadTsModule("src/lib/cloud-sync-staging.ts", { "./r2-storage": r2Mock });
+
+    const validZip = await projectionArchive(`<Issue id="${projectionIssueId}"><Title>Test</Title><Status>Open</Status></Issue>`);
+    const pushRoute = loadTsModule("src/app/api/cloud-sync/push/route.ts", {
+      "next/server": { after: () => {}, NextResponse },
+      "@/lib/bimsync-parser": bimsyncParser,
+      "@/lib/cloud-sync-desktop-auth": {
+        authorizeDesktopCloudSync: async () => ({
+          ok: true, mode: "local_dev", authKind: "account", projectId, buildingId,
+          projectCode: "100", projectName: "P", buildingCode: "B", buildingName: "Bld",
+          coordinateMode: "Shared", label: "P/B", verifiedActor: "Admin", effectiveRole: "SuperAdmin", canWrite: true,
+          user: { id: userId, email: "admin@example.com", displayName: "Admin", provider: "email", providerLabel: "Email", isSuperAdmin: true, isLockedOwner: true, projectRoles: [] },
+        }),
+      },
+      "@/lib/cloud-issues-store": cloudIssuesStore,
+      "@/lib/cloud-sync-push-guard": {
+        enforceSyncPushRbac: async (input) => {
+          assert.equal(input.stagedUpload, true, "push/route.ts must promote all R2 pushes via stagedUpload validation");
+          return { ok: true, storageBytes: validZip, byteSize: validZip.byteLength, strippedTeamDirectory: false };
+        },
+      },
+      "@/lib/cloud-sync-staging": stagingMock,
+      "@/lib/cloud-sync-store": cloudSyncStore,
+      "@/lib/r2-storage": r2Mock,
+    });
+
+    // Reject missing/bad uploadReceipt on non-staged direct R2 key without deleting unverified key
+    const badReceiptRes = await pushRoute.POST(new NextRequest("https://portal.test/api/cloud-sync/push", {
+      method: "POST",
+      body: JSON.stringify({ projectId, buildingId, packageId: directPkgId, storageProvider: "r2", storageKey: directKey, uploadReceipt: "bad" }),
+    }));
+    assert.equal(badReceiptRes.status, 403);
+    assert.deepEqual(deleted, []);
+
+    // Reject oversized inline payload (> 64 MB) with 413
+    const hugeBase64 = "A".repeat(Math.ceil((bimsyncParser.MAX_BIMSYNC_ARCHIVE_BYTES + 1024) * 4 / 3));
+    const tooLargeRes = await pushRoute.POST(new NextRequest("https://portal.test/api/cloud-sync/push", {
+      method: "POST",
+      body: JSON.stringify({ projectId, buildingId, packageId: "pkg-huge", storageProvider: "inline", packageBase64: hugeBase64 }),
+    }));
+    assert.equal(tooLargeRes.status, 413);
+
+    // presign defaults staged=true when omitted
+    const presignRoute = loadTsModule("src/app/api/cloud-sync/presign/route.ts", {
+      "@/lib/cloud-sync-desktop-auth": {
+        authorizeDesktopCloudSync: async () => ({
+          ok: true, user: { id: userId },
+        }),
+      },
+      "@/lib/cloud-sync-store": cloudSyncStore,
+      "@/lib/r2-storage": { ...r2Storage, isR2Configured: () => true, createR2PresignedUrl: ({ key }) => `https://r2.test/put/${key}` },
+      "@/lib/server-auth": { authenticateWebRequest: async () => ({ ok: true, user: { id: userId } }) },
+    });
+    const presignRes = await presignRoute.POST(new NextRequest("https://portal.test/api/cloud-sync/presign", {
+      method: "POST",
+      body: JSON.stringify({ projectId, buildingId, packageId: directPkgId, client: "navisworks" }),
+    }));
+    const presignJson = await presignRes.json();
+    assert.equal(presignJson.ok, true);
+    assert.equal(r2Storage.isValidBimsyncStagingR2Key(presignJson.storageKey, projectId, buildingId), true);
+
+    // cloud-sync-store never overwrites an existing packageId and rejects cross-scope/cross-client collisions with 409
+    const first = await cloudSyncStore.pushCloudSyncPackage({
+      skipTokenCheck: true, projectId: "p-a", buildingId: "b-a", sourceClient: "navisworks",
+      packageId: "pkg-immutable-1", packageBase64: Buffer.from("one").toString("base64"),
+    }, { devDir: tmpDir, forceLocal: true });
+    assert.equal(first.ok, true);
+
+    const sameRetry = await cloudSyncStore.pushCloudSyncPackage({
+      skipTokenCheck: true, projectId: "p-a", buildingId: "b-a", sourceClient: "navisworks",
+      packageId: "pkg-immutable-1", packageBase64: Buffer.from("tampered").toString("base64"),
+    }, { devDir: tmpDir, forceLocal: true });
+    assert.equal(sameRetry.ok, true);
+    assert.equal(sameRetry.reusedExisting, true);
+
+    const crossScope = await cloudSyncStore.pushCloudSyncPackage({
+      skipTokenCheck: true, projectId: "p-other", buildingId: "b-a", sourceClient: "navisworks",
+      packageId: "pkg-immutable-1", packageBase64: Buffer.from("tampered").toString("base64"),
+    }, { devDir: tmpDir, forceLocal: true });
+    assert.equal(crossScope.ok, false);
+    assert.equal(crossScope.status, 409);
+
+    // Unused valid direct key promotion check via staging + route
+    assert.equal(stagingMock.verifyStagedBimsyncUpload(receipt, { projectId, buildingId, storageKey: directKey, packageId: directPkgId, userId }), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Wave 2 #7: timeline ID case-insensitivity and tampered payload guard in RBAC + mergeProjectedIssues", () => {
+  const issueId = "11111111-1111-4111-8111-111111111111";
+  const tlIdLower = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const tlIdUpper = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
+  const existing = round2Issue(issueId, "ISSUE-001", {
+    assignee: "Karn",
+    status: "Open",
+    updatedAtUtc: "2026-12-01T10:00:00Z",
+    timeline: [
+      { id: tlIdLower, kind: "Updated", category: "UPDATE", actor: "Admin", occurredAtUtc: "2026-12-01T10:00:00Z", fieldName: "Title", previousValue: "A", newValue: "B" },
+    ],
+  });
+
+  // Tampered payload reusing uppercase timeline ID on older copy must NOT be treated as stale carry-over
+  const tamperedIncoming = {
+    ...existing,
+    status: "Closed",
+    updatedAtUtc: "2026-12-01T09:00:00Z",
+    timeline: [
+      { id: tlIdUpper, kind: "StatusChanged", category: "STATUS", actor: "Attacker", occurredAtUtc: "2026-12-01T09:00:00Z", previousValue: "Open", newValue: "Closed" },
+    ],
+  };
+  const rbac = cloudSyncRbac.validateSyncPackageMutationsRbac({
+    parsed: { issues: [tamperedIncoming], deletedIssueIds: [], teamMembers: [], deletedSourceTombstones: [], summary: { packageId: "p", sourceModelName: "", sourceHostApp: "Revit", coordinateMode: "Shared", issueCount: 1, imageCount: 0, beforeCount: 0, afterCount: 0, teamMemberCount: 0, tombstoneCount: 0, deletedSourceTombstones: [] } },
+    existingIssues: [existing],
+    actorTokens: ["somchai"],
+    isAdmin: false,
+  });
+  assert.equal(rbac.ok, false);
+  assert.equal(rbac.status, 403);
+
+  // Merge: previous timeline entry stays immutable and casing variants collapse to 1 entry
+  const merged = issueSnapshotMerge.mergeProjectedIssues([existing], [tamperedIncoming], []);
+  assert.equal(merged[0].timeline.length, 1);
+  assert.equal(merged[0].timeline[0].id, tlIdLower);
+  assert.equal(merged[0].status, "Open");
+});
+
+test("Wave 2 #8 & #22: parseBimsyncArchive bounds decompressed attachment size (spoofed @_size) and preserves DueDate absent vs cleared", async () => {
+  // #22: omitted DueDate -> undefined (carries prior); explicit <DueDate></DueDate> -> "" (clears prior)
+  const zipOmitted = await projectionArchive(`<Issue id="${projectionIssueId}" displayId="ISSUE-001"><Title>T</Title><Status>Open</Status></Issue>`);
+  const parsedOmitted = await bimsyncParser.parseBimsyncArchive(zipOmitted, [], [], false);
+  assert.equal(parsedOmitted.issues[0].dueDate, undefined);
+
+  const zipCleared = await projectionArchive(`<Issue id="${projectionIssueId}" displayId="ISSUE-001"><Title>T</Title><Status>Open</Status><DueDate></DueDate></Issue>`);
+  const parsedCleared = await bimsyncParser.parseBimsyncArchive(zipCleared, [], [], false);
+  assert.equal(parsedCleared.issues[0].dueDate, "");
+
+  const baseWithDue = round2Issue(projectionIssueId, "ISSUE-001", { dueDate: "2026-12-20", updatedAtUtc: "2026-12-01T10:00:00Z" });
+  const deltaNoDue = { ...parsedOmitted.issues[0], title: "Renamed", updatedAtUtc: "2026-12-01T11:00:00Z" };
+  assert.equal(issueSnapshotMerge.mergeProjectedIssues([baseWithDue], [deltaNoDue], [])[0].dueDate, "2026-12-20");
+
+  const deltaClearDue = { ...parsedCleared.issues[0], title: "Cleared", updatedAtUtc: "2026-12-01T12:00:00Z" };
+  assert.equal(issueSnapshotMerge.mergeProjectedIssues([baseWithDue], [deltaClearDue], [])[0].dueDate, "");
+
+  // #8: reject malformed attachment exceeding MAX_SINGLE_MEDIA_EXTRACT_BYTES even if @_size lies ("10")
+  const JSZip = require("jszip");
+  const oversizedBuf = Buffer.alloc(51 * 1024 * 1024, 0x41);
+  const bombZip = new JSZip();
+  bombZip.file("sync-manifest.xml", `<?xml version="1.0" encoding="utf-8"?><BimSyncPackage packageId="p" channelId="c" createdAtUtc="2026-12-01T00:00:00Z"><Issues><Issue id="${projectionIssueId}"><Title>B</Title><Status>Open</Status><Attachments><Attachment id="att-1" name="bomb.bin" path="files/${projectionIssueId}/bomb.bin" size="10" /></Attachments></Issue></Issues></BimSyncPackage>`);
+  bombZip.file(`files/${projectionIssueId}/bomb.bin`, oversizedBuf);
+  const bombBytes = await bombZip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+  await assert.rejects(
+    () => bimsyncParser.parseBimsyncArchive(bombBytes, [], [], true),
+    /exceeds maximum allowed/i
+  );
+});
+
+test("Wave 2 #21: verifyDesktopToken & getSnapshotStateForRbac fail closed on outage or unprojected packages", async () => {
+  const errStore = loadTsModule("src/lib/desktop-auth-store.ts", {
+    "./auth-rbac": authRbac,
+    "./server-auth": serverAuth,
+    "./supabase": {
+      createServiceSupabase: () => ({
+        from: (table) => {
+          const q = {
+            select: () => q, update: () => q, eq: () => q, or: () => q, limit: () => q, maybeSingle: async () => ({ data: null, error: null }),
+            then(resolve) {
+              if (table === "desktop_user_tokens") {
+                return Promise.resolve({
+                  data: [{ id: "tok-1", user_id: "uid-1", email: "user@example.com", display_name: "User", provider: "email", host_app: "Navisworks", is_revoked: false, expires_at_utc: "2099-01-01T00:00:00Z" }],
+                  error: null,
+                }).then(resolve);
+              }
+              return Promise.resolve({ data: [], error: null }).then(resolve);
+            },
+          };
+          return q;
+        },
+        auth: {
+          admin: {
+            getUserById: async () => ({ data: { user: null }, error: { message: "Auth outage" } }),
+          },
+        },
+      }),
+    },
+  });
+  await assert.rejects(
+    () => errStore.verifyDesktopToken("bim_desk_test_token_value"),
+    (err) => err && err.status === 503
+  );
+
+  // getSnapshotStateForRbac returns null (503) if catch-up fails AND unprojected packages exist in cloud_sync_packages
+  let headerCalls = 0;
+  const unprojectedStore = r5Store({}, () => ({
+    from(table) {
+      const q = {
+        select: () => q, eq: () => q, gt: () => q, order: () => q, limit: () => q, abortSignal: () => q,
+        async maybeSingle() {
+          if (table === "cloud_building_issue_snapshots") {
+            headerCalls++;
+            if (headerCalls === 1) throw new Error("projection timeout");
+            return { data: { package_cursor: 5, issues_json: [], team_members_json: [] }, error: null };
+          }
+          return { data: null, error: null };
+        },
+        then(resolve) {
+          if (table === "cloud_sync_packages") {
+            return Promise.resolve({ data: [{ projection_cursor: 6 }], error: null }).then(resolve);
+          }
+          return Promise.resolve({ data: [], error: null }).then(resolve);
+        },
+      };
+      return q;
+    },
+  }));
+  assert.equal(await unprojectedStore.getSnapshotStateForRbac(projectionScope), null);
 });

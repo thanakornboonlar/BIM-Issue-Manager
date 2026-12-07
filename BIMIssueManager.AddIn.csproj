@@ -8,10 +8,10 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <UseWPF>true</UseWPF>
-    <Version>3.11.0.2</Version>
-    <AssemblyVersion>3.11.0.2</AssemblyVersion>
-    <FileVersion>3.11.0.2</FileVersion>
-    <InformationalVersion>3.11.0.2</InformationalVersion>
+    <Version>3.11.0.3</Version>
+    <AssemblyVersion>3.11.0.3</AssemblyVersion>
+    <FileVersion>3.11.0.3</FileVersion>
+    <InformationalVersion>3.11.0.3</InformationalVersion>
     <Product>BIM Issue Manager</Product>
     <Authors>Best Ball</Authors>
     <Company>Best Ball</Company>

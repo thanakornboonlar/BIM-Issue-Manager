@@ -28,9 +28,29 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         private Timer _pushDebounceTimer;
         private Timer _pullWatcherDebounceTimer;
         private Timer _pullPollTimer;
-        private volatile bool _hasPendingLocalPush;
+        private long _localMutationSeq;
+        private long _pushedMutationSeq;
         private volatile bool _disposed;
         private ChannelSyncSnapshot _snapshot;
+
+        internal bool HasPendingPushSequence => Interlocked.Read(ref _localMutationSeq) > Interlocked.Read(ref _pushedMutationSeq);
+
+        private static void AdvanceSequenceToAtLeast(ref long target, long minValue)
+        {
+            while (true)
+            {
+                var current = Interlocked.Read(ref target);
+                if (current >= minValue)
+                {
+                    return;
+                }
+
+                if (Interlocked.CompareExchange(ref target, minValue, current) == current)
+                {
+                    return;
+                }
+            }
+        }
 
         public event EventHandler<ChannelSyncSnapshot> StatusChanged;
         public event EventHandler<ChannelSyncRunResult> RemoteChangesApplied;
@@ -83,7 +103,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 var hasUnpushed = HasPendingLocalChanges();
                 if (hasUnpushed)
                 {
-                    _hasPendingLocalPush = true;
+                    Interlocked.Increment(ref _localMutationSeq);
                 }
 
                 _pushDebounceTimer = new Timer(
@@ -276,7 +296,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         }
                     }
 
-                    if (runResult.PackagesApplied > 0 && !_hasPendingLocalPush && !hadUnpushedLocalBeforePull)
+                    if (runResult.PackagesApplied > 0 && !HasPendingPushSequence && !hadUnpushedLocalBeforePull)
                     {
                         if (!_binding.LastPushWatermarkUtc.HasValue || pullStartedUtc > _binding.LastPushWatermarkUtc.Value)
                         {
@@ -376,6 +396,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     try { TeamDirectoryService.SyncWithChannelFolder(_binding.FolderPath); }
                     catch { }
 
+                    var pushSeqSnapshot = Interlocked.Read(ref _localMutationSeq);
                     var scope = forceFullBaseline ? SyncExportScope.AllPublished : SyncExportScope.IncrementalDelta;
                     var sinceUtc = forceFullBaseline ? (DateTime?)null : _binding.LastPushWatermarkUtc;
                     var preview = _syncService.BuildExportManifest(
@@ -392,7 +413,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                     if (preview.Issues.Count == 0 && preview.Tombstones.Count == 0 && preview.HiddenIssues.Count == 0)
                     {
-                        _hasPendingLocalPush = false;
+                        AdvanceSequenceToAtLeast(ref _pushedMutationSeq, pushSeqSnapshot);
                         UpdateSnapshotLocked(
                             _snapshot.PendingConflictFiles.Count > 0 ? ChannelAutoSyncStatus.Conflict : ChannelAutoSyncStatus.Synced,
                             DateTime.UtcNow,
@@ -432,8 +453,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     }
 
                     _binding.LastPushWatermarkUtc = nextWatermark;
-                    _hasPendingLocalPush = false;
+                    AdvanceSequenceToAtLeast(ref _pushedMutationSeq, pushSeqSnapshot);
                     PersistBindingSafe();
+                    if (HasPendingPushSequence && _binding.AutoSyncEnabled && !_disposed)
+                    {
+                        try
+                        {
+                            _pushDebounceTimer?.Change(PushDebounceMs, Timeout.Infinite);
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                        }
+                    }
 
                     UpdateSnapshotLocked(
                         _snapshot.PendingConflictFiles.Count > 0 ? ChannelAutoSyncStatus.Conflict : ChannelAutoSyncStatus.Synced,
@@ -467,7 +498,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 return;
             }
 
-            _hasPendingLocalPush = true;
+            Interlocked.Increment(ref _localMutationSeq);
             if (!_binding.AutoSyncEnabled)
                 return;
             try
@@ -541,7 +572,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
             }
 
-            if (_hasPendingLocalPush && !_disposed && _binding.AutoSyncEnabled)
+            if (HasPendingPushSequence && !_disposed && _binding.AutoSyncEnabled)
             {
                 TryBackgroundPush();
             }
@@ -549,7 +580,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         private void TryBackgroundPush()
         {
-            if (_disposed || !_binding.AutoSyncEnabled || !_hasPendingLocalPush)
+            if (_disposed || !_binding.AutoSyncEnabled || !HasPendingPushSequence)
             {
                 return;
             }

@@ -236,6 +236,7 @@ export function CreateIssueModal({
             const cleanIssueType = issue.issueType?.trim() || undefined;
             const cleanSubtype = issue.issueSubtype?.trim() || undefined;
             const cleanStartDate = issue.startDate?.trim() || undefined;
+            const cleanDueDate = issue.dueDate?.trim() || undefined;
             const cleanedCustomFields = issue.customFieldValues
               ? Object.fromEntries(
                   Object.entries(issue.customFieldValues)
@@ -253,6 +254,7 @@ export function CreateIssueModal({
               issueType: cleanIssueType,
               issueSubtype: cleanSubtype,
               startDate: cleanStartDate,
+              dueDate: cleanDueDate,
               customFieldValues:
                 cleanedCustomFields && Object.keys(cleanedCustomFields).length > 0
                   ? cleanedCustomFields

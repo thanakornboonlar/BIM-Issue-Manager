@@ -754,6 +754,41 @@ export async function pollDesktopAuthSession(
     throw new DesktopAuthError(resolved.error, 502);
   }
 
+  if (typeof backend.supabase.auth?.admin?.getUserById === "function") {
+    let userLookup: { user?: { app_metadata?: unknown } | null } | null = null;
+    let lookupError: { message?: string } | null = null;
+    try {
+      const res = await backend.supabase.auth.admin.getUserById(userId);
+      userLookup = res.data;
+      lookupError = res.error;
+    } catch (err) {
+      throw new DesktopAuthError(
+        err instanceof Error ? `Failed to verify desktop account status: ${err.message}` : "Failed to verify desktop account status.",
+        503
+      );
+    }
+    if (lookupError || !userLookup?.user) {
+      throw new DesktopAuthError(
+        lookupError?.message ? `Failed to verify desktop account status: ${lookupError.message}` : "Failed to verify desktop account status.",
+        503
+      );
+    }
+    const susp = parseAccountSuspensionMetadata(
+      userLookup.user.app_metadata as Record<string, unknown> | undefined
+    );
+    if (susp.accountSuspended && !resolved.data.isSuperAdmin) {
+      try {
+        await backend.supabase
+          .from("desktop_user_tokens")
+          .update({ is_revoked: true })
+          .eq("token_hash", sha256Hex(plainToken));
+      } catch {
+        // best-effort token revocation
+      }
+      return { status: "denied" };
+    }
+  }
+
   return {
     status: "approved",
     desktopToken: plainToken,
@@ -766,10 +801,15 @@ export async function pollDesktopAuthSession(
       providerLabel: providerMeta.providerLabel,
       isSuperAdmin: resolved.data.isSuperAdmin,
       isLockedOwner: resolved.data.isLockedOwner,
-      projectRoles: resolved.data.memberships.map((m) => ({
-        projectId: String(m.project_id),
-        role: m.role,
-      })),
+      projectRoles: resolved.data.memberships
+        .filter((m) => !m.is_suspended)
+        .map((m) => ({
+          projectId: String(m.project_id),
+          role: m.role,
+        })),
+      suspendedProjectIds: resolved.data.memberships
+        .filter((m) => m.is_suspended)
+        .map((m) => String(m.project_id)),
     },
   };
 }
@@ -853,40 +893,58 @@ export async function verifyDesktopToken(
     throw new DesktopAuthError(resolved.error, 502);
   }
 
-  // Block globally suspended accounts on Desktop Sync & update last_seen presence best-effort
+  // Block globally suspended accounts on Desktop Sync (fail-closed if lookup fails) & update last_seen presence best-effort
   const clientLabel = String(row.host_app || "Desktop").trim() || "Desktop";
   if (typeof backend.supabase.auth?.admin?.getUserById === "function") {
+    let userLookup: { user?: { app_metadata?: unknown; user_metadata?: unknown } | null } | null = null;
+    let lookupError: { message?: string } | null = null;
     try {
-      const { data: userLookup } = await backend.supabase.auth.admin.getUserById(userId);
-      if (userLookup?.user) {
-        const susp = parseAccountSuspensionMetadata(
-          userLookup.user.app_metadata as Record<string, unknown> | undefined
-        );
-        if (susp.accountSuspended && !resolved.data.isSuperAdmin) {
-          return null;
-        }
-        const curMeta =
-          userLookup.user.user_metadata &&
-          typeof userLookup.user.user_metadata === "object" &&
-          !Array.isArray(userLookup.user.user_metadata)
-            ? userLookup.user.user_metadata
-            : {};
-        const prevSeenMs =
-          typeof curMeta.bim_last_seen_utc === "string"
-            ? Date.parse(curMeta.bim_last_seen_utc)
-            : 0;
-        if (!prevSeenMs || nowMs - prevSeenMs >= 45_000) {
-          await backend.supabase.auth.admin.updateUserById(userId, {
-            user_metadata: {
-              ...curMeta,
-              bim_last_seen_utc: nowIso,
-              bim_last_seen_client: clientLabel,
-            },
-          });
-        }
+      const lookupRes = await backend.supabase.auth.admin.getUserById(userId);
+      userLookup = lookupRes.data;
+      lookupError = lookupRes.error;
+    } catch (err) {
+      throw new DesktopAuthError(
+        err instanceof Error ? `Failed to verify desktop account status: ${err.message}` : "Failed to verify desktop account status.",
+        503
+      );
+    }
+
+    if (lookupError || !userLookup?.user) {
+      throw new DesktopAuthError(
+        lookupError?.message ? `Failed to verify desktop account status: ${lookupError.message}` : "Failed to verify desktop account status.",
+        503
+      );
+    }
+
+    const susp = parseAccountSuspensionMetadata(
+      userLookup.user.app_metadata as Record<string, unknown> | undefined
+    );
+    if (susp.accountSuspended && !resolved.data.isSuperAdmin) {
+      return null;
+    }
+
+    try {
+      const curMeta =
+        userLookup.user.user_metadata &&
+        typeof userLookup.user.user_metadata === "object" &&
+        !Array.isArray(userLookup.user.user_metadata)
+          ? (userLookup.user.user_metadata as Record<string, unknown>)
+          : {};
+      const prevSeenMs =
+        typeof curMeta.bim_last_seen_utc === "string"
+          ? Date.parse(curMeta.bim_last_seen_utc)
+          : 0;
+      if (!prevSeenMs || nowMs - prevSeenMs >= 45_000) {
+        await backend.supabase.auth.admin.updateUserById(userId, {
+          user_metadata: {
+            ...curMeta,
+            bim_last_seen_utc: nowIso,
+            bim_last_seen_client: clientLabel,
+          },
+        });
       }
     } catch {
-      // non-fatal desktop presence check
+      // non-fatal desktop presence update
     }
   }
 

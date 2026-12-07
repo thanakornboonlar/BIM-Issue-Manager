@@ -96,6 +96,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private volatile bool _needsRefreshOnShow;
         private volatile bool _syncNowInFlight;
+        private object _activeSyncRunToken;
         private bool _isSectionBoxActive;
         private Guid? _sectionBoxIssueId;
         private double _lastSectionBoxRadiusMeters = 3.0;
@@ -241,6 +242,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
 
             _syncNowInFlight = true;
+            var expectedDatabase = _database;
+            var expectedModelKey = _modelKey;
+            var runToken = new object();
+            _activeSyncRunToken = runToken;
             var oneDriveCoordinator = _syncCoordinator;
             var cloudCoordinator = _cloudSyncCoordinator;
             ShowToast(Loc.Get("CloudSync.SyncingStatus"), isWarning: false);
@@ -303,6 +308,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                             images += cloudRes.ImagesAdded;
                             attachments += cloudRes.AttachmentsAdded;
                             conflicts += cloudRes.ConflictsDeferred;
+                            if (cloudRes.PendingConflictFiles != null)
+                            {
+                                conflictFiles.AddRange(cloudRes.PendingConflictFiles);
+                            }
                             if (cloudRes.ActorHighlights != null)
                             {
                                 actorHighlights.AddRange(cloudRes.ActorHighlights);
@@ -325,13 +334,26 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     };
                 });
 
-                if (IsDisposed || Disposing)
+                if (IsDisposed
+                    || Disposing
+                    || !ReferenceEquals(_activeSyncRunToken, runToken)
+                    || !ReferenceEquals(_database, expectedDatabase)
+                    || !string.Equals(_modelKey, expectedModelKey, StringComparison.OrdinalIgnoreCase))
                 {
                     return;
                 }
 
                 InvokeIfRequired(() =>
                 {
+                    if (IsDisposed
+                        || Disposing
+                        || !ReferenceEquals(_activeSyncRunToken, runToken)
+                        || !ReferenceEquals(_database, expectedDatabase)
+                        || !string.Equals(_modelKey, expectedModelKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+
                     if (result.Errors.Count > 0 && result.Added + result.Updated + result.Deleted + result.Comments + result.Images + result.Attachments == 0)
                     {
                         var combinedErr = string.Join(Environment.NewLine, result.Errors);
@@ -385,10 +407,24 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
             catch (Exception ex)
             {
-                if (!IsDisposed && !Disposing)
+                if (!IsDisposed
+                    && !Disposing
+                    && !(ex is OperationCanceledException)
+                    && ReferenceEquals(_activeSyncRunToken, runToken)
+                    && ReferenceEquals(_database, expectedDatabase)
+                    && string.Equals(_modelKey, expectedModelKey, StringComparison.OrdinalIgnoreCase))
                 {
                     InvokeIfRequired(() =>
                     {
+                        if (IsDisposed
+                            || Disposing
+                            || !ReferenceEquals(_activeSyncRunToken, runToken)
+                            || !ReferenceEquals(_database, expectedDatabase)
+                            || !string.Equals(_modelKey, expectedModelKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return;
+                        }
+
                         ShowToast(ex.Message, isWarning: true);
                         if (showFeedbackDialog)
                         {
@@ -399,7 +435,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
             finally
             {
-                _syncNowInFlight = false;
+                if (ReferenceEquals(_activeSyncRunToken, runToken))
+                {
+                    _activeSyncRunToken = null;
+                    _syncNowInFlight = false;
+                }
             }
         }
 
@@ -814,6 +854,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void DetachCurrentDatabase()
         {
+            _activeSyncRunToken = null;
+            _syncNowInFlight = false;
             _searchDebounceTimer.Stop();
             _isSectionBoxActive = false;
             _sectionBoxIssueId = null;

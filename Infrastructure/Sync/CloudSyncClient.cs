@@ -496,6 +496,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 }
 
                 // Direct binary PUT to Cloudflare R2 presigned URL (no Bearer header — only host is signed)
+                EnsureSecureEndpoint(presign.UploadUrl, "Cloud Sync R2 upload");
                 using (var putReq = new HttpRequestMessage(HttpMethod.Put, presign.UploadUrl))
                 using (var rawContent = new ByteArrayContent(bytes))
                 {
@@ -624,6 +625,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             if (!string.IsNullOrWhiteSpace(pkg.DownloadUrl))
             {
+                EnsureSecureEndpoint(pkg.DownloadUrl, "Cloud Sync R2 download");
                 using (var req = new HttpRequestMessage(HttpMethod.Get, pkg.DownloadUrl))
                 using (var resp = SharedTransferHttp.SendAsync(req, cancellationToken).GetAwaiter().GetResult())
                 {
@@ -725,9 +727,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 ?? throw new InvalidDataException("Invalid cloud team directory response.");
         }
 
+        internal static void EnsureSecureEndpoint(string url, string contextLabel)
+        {
+            if (!DesktopAuthSession.IsAllowedPortalUrl(url))
+            {
+                throw new InvalidOperationException(
+                    (contextLabel ?? "Cloud Sync") + " requires an HTTPS URL (HTTP is only permitted for localhost).");
+            }
+        }
+
         internal static void ApplyAuth(HttpRequestMessage req, string token)
         {
             if (req == null) return;
+            EnsureSecureEndpoint(req.RequestUri?.AbsoluteUri, "Cloud Sync");
             CloudClientVersionHandshake.AddHeaders(req);
             var clean = (token ?? string.Empty).Trim();
             if (!string.IsNullOrEmpty(clean))

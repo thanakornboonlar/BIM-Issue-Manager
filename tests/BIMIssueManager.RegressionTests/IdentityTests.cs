@@ -647,6 +647,38 @@ namespace BIMIssueManager.RegressionTests
                         out _),
                     "Custom URI handler rejected as verification URL");
             });
+            RunPure("CloudSyncClient and DesktopAuthClient reject remote HTTP endpoints before attaching tokens", () =>
+            {
+                using (var httpReq = new HttpRequestMessage(HttpMethod.Post, "http://remote.example.com/api/cloud-sync/push"))
+                {
+                    var rejected = false;
+                    try
+                    {
+                        CloudSyncClient.ApplyAuth(httpReq, "bimsync_live_secret");
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        rejected = true;
+                    }
+                    True(rejected, "CloudSyncClient.ApplyAuth must reject non-loopback HTTP before setting Authorization");
+                    True(!httpReq.Headers.Contains("Authorization"), "Authorization header must not be attached on rejected HTTP");
+                }
+
+                var authRejected = false;
+                try
+                {
+                    DesktopAuthClient.EnsureSecurePortalUrl("http://remote.example.com");
+                }
+                catch (InvalidOperationException)
+                {
+                    authRejected = true;
+                }
+                True(authRejected, "DesktopAuthClient must reject non-loopback HTTP portal URLs");
+
+                // Loopback HTTP and remote HTTPS succeed
+                DesktopAuthClient.EnsureSecurePortalUrl("http://localhost:3000");
+                DesktopAuthClient.EnsureSecurePortalUrl("https://portal.example.com");
+            });
         }
     }
 }

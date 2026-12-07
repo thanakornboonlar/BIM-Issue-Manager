@@ -43,10 +43,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         private readonly object _conflictGate = new object();
         private readonly string _conflictDirectory;
         private readonly CloudSyncQuarantineStore _quarantine;
+        private readonly CancellationTokenSource _disposeCts = new CancellationTokenSource();
 
         private ChannelSyncSnapshot _currentSnapshot = new ChannelSyncSnapshot();
         private int _syncInFlight;
-        private int _pendingLocalChanges;
+        private long _localMutationSeq;
+        private long _pushedMutationSeq;
         private volatile bool _disposed;
 
         public event EventHandler<ChannelSyncSnapshot> StatusChanged;
@@ -111,7 +113,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             if (!_binding.LastPushWatermarkUtc.HasValue)
             {
-                _pendingLocalChanges = 1;
+                _localMutationSeq = 1;
             }
 
             _database.LocalDataMutated += OnLocalDataMutated;
@@ -133,7 +135,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        public bool HasPendingLocalChanges => Interlocked.CompareExchange(ref _pendingLocalChanges, 0, 0) != 0;
+        public bool HasPendingLocalChanges => Interlocked.Read(ref _localMutationSeq) > Interlocked.Read(ref _pushedMutationSeq);
+
+        private static void AdvanceSequenceToAtLeast(ref long target, long minValue)
+        {
+            while (true)
+            {
+                var current = Interlocked.Read(ref target);
+                if (current >= minValue)
+                {
+                    return;
+                }
+
+                if (Interlocked.CompareExchange(ref target, minValue, current) == current)
+                {
+                    return;
+                }
+            }
+        }
 
         public void MarkLocalDirtyAndSchedulePush()
         {
@@ -142,7 +161,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 return;
             }
 
-            Interlocked.Exchange(ref _pendingLocalChanges, 1);
+            Interlocked.Increment(ref _localMutationSeq);
             if (_binding.AutoSyncEnabled && _pushDebounceTimer != null)
             {
                 try
@@ -157,7 +176,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         public ChannelSyncRunResult SyncNow(bool forceFullPush = false, CancellationToken cancellationToken = default)
         {
-            if (_disposed)
+            if (_disposed || _disposeCts.IsCancellationRequested)
             {
                 return new ChannelSyncRunResult();
             }
@@ -171,11 +190,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             try
             {
-                lock (_runGate)
+                using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return _disposed ? new ChannelSyncRunResult() : ExecuteSyncInternal(forceFullPush, cancellationToken);
+                    lock (_runGate)
+                    {
+                        if (_disposed || _disposeCts.IsCancellationRequested)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            return new ChannelSyncRunResult();
+                        }
+
+                        linkedCts.Token.ThrowIfCancellationRequested();
+                        return ExecuteSyncInternal(forceFullPush, linkedCts.Token);
+                    }
                 }
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && (_disposed || _disposeCts.IsCancellationRequested))
+            {
+                return new ChannelSyncRunResult();
             }
             finally
             {
@@ -308,7 +340,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                 if (isPullOnly)
                 {
-                    Interlocked.Exchange(ref _pendingLocalChanges, 0);
+                    AdvanceSequenceToAtLeast(ref _pushedMutationSeq, Interlocked.Read(ref _localMutationSeq));
                 }
 
                 var useFull = forceFullPush || !_binding.LastPushWatermarkUtc.HasValue;
@@ -319,6 +351,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     && (_binding.LastPushWatermarkUtc.HasValue || (runResult.ConflictsDeferred == 0 && PendingConflictCount == 0));
                 if (shouldPush)
                 {
+                    var pushSeqSnapshot = Interlocked.Read(ref _localMutationSeq);
                     var since = useFull ? (DateTime?)null : _binding.LastPushWatermarkUtc;
                     var scope = useFull ? SyncExportScope.AllPublished : SyncExportScope.IncrementalDelta;
 
@@ -376,7 +409,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         }
 
                         _binding.LastPushWatermarkUtc = manifest.CreatedAtUtc;
-                        Interlocked.Exchange(ref _pendingLocalChanges, 0);
+                        AdvanceSequenceToAtLeast(ref _pushedMutationSeq, pushSeqSnapshot);
+                        if (HasPendingLocalChanges && _binding.AutoSyncEnabled && !_disposed && _pushDebounceTimer != null)
+                        {
+                            try
+                            {
+                                _pushDebounceTimer.Change(PushDebounceMs, Timeout.Infinite);
+                            }
+                            catch (ObjectDisposedException)
+                            {
+                            }
+                        }
                         bindingUpdated = true;
                     }
                     finally
@@ -510,11 +553,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 };
             }
 
-            StatusChanged?.Invoke(this, snapshot);
+            if (!_disposed)
+            {
+                StatusChanged?.Invoke(this, snapshot);
+            }
         }
 
-        public ChannelSyncRunResult RetryQuarantinedPackages() =>
-            RetryQuarantinedPackages(() => ExecuteSyncInternal(forceFullPush: false));
+        public ChannelSyncRunResult RetryQuarantinedPackages()
+        {
+            try
+            {
+                return RetryQuarantinedPackages(() => ExecuteSyncInternal(forceFullPush: false, _disposeCts.Token));
+            }
+            catch (OperationCanceledException) when (_disposed || _disposeCts.IsCancellationRequested)
+            {
+                return new ChannelSyncRunResult();
+            }
+        }
 
         internal ChannelSyncRunResult RetryQuarantinedPackages(Func<ChannelSyncRunResult> sync)
         {
@@ -943,10 +998,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             _disposed = true;
             _database.LocalDataMutated -= OnLocalDataMutated;
+            try
+            {
+                _disposeCts.Cancel();
+            }
+            catch
+            {
+            }
             _pushDebounceTimer?.Dispose();
             _pullPollTimer?.Dispose();
-            // A run may be applying a package to SQLite. Drain it before returning to a restore caller.
+            // In-flight HTTP transfers abort immediately via _disposeCts; drain any active SQLite apply before returning.
             lock (_runGate) { }
+            _disposeCts.Dispose();
         }
     }
 

@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const staged = body.staged === true && Boolean(userId);
+    const staged = body.staged !== false && Boolean(userId);
     const storageKey = staged ? buildBimsyncStagingR2Key(projectId, buildingId, crypto.randomUUID()) :
       buildBimsyncR2Key(projectId, buildingId, packageId);
     if (!staged && !isValidDirectBimsyncUploadKey(storageKey, projectId, buildingId)) {

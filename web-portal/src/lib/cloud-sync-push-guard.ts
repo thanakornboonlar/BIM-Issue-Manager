@@ -1,5 +1,5 @@
 import JSZip from "jszip";
-import { parseBimsyncArchive } from "./bimsync-parser";
+import { MAX_BIMSYNC_ARCHIVE_BYTES, parseBimsyncArchive } from "./bimsync-parser";
 import { getSnapshotStateForRbac } from "./cloud-issues-store";
 import { validateSyncPackageMutationsRbac } from "./cloud-sync-rbac";
 import { buildUserIdentityTokens } from "./issue-permissions";
@@ -38,13 +38,50 @@ export type SyncPushGuardResult =
     }
   | { ok: false; status: number; error: string; violatedIssueIds?: string[] };
 
+const ARCHIVE_TOO_LARGE_ERROR = "ARCHIVE_TOO_LARGE";
+
 async function defaultReadR2Bytes(key: string): Promise<Uint8Array | null> {
   if (!isR2Configured()) return null;
   const url = createR2PresignedUrl({ method: "GET", key });
   if (!url) return null;
   const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(20000) });
   if (!response.ok) return null;
-  return new Uint8Array(await response.arrayBuffer());
+  const declaredLen = Number(response.headers.get("content-length") || 0);
+  if (Number.isFinite(declaredLen) && declaredLen > MAX_BIMSYNC_ARCHIVE_BYTES) {
+    throw new Error(ARCHIVE_TOO_LARGE_ERROR);
+  }
+  const reader = response.body?.getReader();
+  if (!reader) {
+    const buf = new Uint8Array(await response.arrayBuffer());
+    if (buf.byteLength > MAX_BIMSYNC_ARCHIVE_BYTES) {
+      throw new Error(ARCHIVE_TOO_LARGE_ERROR);
+    }
+    return buf;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > MAX_BIMSYNC_ARCHIVE_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(ARCHIVE_TOO_LARGE_ERROR);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
 }
 
 function resolveVerifiedActorDisplayName(
@@ -88,10 +125,22 @@ export async function enforceSyncPushRbac(
   input: SyncPushGuardInput,
   deps: SyncPushGuardDeps = {}
 ): Promise<SyncPushGuardResult> {
-  if (input.isAdmin && !input.stagedUpload) return { ok: true, strippedTeamDirectory: false };
+  if (input.isAdmin && !input.stagedUpload) {
+    return { ok: true, strippedTeamDirectory: false };
+  }
 
   const scope = { projectId: input.projectId, buildingId: input.buildingId };
   const storageKey = (input.storageKey || "").trim();
+  if (input.storageProvider !== "r2" && input.packageBase64) {
+    const estimatedBytes = Math.floor((input.packageBase64.length * 3) / 4);
+    if (estimatedBytes > MAX_BIMSYNC_ARCHIVE_BYTES) {
+      return {
+        ok: false,
+        status: 413,
+        error: "Cloud Sync package exceeds the 64 MB maximum archive size.",
+      };
+    }
+  }
   let bytes: Uint8Array | null = null;
   try {
     if (input.storageProvider === "r2") {
@@ -99,7 +148,14 @@ export async function enforceSyncPushRbac(
     } else if (input.packageBase64) {
       bytes = new Uint8Array(Buffer.from(input.packageBase64, "base64"));
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message === ARCHIVE_TOO_LARGE_ERROR) {
+      return {
+        ok: false,
+        status: 413,
+        error: "Cloud Sync package exceeds the 64 MB maximum archive size.",
+      };
+    }
     bytes = null;
   }
   if (!bytes || bytes.byteLength === 0) {
@@ -109,12 +165,19 @@ export async function enforceSyncPushRbac(
       error: "The Cloud Sync package could not be read to verify your permissions. Please retry the sync.",
     };
   }
+  if (bytes.byteLength > MAX_BIMSYNC_ARCHIVE_BYTES) {
+    return {
+      ok: false,
+      status: 413,
+      error: "Cloud Sync package exceeds the 64 MB maximum archive size.",
+    };
+  }
 
   let zip: JSZip;
   let parsed: Awaited<ReturnType<typeof parseBimsyncArchive>>;
   try {
     zip = await JSZip.loadAsync(bytes);
-    parsed = await parseBimsyncArchive(zip, [], [], false, undefined, input.stagedUpload);
+    parsed = await parseBimsyncArchive(zip, [], [], false, undefined, Boolean(input.stagedUpload || input.storageProvider === "r2"));
   } catch (err) {
     return {
       ok: false,
@@ -122,7 +185,7 @@ export async function enforceSyncPushRbac(
       error: err instanceof Error ? `Invalid .bimsync package: ${err.message}` : "Invalid .bimsync package.",
     };
   }
-  if (input.isAdmin) return { ok: true, strippedTeamDirectory: false, storageBytes: bytes };
+  if (input.isAdmin) return { ok: true, strippedTeamDirectory: false, storageBytes: bytes, byteSize: bytes.byteLength };
 
   const snapshot = await (deps.loadSnapshot ?? getSnapshotStateForRbac)(scope);
   if (!snapshot) {
@@ -150,7 +213,11 @@ export async function enforceSyncPushRbac(
   }
 
   if (verdict.allowTeamDirectoryMerge || !zip.file(TEAM_DIRECTORY_FILE)) {
-    return { ok: true, strippedTeamDirectory: false, ...(input.stagedUpload ? { storageBytes: bytes } : {}) };
+    return {
+      ok: true,
+      strippedTeamDirectory: false,
+      ...(input.stagedUpload ? { storageBytes: bytes, byteSize: bytes.byteLength } : {}),
+    };
   }
 
   zip.remove(TEAM_DIRECTORY_FILE);

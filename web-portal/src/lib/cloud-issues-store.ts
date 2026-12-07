@@ -295,13 +295,34 @@ export async function getSnapshotStateForRbac(scope: BuildingScope):
     // Projection busy or timed out: validate against the last committed snapshot instead.
   }
   try {
-    const { data, error } = await svc.from(SNAPSHOTS).select("issues_json,team_members_json")
+    const rbacSignal = AbortSignal.timeout(4000);
+    const { data, error } = await svc.from(SNAPSHOTS).select("package_cursor,issues_json,team_members_json")
       .eq("project_id", scope.projectId).eq("building_id", scope.buildingId)
-      .abortSignal(AbortSignal.timeout(4000)).maybeSingle();
+      .abortSignal(rbacSignal).maybeSingle();
     if (isMissingIssueSnapshotSchema(error)) return { issues: [], teamMembers: [] };
     if (error) return null;
-    const row = data as { issues_json?: BimIssueModel[] | null; team_members_json?: TeamMemberModel[] | null } | null;
-    return { issues: Array.isArray(row?.issues_json) ? row.issues_json : [], teamMembers: Array.isArray(row?.team_members_json) ? row.team_members_json : [] };
+    const row = data as {
+      package_cursor?: number | null;
+      issues_json?: BimIssueModel[] | null;
+      team_members_json?: TeamMemberModel[] | null;
+    } | null;
+    const snapshotCursor = typeof row?.package_cursor === "number" ? row.package_cursor : 0;
+    const { data: pendingPkgs, error: pendingErr } = await svc.from(PACKAGES)
+      .select("projection_cursor")
+      .eq("project_id", scope.projectId)
+      .eq("building_id", scope.buildingId)
+      .gt("projection_cursor", snapshotCursor)
+      .limit(1)
+      .abortSignal(AbortSignal.timeout(3000));
+    if (isMissingIssueSnapshotSchema(pendingErr)) return { issues: [], teamMembers: [] };
+    if (pendingErr || (Array.isArray(pendingPkgs) && pendingPkgs.length > 0)) return null;
+
+    const rawMembers = Array.isArray(row?.team_members_json) ? row.team_members_json : [];
+    const suspended = await listSuspendedProjectMembers(svc, scope.projectId, AbortSignal.timeout(2000));
+    return {
+      issues: Array.isArray(row?.issues_json) ? row.issues_json : [],
+      teamMembers: excludeSuspendedTeamMembers(rawMembers, suspended),
+    };
   } catch {
     return null;
   }

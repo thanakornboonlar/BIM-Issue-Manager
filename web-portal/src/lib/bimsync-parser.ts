@@ -22,7 +22,96 @@ import type {
   TeamMemberModel,
 } from "./types";
 
+export const MAX_BIMSYNC_ARCHIVE_BYTES = 64 * 1024 * 1024;
 const MAX_INLINE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_ZIP_ENTRIES = 10_000;
+const MAX_TOTAL_UNCOMPRESSED_BYTES = 160 * 1024 * 1024;
+const MAX_MANIFEST_XML_BYTES = 24 * 1024 * 1024;
+const MAX_TEAM_DIRECTORY_BYTES = 2 * 1024 * 1024;
+const MAX_SINGLE_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_SINGLE_MEDIA_EXTRACT_BYTES = 50 * 1024 * 1024;
+
+interface UncompressedBudget {
+  totalBytes: number;
+  maxTotalBytes: number;
+}
+
+interface DestroyableReadableStream {
+  on(event: "data", listener: (chunk: Uint8Array) => void): this;
+  on(event: "end", listener: () => void): this;
+  on(event: "error", listener: (err: Error) => void): this;
+  destroy?: () => void;
+}
+
+function decodeUtf8Text(bytes: Uint8Array): string {
+  return new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, "");
+}
+
+async function readZipEntryBytesBounded(
+  entry: JSZip.JSZipObject,
+  maxBytes: number,
+  budget?: UncompressedBudget
+): Promise<Uint8Array> {
+  const declared = (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize;
+  if (typeof declared === "number" && declared > maxBytes) {
+    throw new Error(`Archive entry "${entry.name}" exceeds maximum allowed size (${maxBytes} bytes).`);
+  }
+
+  const streamFactory = (entry as unknown as { nodeStream?: (type?: "nodebuffer") => DestroyableReadableStream }).nodeStream;
+  if (typeof streamFactory === "function") {
+    return await new Promise<Uint8Array>((resolve, reject) => {
+      const stream = streamFactory.call(entry, "nodebuffer");
+      const chunks: Uint8Array[] = [];
+      let entryBytes = 0;
+      let settled = false;
+
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        try { stream.destroy?.(); } catch { /* ignore */ }
+        reject(err);
+      };
+
+      stream.on("data", (chunk: Uint8Array) => {
+        if (settled) return;
+        const view = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+        entryBytes += view.byteLength;
+        if (budget) budget.totalBytes += view.byteLength;
+        if (entryBytes > maxBytes) {
+          fail(new Error(`Archive entry "${entry.name}" exceeds maximum allowed uncompressed size (${maxBytes} bytes).`));
+          return;
+        }
+        if (budget && budget.totalBytes > budget.maxTotalBytes) {
+          fail(new Error(`The .bimsync archive total uncompressed content exceeds maximum allowed size (${budget.maxTotalBytes} bytes).`));
+          return;
+        }
+        chunks.push(view);
+      });
+      stream.on("end", () => {
+        if (settled) return;
+        settled = true;
+        const combined = new Uint8Array(entryBytes);
+        let offset = 0;
+        for (const chunk of chunks) {
+          combined.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        resolve(combined);
+      });
+      stream.on("error", (err: Error) => fail(err));
+    });
+  }
+
+  const out = await entry.async("uint8array");
+  if (budget) budget.totalBytes += out.byteLength;
+  if (out.byteLength > maxBytes) {
+    throw new Error(`Archive entry "${entry.name}" exceeds maximum allowed uncompressed size (${maxBytes} bytes).`);
+  }
+  if (budget && budget.totalBytes > budget.maxTotalBytes) {
+    throw new Error(`The .bimsync archive total uncompressed content exceeds maximum allowed size (${budget.maxTotalBytes} bytes).`);
+  }
+  return out;
+}
 
 export function isIssueMediaArchivePath(path: string, kind?: "image" | "attachment"): boolean {
   if (!path || path.length > 512 || /[\\:%\x00-\x1f\x7f]/.test(path)) return false;
@@ -35,9 +124,17 @@ export function isIssueMediaArchivePath(path: string, kind?: "image" | "attachme
 
 export async function extractSingleMediaFromBimsync(bytes: Uint8Array | JSZip, path: string): Promise<Uint8Array | null> {
   if (!isIssueMediaArchivePath(path)) return null;
-  const entry = (bytes instanceof JSZip ? bytes : await JSZip.loadAsync(bytes)).file(path);
+  if (!(bytes instanceof JSZip) && bytes.byteLength > MAX_BIMSYNC_ARCHIVE_BYTES) {
+    throw new Error("The .bimsync archive exceeds the 64 MB maximum size.");
+  }
+  const zip = bytes instanceof JSZip ? bytes : await JSZip.loadAsync(bytes);
+  if (Object.keys(zip.files).length > MAX_ZIP_ENTRIES) {
+    throw new Error("The .bimsync archive exceeds the maximum allowed entry count.");
+  }
+  const entry = zip.file(path);
   if (!entry || (entry.unsafeOriginalName && entry.unsafeOriginalName !== path)) return null;
-  return entry.async("uint8array");
+  const maxBytes = path.startsWith("files/") ? MAX_SINGLE_MEDIA_EXTRACT_BYTES : MAX_SINGLE_IMAGE_BYTES;
+  return readZipEntryBytesBounded(entry, maxBytes);
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -195,6 +292,7 @@ function asArray<T>(val: T | T[] | undefined): T[] {
  * codes such as "0012" into numbers. Entities are decoded here instead.
  */
 const RAW_TEXT_STOP_NODES = [
+  "*.DueDate",
   "*.StartDate",
   "*.IssueType",
   "*.IssueSubtype",
@@ -281,7 +379,15 @@ export async function parseBimsyncArchive(
   archivePackageId?: string,
   validateXml = false,
 ): Promise<ParsedBimsyncPackage> {
+  if (!(bytes instanceof JSZip) && bytes.byteLength > MAX_BIMSYNC_ARCHIVE_BYTES) {
+    throw new Error("The .bimsync archive exceeds the 64 MB maximum size.");
+  }
   const zip = bytes instanceof JSZip ? bytes : await JSZip.loadAsync(bytes);
+  if (Object.keys(zip.files).length > MAX_ZIP_ENTRIES) {
+    throw new Error("The .bimsync archive exceeds the maximum allowed entry count.");
+  }
+  const budget: UncompressedBudget = { totalBytes: 0, maxTotalBytes: MAX_TOTAL_UNCOMPRESSED_BYTES };
+
   const manifestFile =
     zip.file("sync-manifest.xml") ??
     Object.values(zip.files).find((f) => !f.dir && f.name.toLowerCase().endsWith("sync-manifest.xml"));
@@ -289,7 +395,7 @@ export async function parseBimsyncArchive(
     throw new Error("The .bimsync archive is missing sync-manifest.xml.");
   }
 
-  const xmlText = (await manifestFile.async("string")).replace(/^\uFEFF/, "");
+  const xmlText = decodeUtf8Text(await readZipEntryBytesBounded(manifestFile, MAX_MANIFEST_XML_BYTES, budget));
   if (validateXml && XMLValidator.validate(xmlText) !== true) throw new Error("Invalid sync-manifest.xml.");
   const parser = new XMLParser({
     ignoreAttributes: false,
@@ -311,7 +417,8 @@ export async function parseBimsyncArchive(
   const dirFile = zip.file("team_directory.json");
   if (dirFile) {
     try {
-      const dirJson = JSON.parse((await dirFile.async("string")).replace(/^\uFEFF/, "")) as Record<string, unknown>;
+      const dirText = decodeUtf8Text(await readZipEntryBytesBounded(dirFile, MAX_TEAM_DIRECTORY_BYTES, budget));
+      const dirJson = JSON.parse(dirText) as Record<string, unknown>;
       const key = (obj: Record<string, unknown>, name: string) => {
         if (name in obj) return obj[name];
         const lower = name.toLowerCase();
@@ -333,7 +440,10 @@ export async function parseBimsyncArchive(
       }
       const rawRules = key(dirJson, "autoAssignRules");
       if (rawRules !== undefined) clashAutoAssignRules = normalizeClashAutoAssignRules(rawRules);
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("exceeds maximum allowed")) {
+        throw err;
+      }
       // Ignore malformed optional team_directory.json
     }
   }
@@ -395,7 +505,8 @@ export async function parseBimsyncArchive(
       if (includeImageDataUrls && archiveRel) {
         const entry = zip.file(archiveRel) || zip.file(archiveRel.replace(/^\/+/, ""));
         if (entry) {
-          const b64 = await entry.async("base64");
+          const imgBytes = await readZipEntryBytesBounded(entry, MAX_SINGLE_IMAGE_BYTES, budget);
+          const b64 = bytesToBase64(imgBytes);
           const ext = archiveRel.toLowerCase().endsWith(".jpg") || archiveRel.toLowerCase().endsWith(".jpeg") ? "jpeg" : "png";
           dataUrl = `data:image/${ext};base64,${b64}`;
         }
@@ -430,7 +541,7 @@ export async function parseBimsyncArchive(
       if (includeImageDataUrls && archiveRel && fileSizeBytes <= MAX_INLINE_ATTACHMENT_BYTES) {
         const entry = zip.file(archiveRel) || zip.file(archiveRel.replace(/^\/+/, ""));
         if (entry) {
-          const rawBytes = await entry.async("uint8array");
+          const rawBytes = await readZipEntryBytesBounded(entry, MAX_SINGLE_MEDIA_EXTRACT_BYTES, budget);
           if (rawBytes.byteLength <= MAX_INLINE_ATTACHMENT_BYTES) {
             const b64 = bytesToBase64(rawBytes);
             dataUrl = `data:${mimeType};base64,${b64}`;
@@ -519,7 +630,7 @@ export async function parseBimsyncArchive(
       priority: parsePriority(el.Priority),
       assignee: String(el.Assignee ?? ""),
       watchers,
-      dueDate: el.DueDate ? String(el.DueDate) : undefined,
+      dueDate: optionalRawText(el.DueDate),
       level: String(el.Level ?? ""),
       location: String(el.Location ?? ""),
       rootCause: String(el.RootCause ?? ""),

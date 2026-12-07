@@ -1116,6 +1116,120 @@ namespace BIMIssueManager.RegressionTests
                     AppSettingsService.CustomSettingsFilePath = prevCustom;
                 }
             });
+
+            RunPure("Wave 2 #10 & #11: CloudSyncBinding Token encrypts via DPAPI, migrates plaintext, and MergeCloudBindings preserves quarantine rewind", () =>
+            {
+                var prevCustom = AppSettingsService.CustomSettingsFilePath;
+                var scopeRoot = Path.Combine(Path.GetTempPath(), "BIMWave2Settings_" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(scopeRoot);
+                try
+                {
+                    var customPath = Path.Combine(scopeRoot, "settings.xml");
+                    AppSettingsService.CustomSettingsFilePath = customPath;
+
+                    var dbId = Guid.NewGuid().ToString("D");
+                    var baseline = AppSettingsService.Load();
+                    var wm1 = new DateTime(2026, 12, 3, 2, 0, 0, DateTimeKind.Utc);
+                    var wm2 = new DateTime(2026, 12, 3, 2, 10, 0, DateTimeKind.Utc);
+                    var edit1 = baseline.Clone();
+                    edit1.UpsertCloudSyncBinding(new CloudSyncBinding
+                    {
+                        DatabaseId = dbId,
+                        ModelKeyHash = "HASH-SEC",
+                        ApiBaseUrl = "https://bim.example.com",
+                        ProjectId = "prj-sec",
+                        BuildingId = "bld-sec",
+                        Token = "bimsync_live_supersecret_token",
+                        AutoSyncEnabled = true,
+                        LastPullWatermarkUtc = wm2
+                    });
+                    AppSettingsService.Save(edit1, baseline);
+
+                    var rawXml = File.ReadAllText(customPath);
+                    True(!rawXml.Contains("bimsync_live_supersecret_token"), "Plaintext Cloud token must not be written to settings.xml");
+                    True(rawXml.Contains("Token=\"dpapi:"), "settings.xml must store DPAPI-protected Cloud token");
+                    var loaded1 = AppSettingsService.Load();
+                    var b1 = loaded1.FindCloudSyncBinding(Guid.Parse(dbId), "HASH-SEC");
+                    Equal("bimsync_live_supersecret_token", b1.Token);
+
+                    // Quarantine rewind (wm2 -> wm1) persists when disk.LastPullWatermarkUtc == baseline.LastPullWatermarkUtc
+                    var rewindEdit = loaded1.Clone();
+                    rewindEdit.FindCloudSyncBinding(Guid.Parse(dbId), "HASH-SEC").LastPullWatermarkUtc = wm1;
+                    AppSettingsService.Save(rewindEdit, loaded1);
+                    var afterRewind = AppSettingsService.Load();
+                    Equal(wm1, afterRewind.FindCloudSyncBinding(Guid.Parse(dbId), "HASH-SEC").LastPullWatermarkUtc.Value);
+
+                    // Stale baseline backward overwrite stays blocked if another writer moved disk ahead of baseline (wm1 -> wm2)
+                    var staleBaseline = afterRewind.Clone();
+                    var advanceEdit = afterRewind.Clone();
+                    advanceEdit.FindCloudSyncBinding(Guid.Parse(dbId), "HASH-SEC").LastPullWatermarkUtc = wm2;
+                    AppSettingsService.Save(advanceEdit, afterRewind);
+
+                    var staleRewindAttempt = staleBaseline.Clone();
+                    staleRewindAttempt.FindCloudSyncBinding(Guid.Parse(dbId), "HASH-SEC").LastPullWatermarkUtc = wm1.AddMinutes(-5);
+                    AppSettingsService.Save(staleRewindAttempt, staleBaseline);
+                    Equal(wm2, AppSettingsService.Load().FindCloudSyncBinding(Guid.Parse(dbId), "HASH-SEC").LastPullWatermarkUtc.Value);
+
+                    // Legacy plaintext token migrates to dpapi: on Save
+                    var currentXml = File.ReadAllText(customPath);
+                    var legacyXml = System.Text.RegularExpressions.Regex.Replace(currentXml, "Token=\"dpapi:[^\"]+\"", "Token=\"bimsync_live_legacy_plain\"");
+                    File.WriteAllText(customPath, legacyXml);
+                    var migratedLoad = AppSettingsService.Load();
+                    Equal("bimsync_live_legacy_plain", migratedLoad.FindCloudSyncBinding(Guid.Parse(dbId), "HASH-SEC").Token);
+                    AppSettingsService.Save(migratedLoad, migratedLoad);
+                    True(File.ReadAllText(customPath).Contains("Token=\"dpapi:"), "Legacy plaintext token upgraded to DPAPI on Save");
+                }
+                finally
+                {
+                    AppSettingsService.CustomSettingsFilePath = prevCustom;
+                    try { Directory.Delete(scopeRoot, true); } catch { }
+                }
+            });
+
+            RunSqlite("Wave 2 #9 & #12: CloudSyncCoordinator and OneDriveAutoSyncCoordinator track dirty sequence and Dispose promptly", scope =>
+            {
+                var modelKey = @"C:\Models\W2.nwf";
+                using var db = CreatePeerDatabase(scope.Root, "cloudW2", modelKey);
+                var syncSvc = Sync(db);
+                var binding = new CloudSyncBinding
+                {
+                    DatabaseId = db.Owner.DatabaseId.ToString("D"),
+                    ModelKeyHash = db.ModelKeyHash,
+                    ApiBaseUrl = "https://bim.example.com",
+                    ProjectId = "prj-w2",
+                    BuildingId = "bld-w2",
+                    AutoSyncEnabled = false,
+                    LastPushWatermarkUtc = DateTime.UtcNow
+                };
+
+                using (var coord = new CloudSyncCoordinator(db, syncSvc, binding, modelKey, "W2.nwf", enableBackgroundTimers: false))
+                {
+                    True(!coord.HasPendingLocalChanges, "Initially clean when LastPushWatermarkUtc is set");
+                    coord.MarkLocalDirtyAndSchedulePush();
+                    True(coord.HasPendingLocalChanges, "Dirty sequence marks pending local changes");
+
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    coord.Dispose();
+                    sw.Stop();
+                    True(sw.ElapsedMilliseconds < 1500, "CloudSyncCoordinator.Dispose should return immediately");
+                    Equal(0, coord.SyncNow().AddedCount);
+                }
+
+                var odBinding = new OneDriveSyncBinding
+                {
+                    DatabaseId = db.Owner.DatabaseId.ToString("D"),
+                    ModelKeyHash = db.ModelKeyHash,
+                    ChannelId = Guid.NewGuid(),
+                    FolderPath = Path.Combine(scope.Root, "odW2"),
+                    AutoSyncEnabled = false,
+                    LastPushWatermarkUtc = DateTime.UtcNow
+                };
+                using (var odCoord = new OneDriveAutoSyncCoordinator(db, syncSvc, odBinding, modelKey, "W2.nwf", null, enableBackgroundTimers: false))
+                {
+                    odCoord.MarkLocalDirtyAndSchedulePush();
+                    True(odCoord.HasPendingPushSequence, "OneDriveAutoSyncCoordinator marks pending sequence");
+                }
+            });
         }
 
         private static IssueDatabase CreatePeerDatabase(string root, string folderName, string modelKey)

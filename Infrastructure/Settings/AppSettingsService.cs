@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Xml;
@@ -11,7 +12,59 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
 {
     internal static class AppSettingsService
     {
+        private const string DpapiTokenPrefix = "dpapi:";
+        private static readonly byte[] CloudTokenDpapiEntropy = Encoding.UTF8.GetBytes("BIMIssueManager.CloudSyncBindingToken.v1");
+
         internal static string CustomSettingsFilePath { get; set; }
+
+        internal static string ProtectCloudToken(string rawToken)
+        {
+            var clean = (rawToken ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(clean))
+            {
+                return string.Empty;
+            }
+
+            if (clean.StartsWith(DpapiTokenPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var unwrapped = UnprotectCloudToken(clean);
+                if (string.IsNullOrEmpty(unwrapped))
+                {
+                    return string.Empty;
+                }
+                clean = unwrapped;
+            }
+
+            var plainBytes = Encoding.UTF8.GetBytes(clean);
+            var cipherBytes = ProtectedData.Protect(plainBytes, CloudTokenDpapiEntropy, DataProtectionScope.CurrentUser);
+            return DpapiTokenPrefix + Convert.ToBase64String(cipherBytes);
+        }
+
+        internal static string UnprotectCloudToken(string storedToken)
+        {
+            var clean = (storedToken ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(clean))
+            {
+                return string.Empty;
+            }
+
+            if (!clean.StartsWith(DpapiTokenPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return clean;
+            }
+
+            try
+            {
+                var base64 = clean.Substring(DpapiTokenPrefix.Length);
+                var cipherBytes = Convert.FromBase64String(base64);
+                var plainBytes = ProtectedData.Unprotect(cipherBytes, CloudTokenDpapiEntropy, DataProtectionScope.CurrentUser);
+                return Encoding.UTF8.GetString(plainBytes).Trim();
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
 
         internal static string GetSettingsFilePath()
         {
@@ -303,7 +356,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                         var apiBaseUrl = CloudSyncBinding.NormalizeApiBaseUrl(cEl.GetAttribute("ApiBaseUrl"));
                         var projectId = (cEl.GetAttribute("ProjectId") ?? string.Empty).Trim();
                         var buildingId = (cEl.GetAttribute("BuildingId") ?? string.Empty).Trim();
-                        var token = (cEl.GetAttribute("Token") ?? string.Empty).Trim();
+                        var token = UnprotectCloudToken(cEl.GetAttribute("Token"));
                         if (string.IsNullOrWhiteSpace(apiBaseUrl)
                             || string.IsNullOrWhiteSpace(projectId)
                             || string.IsNullOrWhiteSpace(buildingId))
@@ -414,8 +467,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                 if (old.CoordinateMode != incoming.CoordinateMode)
                     disk.CoordinateMode = incoming.CoordinateMode;
                 if (old.LastPushWatermarkUtc != incoming.LastPushWatermarkUtc &&
-                    (!incoming.LastPushWatermarkUtc.HasValue || !disk.LastPushWatermarkUtc.HasValue ||
-                        incoming.LastPushWatermarkUtc.Value > disk.LastPushWatermarkUtc.Value))
+                    (disk.LastPushWatermarkUtc == old.LastPushWatermarkUtc ||
+                     !incoming.LastPushWatermarkUtc.HasValue ||
+                     !disk.LastPushWatermarkUtc.HasValue ||
+                     incoming.LastPushWatermarkUtc.Value > disk.LastPushWatermarkUtc.Value))
                     disk.LastPushWatermarkUtc = incoming.LastPushWatermarkUtc;
                 if (old.DatabaseId != incoming.DatabaseId || old.ModelKeyHash != incoming.ModelKeyHash)
                 {
@@ -484,12 +539,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                 if (!string.Equals(old.EffectiveRole ?? string.Empty, incoming.EffectiveRole ?? string.Empty, StringComparison.Ordinal))
                     disk.EffectiveRole = incoming.EffectiveRole ?? string.Empty;
                 if (old.LastPushWatermarkUtc != incoming.LastPushWatermarkUtc &&
-                    (!incoming.LastPushWatermarkUtc.HasValue || !disk.LastPushWatermarkUtc.HasValue ||
-                        incoming.LastPushWatermarkUtc.Value > disk.LastPushWatermarkUtc.Value))
+                    (disk.LastPushWatermarkUtc == old.LastPushWatermarkUtc ||
+                     !incoming.LastPushWatermarkUtc.HasValue ||
+                     !disk.LastPushWatermarkUtc.HasValue ||
+                     incoming.LastPushWatermarkUtc.Value > disk.LastPushWatermarkUtc.Value))
                     disk.LastPushWatermarkUtc = incoming.LastPushWatermarkUtc;
                 if (old.LastPullWatermarkUtc != incoming.LastPullWatermarkUtc &&
-                    (!incoming.LastPullWatermarkUtc.HasValue || !disk.LastPullWatermarkUtc.HasValue ||
-                        incoming.LastPullWatermarkUtc.Value > disk.LastPullWatermarkUtc.Value))
+                    (disk.LastPullWatermarkUtc == old.LastPullWatermarkUtc ||
+                     !incoming.LastPullWatermarkUtc.HasValue ||
+                     !disk.LastPullWatermarkUtc.HasValue ||
+                     incoming.LastPullWatermarkUtc.Value > disk.LastPullWatermarkUtc.Value))
                     disk.LastPullWatermarkUtc = incoming.LastPullWatermarkUtc;
                 if (old.DatabaseId != incoming.DatabaseId || old.ModelKeyHash != incoming.ModelKeyHash)
                 {
@@ -616,7 +675,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                             writer.WriteAttributeString("BuildingName", cBinding.BuildingName ?? string.Empty);
                             writer.WriteAttributeString("CoordinateMode", cBinding.CoordinateMode ?? string.Empty);
                             writer.WriteAttributeString("EffectiveRole", cBinding.EffectiveRole ?? string.Empty);
-                            writer.WriteAttributeString("Token", cBinding.Token ?? string.Empty);
+                            writer.WriteAttributeString("Token", ProtectCloudToken(cBinding.Token));
                             writer.WriteAttributeString("Label", cBinding.Label ?? string.Empty);
                             writer.WriteAttributeString("AutoSyncEnabled", cBinding.AutoSyncEnabled ? "true" : "false");
                             writer.WriteAttributeString(

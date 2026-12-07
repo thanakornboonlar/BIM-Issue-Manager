@@ -1,4 +1,5 @@
 import { after, NextRequest, NextResponse } from "next/server";
+import { MAX_BIMSYNC_ARCHIVE_BYTES } from "@/lib/bimsync-parser";
 import { authorizeDesktopCloudSync } from "@/lib/cloud-sync-desktop-auth";
 import { getCanonicalDisplayIds, projectPackageIntoBuildingSnapshot } from "@/lib/cloud-issues-store";
 import { enforceSyncPushRbac } from "@/lib/cloud-sync-push-guard";
@@ -13,6 +14,7 @@ import {
   isValidBimsyncStagingR2Key,
   deleteR2Object,
   verifyR2ObjectExists,
+  verifyUploadReceipt,
 } from "@/lib/r2-storage";
 
 export const dynamic = "force-dynamic";
@@ -71,10 +73,36 @@ export async function POST(req: NextRequest) {
     const stagedUpload = storageProvider === "r2" && isValidBimsyncStagingR2Key(cleanKey, projectId, buildingId);
     let verifiedByteSize = body.byteSize;
 
+    if (storageProvider === "inline" && body.packageBase64) {
+      const estimatedBytes = Math.floor((body.packageBase64.length * 3) / 4);
+      if (estimatedBytes > MAX_BIMSYNC_ARCHIVE_BYTES) {
+        return NextResponse.json(
+          { error: "Cloud Sync package exceeds the 64 MB maximum archive size." },
+          { status: 413 }
+        );
+      }
+    }
+
     if (storageProvider === "r2") {
-      if (stagedUpload ? !verifyStagedBimsyncUpload(body.uploadReceipt || "", upload) : !isValidDirectBimsyncUploadKey(cleanKey, projectId, buildingId)) {
+      if (!stagedUpload && !isValidDirectBimsyncUploadKey(cleanKey, projectId, buildingId)) {
         return NextResponse.json(
           { error: "Invalid R2 storageKey for this project/building." },
+          { status: 403 }
+        );
+      }
+      if (
+        stagedUpload
+          ? !verifyStagedBimsyncUpload(body.uploadReceipt || "", upload)
+          : !verifyUploadReceipt(body.uploadReceipt || "", {
+              scope: "bimsync",
+              projectId,
+              buildingId,
+              storageKey: cleanKey,
+              packageId: body.packageId,
+            })
+      ) {
+        return NextResponse.json(
+          { error: "Invalid or expired R2 upload receipt." },
           { status: 403 }
         );
       }
@@ -86,13 +114,20 @@ export async function POST(req: NextRequest) {
             { status: 400 }
           );
         }
+        if (typeof objCheck.contentLength === "number" && objCheck.contentLength > MAX_BIMSYNC_ARCHIVE_BYTES) {
+          await discardRejectedStagedUpload(upload);
+          return NextResponse.json(
+            { error: "Cloud Sync package exceeds the 64 MB maximum archive size." },
+            { status: 413 }
+          );
+        }
         if (typeof objCheck.contentLength === "number" && objCheck.contentLength > 0) {
           verifiedByteSize = objCheck.contentLength;
         }
       }
     }
 
-    // R7: per-issue RBAC on the package content before it is accepted.
+    // R7: per-issue RBAC & archive promotion for every R2 package before acceptance.
     const guard = await enforceSyncPushRbac({
       projectId,
       buildingId,
@@ -101,18 +136,21 @@ export async function POST(req: NextRequest) {
       storageProvider,
       packageBase64: body.packageBase64,
       storageKey: cleanKey,
-      stagedUpload,
+      stagedUpload: storageProvider === "r2",
     });
     if (!guard.ok) {
-      if (stagedUpload && (guard.status === 400 || guard.status === 403)) await discardRejectedStagedUpload(upload);
+      if (storageProvider === "r2" && (guard.status === 400 || guard.status === 403 || guard.status === 413)) {
+        await discardRejectedStagedUpload(upload);
+      }
       return NextResponse.json(
         { error: guard.error, violatedIssueIds: guard.violatedIssueIds },
         { status: guard.status }
       );
     }
     if (typeof guard.byteSize === "number") verifiedByteSize = guard.byteSize;
-    const archiveKey = stagedUpload && guard.storageBytes ? await promoteStagedBimsyncUpload(upload, guard.storageBytes) : cleanKey;
-    if (stagedUpload && (!guard.storageBytes || !archiveKey)) {
+    const isR2Push = storageProvider === "r2";
+    const archiveKey = isR2Push && guard.storageBytes ? await promoteStagedBimsyncUpload(upload, guard.storageBytes) : cleanKey;
+    if (isR2Push && (!guard.storageBytes || !archiveKey)) {
       return NextResponse.json({ error: "Could not promote the validated R2 package. Please retry." }, { status: 502 });
     }
 
@@ -139,17 +177,17 @@ export async function POST(req: NextRequest) {
       packageBase64: guard.packageBase64 ?? body.packageBase64 ?? "",
       storageProvider,
       storageKey: archiveKey ?? cleanKey,
-      stagedUpload,
+      stagedUpload: isR2Push || stagedUpload,
       byteSize: verifiedByteSize,
     });
 
     if (!res.ok) {
-      if (stagedUpload && archiveKey && [400, 403, 409].includes(res.status)) {
+      if (isR2Push && archiveKey && [400, 403, 409, 413].includes(res.status)) {
         await Promise.all([discardRejectedStagedUpload(upload), deleteR2Object(archiveKey)]);
       }
       return NextResponse.json({ error: res.error }, { status: res.status });
     }
-    if (stagedUpload && archiveKey) {
+    if (isR2Push && archiveKey) {
       await discardRejectedStagedUpload(upload);
       if (res.reusedExisting) await deleteR2Object(archiveKey);
     }

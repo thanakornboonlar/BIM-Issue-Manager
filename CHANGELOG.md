@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.11.0.2`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.11.0.3`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.11.0.3** | **Wave 2 Sync Integrity, Security & Anti-Freeze**: บังคับ Staging/Receipt/Archive-Only R2 + ห้ามเขียนทับ `packageId`, กัน ZIP Bomb & ขนาดไฟล์ 64 MB, กัน Timeline ID case mismatch/tamper + Fail-Closed Auth/RBAC, คืน R1 Presence ให้ `DueDate`/`IssueType`, เข้ารหัส Token ด้วย DPAPI + บังคับ HTTPS, นับลำดับการแก้ไขระหว่าง Push, ย้อน Watermark ใน Quarantine Retry และยกเลิก HTTP ทันทีใน `Dispose()` + กันซิงก์ข้ามเอกสารใน Revit | v21 | `BIMIssueManager-Setup-3.11.0.3.exe` |
 | **v3.11.0.2** | **Security & RLS Hardening, R7 RBAC Fix, Revit Runtime Guard & Web Portal Edit/Preset Parity**: ปิดช่องโหว่ Supabase RLS (`016_rls_and_suspend_hardening.sql`) + Global Suspend Revocation, แก้ R7 Identity/DisplayName Spoofing บนเว็บ, ตรวจ `verificationUrl` ใน `DesktopSignInForm`, เพิ่ม Dynamic Runtime Path + Installer .NET 8/.NET 10 Guard ให้ Revit, และเพิ่ม Web Edit Issue Modal, 3D Pushpin Settings, Free Orbit และ `PresetComboBox` Type/Subtype | v21 | `BIMIssueManager-Setup-3.11.0.2.exe` |
 | **v3.11.0.1** | **Non-Blocking Async Cloud Sync, Revit Modal Owner Fix & Web 3D/UX Polish**: ย้าย Ping/SyncNow เป็น Async พร้อม `CancellationToken` (กด Cancel/X ได้ทันทีโดยไม่ค้างหน้าจอ) ทั้ง Revit และ Navisworks, ผูก Revit DockablePane Modal Owner กับ `MainWindowHandle`, แก้ `&&` เกินใน Cloud Picker, และแก้ Web 3D Highlight/Isolate สำหรับโมเดล Revit/Async + Whole Building Section Box + Compact Header/Pills/Drawer + Mobile Scroll | v21 | `BIMIssueManager-Setup-3.11.0.1.exe` |
 | **v3.11.0.0** | **Unified Cloud Team Directory (Migration `015`), Cloud-First UI, Web 3D Navisworks Orbit/Zoom & Clash/Viewpoint Parity**: รวมรายชื่อทีม (`directory_role`/`department`/`discipline_code`), Role Presets และ Clash Auto-Assign Rules ไว้ที่ Supabase เป็นจุดเดียวผ่าน `/api/cloud-sync/team-directory` แก้คนซ้ำใน `@Mention`, ซ่อน Legacy OneDrive Channel ไว้ใน Settings (`ShowLegacyOneDriveSync`), ยกเครื่อง Web 3D Orbit แบบ Off-Axis Pivot (ไม่กระชาก) + ปุ่ม Select/Orbit/Pan + Smooth AABB Scroll Zoom (~24%/notch), เพิ่ม Batch Pre-fill Modal + Image Markup Canvas + Auto-Assign บน Web Clash และเพิ่ม `CameraPose.SectionBox` Fallback + คำสั่ง Materialize Saved Viewpoints บน Navisworks | v21 | `BIMIssueManager-Setup-3.11.0.0.exe` |
@@ -59,6 +60,20 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.11.0.3** (2026-12-08) — Wave 2 Sync Integrity, Security & Anti-Freeze
+
+**English**
+
+- **R2 Upload Receipt, Immutable Archive Promotion & ZIP Bomb Bounds (`web-portal`)**: Defaulted `/api/cloud-sync/presign` to staging keys, required HMAC `uploadReceipt` and bounded stream checks (64 MB compressed / bounded entry decompression ignoring spoofed `@_size`) across `/api/cloud-sync/push`, `/api/cloud-sync/web-push`, `cloud-sync-push-guard.ts`, and `bimsync-parser.ts`, promoted all R2 pushes to immutable `archive-*` keys while discarding temp upload keys, and switched `pushCloudSyncPackage` to insert-only (`409` on cross-scope `packageId` reuse).
+- **Timeline Merge Integrity, Fail-Closed Auth/RBAC & `DueDate`/`IssueType` Parity (`web-portal`)**: Normalized timeline entry IDs case-insensitively across `cloud-sync-rbac.ts` and `issue-snapshot-merge.ts`, blocked payload tampering on existing timeline IDs while keeping committed history immutable, made `getSnapshotStateForRbac` fail closed (`503`) when unprojected `cloud_sync_packages` exist, made `verifyDesktopToken` / `pollDesktopAuthSession` fail closed on Auth Admin lookup failure, and restored R1 presence (`optionalRawText` / `CARRIED_DESKTOP_METADATA`) for `DueDate` and `IssueType` across parser, merge, and `CreateIssueModal`.
+- **Desktop Token DPAPI Encryption, HTTPS Guard, Mutation Sequences, Quarantine Rewind & Anti-Freeze (`Infrastructure/` & `Revit/`)**: Encrypted `CloudSyncBinding.Token` in `settings.xml` using Windows DPAPI (`dpapi:` prefix with seamless plaintext migration), enforced HTTPS (loopback HTTP only) in `CloudSyncClient` and `DesktopAuthClient`, replaced binary dirty flags with monotonic mutation sequences in `CloudSyncCoordinator` and `OneDriveAutoSyncCoordinator`, allowed quarantine pull-watermark rewind in `AppSettingsService.MergeCloudBindings` when no external writer changed disk, and added `_disposeCts` immediate HTTP cancellation in `CloudSyncCoordinator.Dispose()` plus cross-document guards in `RevitIssueManagerControl.TriggerSyncNow`.
+
+**ภาษาไทย**
+
+- **คุมความปลอดภัยอัปโหลด R2 & ป้องกัน ZIP Bomb (`web-portal`)**: ตั้งค่าเริ่มต้น `/api/cloud-sync/presign` เป็น staged key, บังคับตรวจ `uploadReceipt` + จำกัดขนาดไฟล์ 64 MB และจำกัดขนาดแตกไฟล์จริงทีละสตรีม (ไม่เชื่อค่า `@_size` ที่ปลอมมา) ใน `bimsync-parser.ts` / `cloud-sync-push-guard.ts`, ย้ายทุก R2 push ไปเก็บในคีย์ `archive-*` ที่แก้ทับไม่ได้แล้วลบทิ้งคีย์ชั่วคราว และเปลี่ยน `pushCloudSyncPackage` เป็น insert เท่านั้น (คืน `409` เมื่อชน `packageId` ต่าง Scope)
+- **ความถูกต้องของ Timeline Merge, Fail-Closed Auth/RBAC & R1 Presence (`web-portal`)**: ปรับเทียบ Timeline ID แบบไม่สนตัวพิมพ์ใหญ่/เล็กทั้งใน `cloud-sync-rbac.ts` และ `issue-snapshot-merge.ts` พร้อมป้องกันการปลอมแปลงรายการประวัติเดิม, ให้ `getSnapshotStateForRbac` คืน `503` ทันทีเมื่อมีแพ็กเกจค้าง Projection และให้ `verifyDesktopToken` / `pollDesktopAuthSession` Fail Closed เมื่อติดต่อ Auth Admin ไม่ได้, พร้อมคืนระบบ R1 Presence (`optionalRawText` / `CARRIED_DESKTOP_METADATA`) สำหรับ `DueDate` และ `IssueType`
+- **เข้ารหัส Token ด้วย DPAPI, บังคับ HTTPS, นับลำดับการแก้ & แก้ค้างตอนปิดโปรแกรม (`Infrastructure/` & `Revit/`)**: เข้ารหัส `CloudSyncBinding.Token` ใน `settings.xml` ด้วย Windows DPAPI (`dpapi:`), บังคับ HTTPS (ยกเว้น localhost) ใน `CloudSyncClient` และ `DesktopAuthClient`, ใช้ `_localMutationSeq`/`_pushedMutationSeq` กันเสียข้อมูลที่แก้ระหว่างกำลัง Push, อนุญาตให้ `MergeCloudBindings` ย้อน Watermark ตอน Quarantine Retry ได้, และเพิ่ม `_disposeCts` ยกเลิก HTTP ทันทีใน `CloudSyncCoordinator.Dispose()` รวมถึงตัวกันข้ามเอกสารใน `RevitIssueManagerControl.TriggerSyncNow`
 
 ### **v3.11.0.2** (2026-12-07) — Security & RLS Hardening, R7 RBAC Fix, Revit Runtime Guard & Web Portal Edit/Preset Parity
 

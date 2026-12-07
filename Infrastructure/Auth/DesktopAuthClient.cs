@@ -24,6 +24,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Auth
             };
         }
 
+        internal static void EnsureSecurePortalUrl(string baseUrl)
+        {
+            if (!DesktopAuthSession.IsAllowedPortalUrl(baseUrl))
+            {
+                throw new InvalidOperationException(
+                    "Desktop Sign-In requires an HTTPS portal URL (HTTP is only permitted for localhost).");
+            }
+        }
+
         public static string NormalizePortalBaseUrl(string rawUrl)
         {
             return CloudSyncBinding.NormalizeApiBaseUrl(rawUrl);
@@ -36,6 +45,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Auth
             string windowsUser)
         {
             var baseUrl = NormalizePortalBaseUrl(portalBaseUrl);
+            EnsureSecurePortalUrl(baseUrl);
             var payload = new DesktopAuthStartRequest
             {
                 HostApp = string.IsNullOrWhiteSpace(hostApp) ? "Navisworks" : hostApp.Trim(),
@@ -51,6 +61,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Auth
         public static DesktopAuthPollResponse PollDeviceLogin(string portalBaseUrl, string deviceCode)
         {
             var baseUrl = NormalizePortalBaseUrl(portalBaseUrl);
+            EnsureSecurePortalUrl(baseUrl);
             var payload = new DesktopAuthPollRequest
             {
                 DeviceCode = deviceCode ?? string.Empty
@@ -64,6 +75,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Auth
         public static DesktopAuthMeResponse RefreshProfile(string portalBaseUrl, string desktopToken)
         {
             var baseUrl = NormalizePortalBaseUrl(portalBaseUrl);
+            EnsureSecurePortalUrl(baseUrl);
             using (var req = new HttpRequestMessage(HttpMethod.Get, baseUrl + "/api/auth/desktop/me"))
             {
                 if (!string.IsNullOrWhiteSpace(desktopToken))
@@ -99,6 +111,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Auth
             try
             {
                 var baseUrl = NormalizePortalBaseUrl(portalBaseUrl);
+                EnsureSecurePortalUrl(baseUrl);
                 using (var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/api/auth/desktop/logout"))
                 {
                     req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", desktopToken.Trim());

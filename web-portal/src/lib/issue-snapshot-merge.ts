@@ -25,10 +25,13 @@ import type { BimIssueModel, IssueMediaReference, IssueTimelineEntry } from "./t
 /**
  * Presence-aware Desktop metadata (R1): when the newer record never received one of these fields
  * (undefined, e.g. an older Web delta), keep the value from the other record instead of dropping it.
- * `dueDate` / `issueType` are excluded because their parser conflates "absent" with "cleared".
+ * Both `dueDate` and `issueType` now parse via `optionalRawText`, so absent stays `undefined`
+ * while an explicit clear round-trips as `""`.
  */
 const CARRIED_DESKTOP_METADATA = [
+  "dueDate",
   "startDate",
+  "issueType",
   "issueSubtype",
   "closedBy",
   "closedAtUtc",
@@ -123,10 +126,15 @@ function timelineMergeField(entry: IssueTimelineEntry): MergeField | null {
   return Object.prototype.hasOwnProperty.call(FIELD_MERGE_KEYS, normalized) ? (normalized as MergeField) : null;
 }
 
+function normTimelineId(id: string | undefined): string {
+  return (id ?? "").trim().toLowerCase();
+}
+
 function latestFieldEdits(entries: IssueTimelineEntry[], excludeIds: Set<string>, clamp: (iso?: string) => number) {
   const latest = new Map<MergeField, number>();
   for (const entry of entries) {
-    if (excludeIds.has(entry.id)) continue;
+    const tid = normTimelineId(entry.id);
+    if (!tid || excludeIds.has(tid)) continue;
     const field = timelineMergeField(entry);
     if (!field) continue;
     const at = clamp(entry.occurredAtUtc);
@@ -251,14 +259,26 @@ export function mergeProjectedIssues(
       }
       return Array.from(entries.values()).filter((item) => !deleted.has(item.id.toLowerCase()));
     }
-    const timeline = new Map(other?.timeline.map((entry) => [entry.id, entry]));
-    for (const entry of winner.timeline) timeline.set(entry.id, entry);
+    const timeline = new Map<string, IssueTimelineEntry>();
+    for (const entry of other?.timeline ?? []) {
+      const tid = normTimelineId(entry.id);
+      if (tid) timeline.set(tid, entry);
+    }
+    for (const entry of winner.timeline) {
+      const tid = normTimelineId(entry.id);
+      if (tid) timeline.set(tid, entry);
+    }
+    // Committed previous timeline entries remain immutable if an incoming package reuses an ID.
+    for (const entry of previous?.timeline ?? []) {
+      const tid = normTimelineId(entry.id);
+      if (tid) timeline.set(tid, entry);
+    }
 
     // R3: field-level merge driven by the timeline entries unique to each side.
     const fieldValues: Partial<BimIssueModel> = {};
     if (previous) {
-      const previousIds = new Set(previous.timeline.map((entry) => entry.id));
-      const nextIds = new Set(next.timeline.map((entry) => entry.id));
+      const previousIds = new Set(previous.timeline.map((entry) => normTimelineId(entry.id)).filter(Boolean));
+      const nextIds = new Set(next.timeline.map((entry) => normTimelineId(entry.id)).filter(Boolean));
       const previousOnly = latestFieldEdits(previous.timeline, nextIds, clamp);
       const nextOnly = latestFieldEdits(next.timeline, previousIds, clamp);
       for (const field of Object.keys(FIELD_MERGE_KEYS) as MergeField[]) {
