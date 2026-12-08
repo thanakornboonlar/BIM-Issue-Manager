@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `4.0.0.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `4.0.0.1`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v4.0.0.1** | **Navisworks Cloud-Direct Status Bar Fix, Revit Manual Badge & Legacy Conflict Cleanup**: แก้แถบล่าง Navisworks แสดง `○ ออฟไลน์` ของ OneDrive ค้างเมื่อเชื่อม Cloud-Direct (แสดง `Cloud · rev #N` พร้อม Rich Tooltip EN/TH), เพิ่มป้าย `Cloud · Manual` ใน Revit และล้างไฟล์ `.bimsync` ขัดแย้งค้างจาก v3.x อัตโนมัติหลังเข้าโหมด Cloud-Direct | v22 | `BIMIssueManager-Setup-4.0.0.1.exe` |
 | **v4.0.0.0** | **Cloud-Direct API & SQLite Schema v22 Read/Offline Cache + Outbox**: ยกระดับ Cloud Sync (Navisworks & Revit) เป็น Cloud-Direct API (`/api/cloud-sync/snapshot`, `/api/cloud-sync/mutate`, `/api/cloud-sync/media-presign`) ยิงแก้ไขรายฟิลด์ตรงเข้า Supabase + Cloudflare R2 โดยไม่ใช้ `.bimsync` ใน Cloud Sync (ลดการชนกันเมื่อแก้คนละฟิลด์, อัปเกรด SQLite Schema v22 เพิ่ม `CloudSyncState` + `PendingCloudMutations` คิวออฟไลน์, ซิงก์ทันที 800ms/10s, รักษา Draft/`RevitUniqueId`/`.nwf` ViewpointReference, คง Manual `.bimsync` และ OneDrive) | v22 | `BIMIssueManager-Setup-4.0.0.0.exe` |
 | **v3.11.0.5** | **Wave 4 Desktop Navisworks/Revit Parity, Security & Installer Isolation**: ล็อกสิทธิ์ RBAC ครบทั้ง Metadata/Grid/Priority/Batch + โหมด Viewer Pull-Only ทั้ง Navisworks/Revit, ซิงก์ `ActiveCoordinateMode` & เพิ่มป้าย Draft/Publish/Edit/Delete พร้อม Lifecycle/Pushpin Queue ฝั่ง Revit, กัน ZIP Bomb ใน `.bimsync`/`.xlsx` + ล้าง XML Control Chars, กัน Batch Import `DoEvents` Re-entrancy + Retry `.operation` Lock, จัดลำดับ `RevitUniqueId` ก่อน `ElementId` และใส่ `--no-revit` ใน Navisworks UninstallString | v21 | `BIMIssueManager-Setup-3.11.0.5.exe` |
 | **v3.11.0.4** | **Wave 3 Web Frontend, 3D Engine Memory/Context & Draft Isolation**: แก้ Pending Edit Eviction กัน Clock Skew + อัปเดต `canonicalDisplayIds`, ปกป้อง Shared 3D Materials & คืน VRAM ครบชุด + กู้คืน WebGL Context Loss + O(1) IFC Streaming, แก้ Stale Closure, แยกสิทธิ์ Draft (`isPublished = false`) ครบ API/UI/Report/Notification, รวม Queue Metadata ครบทุกฟิลด์ และจัดการ `closedBy`/`closedAtUtc` เมื่อเปลี่ยนหรือ Merge สถานะ | v21 | `BIMIssueManager-Setup-3.11.0.4.exe` |
@@ -63,6 +64,20 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v4.0.0.1** (2026-12-08) — Navisworks Cloud-Direct Status Bar Fix, Revit Manual Badge & Legacy Conflict Cleanup
+
+**English**
+
+- **Navisworks Status Bar Cloud-Direct Priority & Rich Hover Tooltips (`IssueManagerControl.cs`, `IssueManagerControl.Layout.cs`, `StringsEn.cs`, `StringsTh.cs`)**: Updated `UpdateSyncStatusBadge()` and `StatusSyncLabel_Click()` so `_statusSyncLabel` surfaces live Cloud-Direct status (`Cloud · tag · rev #N`, `Cloud Syncing...`, `Offline · N pending`, `Cloud Error`, `Cloud · Manual`) with owner-drawn EN/TH Rich Hover Tooltips (`ShowSyncStatusBadgeToolTip`) instead of displaying a stale inactive OneDrive `Offline` label.
+- **Revit Cloud Manual Mode Badge (`RevitIssueManagerControl.cs`)**: Handled `ChannelAutoSyncStatus.Disabled` explicitly with `Cloud · Manual` (`CloudSync.StatusBarManual`) instead of falling back to `Cloud Offline`.
+- **Automatic v3.x Legacy Conflict Cleanup (`CloudSyncCoordinator.cs`, `CloudDirectSyncTests.cs`)**: Cleared stale retained v3.x `.bimsync` + `.basis` files automatically when `CloudSyncCoordinator` starts with existing Cloud-Direct sync state (`revision > 0`) or completes a Cloud-Direct snapshot sync, removing lingering `Cloud conflicts` badges from pre-v4.0 packages.
+
+**ภาษาไทย**
+
+- **แก้ไขแถบสถานะด้านล่างใน Navisworks & Rich Hover Tooltips (`IssueManagerControl.cs`, `IssueManagerControl.Layout.cs`, `StringsEn.cs`, `StringsTh.cs`)**: ปรับ `UpdateSyncStatusBadge()` และ `StatusSyncLabel_Click()` ให้แสดงสถานะ **Cloud-Direct** เป็นหลักเมื่อเชื่อม Cloud Sync อยู่ (`Cloud · rev #N`, `กำลังซิงก์ Cloud...`, `ออฟไลน์ · รอส่ง N รายการ`, `Cloud ผิดพลาด`, `Cloud · ซิงก์เอง`) พร้อม Rich Hover Tooltip สองภาษาแทนคำว่า `○ ออฟไลน์` ของ OneDrive เดิม
+- **เพิ่มป้ายสถานะ Manual Mode ฝั่ง Revit (`RevitIssueManagerControl.cs`)**: รองรับ `ChannelAutoSyncStatus.Disabled` ด้วยข้อความ `Cloud · ซิงก์เอง` (`CloudSync.StatusBarManual`) แทน `Cloud ออฟไลน์`
+- **ล้างไฟล์ขัดแย้ง `.bimsync` ค้างจาก v3.x อัตโนมัติ (`CloudSyncCoordinator.cs`, `CloudDirectSyncTests.cs`)**: ลบไฟล์ `.bimsync` + `.basis` เก่าในโฟลเดอร์ Conflict อัตโนมัติเมื่อเปิดโปรเจกต์ที่มี Cloud-Direct `revision > 0` หรือซิงก์ Snapshot v4.0 สำเร็จ เพื่อให้ป้าย `⚠ ข้อมูลขัดแย้ง Cloud` เก่าหายไปทันที
 
 ### **v4.0.0.0** (2026-12-08) — Cloud-Direct API & SQLite Schema v22 Read/Offline Cache + Outbox
 

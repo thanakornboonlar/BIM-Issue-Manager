@@ -166,6 +166,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 Margin = new Padding(6, 0, 6, 0)
             };
             _statusSyncLabel.Click += StatusSyncLabel_Click;
+            _statusSyncLabel.MouseEnter += (sender, args) => ShowSyncStatusBadgeToolTip();
+            _statusSyncLabel.MouseLeave += (sender, args) => HideSyncStatusBadgeToolTip();
             statusStrip.Items.Add(_statusSyncLabel);
             // R3: Cloud Sync conflict badge (visible only while retained Cloud conflict packages exist).
             _statusCloudConflictLabel = new ToolStripStatusLabel

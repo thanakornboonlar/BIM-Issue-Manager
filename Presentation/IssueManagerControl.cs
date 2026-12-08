@@ -1603,7 +1603,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 UpdateIssueCountLabel();
                 ShowSelectedIssue();
-                UpdateSyncStatusBadge(_oneDriveSyncCoordinator?.CurrentSnapshot);
+                UpdateSyncStatusBadge();
                 UpdateResponsiveLayout();
             }
             finally
@@ -6940,7 +6940,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     {
                         if (!IsControlDisposingOrDisposed())
                         {
-                            UpdateSyncStatusBadge(snapshot);
+                            UpdateSyncStatusBadge();
                         }
                     }));
                 }
@@ -6950,7 +6950,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            UpdateSyncStatusBadge(snapshot);
+            UpdateSyncStatusBadge();
         }
 
         private void ConfigureCloudAutoSync()
@@ -7000,6 +7000,7 @@ namespace BIMIssueManager.AddIn.Presentation
             coordinator.StatusChanged += OnCloudStatusChanged;
             _cloudSyncCoordinator = coordinator;
             UpdateCloudConflictBadge(coordinator.CurrentSnapshot);
+            UpdateSyncStatusBadge();
             SetDocumentControlsEnabled(_database != null);
             ShowSelectedIssue();
         }
@@ -7016,6 +7017,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             UpdateCloudConflictBadge(null);
+            UpdateSyncStatusBadge();
             if (!IsControlDisposingOrDisposed() && _database != null)
             {
                 SetDocumentControlsEnabled(true);
@@ -7043,6 +7045,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (!IsControlDisposingOrDisposed() && ReferenceEquals(sender, _cloudSyncCoordinator))
                 {
                     UpdateCloudConflictBadge(snapshot);
+                    UpdateSyncStatusBadge();
                     UpdateToolsButtonVisualState();
                     UpdateToolsButtonTooltip();
                 }
@@ -7253,7 +7256,7 @@ namespace BIMIssueManager.AddIn.Presentation
             applyOnUi();
         }
 
-        private void UpdateSyncStatusBadge(ChannelSyncSnapshot snapshot)
+        private void UpdateSyncStatusBadge(ChannelSyncSnapshot snapshot = null)
         {
             if (IsControlDisposingOrDisposed())
             {
@@ -7262,56 +7265,177 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (_statusSyncLabel != null)
             {
-                if (_database == null || _oneDriveSyncCoordinator == null || snapshot == null)
-                {
-                    _statusSyncLabel.Visible = false;
-                    _statusSyncLabel.Text = string.Empty;
-                    _statusSyncLabel.ToolTipText = string.Empty;
-                }
-                else
+                var cloudCoordinator = _cloudSyncCoordinator;
+                var cloudSnap = cloudCoordinator?.CurrentSnapshot;
+                if (_database != null && cloudCoordinator != null && cloudSnap != null)
                 {
                     _statusSyncLabel.Visible = true;
-                    var timeText = snapshot.LastSyncedAtUtc.HasValue
-                        ? snapshot.LastSyncedAtUtc.Value.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture)
-                        : string.Empty;
-
-                    switch (snapshot.Status)
+                    switch (cloudSnap.Status)
                     {
                         case ChannelAutoSyncStatus.Syncing:
-                            _statusSyncLabel.Text = Loc.Get("Channel.StatusSyncing");
+                            _statusSyncLabel.Text = Loc.Get("Revit.CloudBadgeSyncing");
                             _statusSyncLabel.LinkColor = UiTheme.BrandDark;
                             _statusSyncLabel.ForeColor = UiTheme.BrandDark;
                             break;
                         case ChannelAutoSyncStatus.Conflict:
-                            _statusSyncLabel.Text = Loc.Format("Channel.StatusConflicts", Math.Max(1, snapshot.PendingConflictFiles.Count));
+                            _statusSyncLabel.Text = Loc.Format("Revit.CloudBadgeConflicts", Math.Max(1, cloudSnap.PendingConflictFiles.Count));
                             _statusSyncLabel.LinkColor = UiTheme.Warn;
                             _statusSyncLabel.ForeColor = UiTheme.Warn;
                             break;
-                        case ChannelAutoSyncStatus.Offline:
-                            _statusSyncLabel.Text = Loc.Get("Channel.StatusOffline");
-                            _statusSyncLabel.LinkColor = UiTheme.Ink3;
-                            _statusSyncLabel.ForeColor = UiTheme.Ink3;
-                            break;
                         case ChannelAutoSyncStatus.Error:
-                            _statusSyncLabel.Text = Loc.Get("Channel.StatusError");
+                            _statusSyncLabel.Text = Loc.Get("Revit.CloudBadgeError");
                             _statusSyncLabel.LinkColor = UiTheme.Danger;
                             _statusSyncLabel.ForeColor = UiTheme.Danger;
                             break;
+                        case ChannelAutoSyncStatus.Offline:
+                            _statusSyncLabel.Text = cloudSnap.PendingOutboxCount > 0
+                                ? Loc.Format("CloudSync.OfflinePendingSummary", cloudSnap.PendingOutboxCount)
+                                : Loc.Get("Revit.CloudBadgeOffline");
+                            _statusSyncLabel.LinkColor = cloudSnap.PendingOutboxCount > 0 ? UiTheme.Warn : UiTheme.Ink3;
+                            _statusSyncLabel.ForeColor = cloudSnap.PendingOutboxCount > 0 ? UiTheme.Warn : UiTheme.Ink3;
+                            break;
+                        case ChannelAutoSyncStatus.Disabled:
+                            _statusSyncLabel.Text = Loc.Get("CloudSync.StatusBarManual");
+                            _statusSyncLabel.LinkColor = UiTheme.Ink3;
+                            _statusSyncLabel.ForeColor = UiTheme.Ink3;
+                            break;
                         default:
-                            _statusSyncLabel.Text = Loc.Format("Channel.StatusSynced", timeText).Trim();
+                            var cloudTime = cloudSnap.LastSyncedAtUtc.HasValue
+                                ? cloudSnap.LastSyncedAtUtc.Value.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture)
+                                : "OK";
+                            var revPart = cloudSnap.LastSnapshotRevision > 0
+                                ? "rev #" + cloudSnap.LastSnapshotRevision.ToString(CultureInfo.InvariantCulture) + " · "
+                                : string.Empty;
+                            var targetTag = cloudCoordinator.Binding?.ShortTargetTag;
+                            var syncedArg = !string.IsNullOrWhiteSpace(targetTag)
+                                ? targetTag + " · " + revPart + cloudTime
+                                : revPart + cloudTime;
+                            _statusSyncLabel.Text = Loc.Format("Revit.CloudBadgeSynced", syncedArg);
                             _statusSyncLabel.LinkColor = UiTheme.Success;
                             _statusSyncLabel.ForeColor = UiTheme.Success;
                             break;
                     }
 
-                    _statusSyncLabel.ToolTipText = string.IsNullOrWhiteSpace(snapshot.LastError)
-                        ? (_oneDriveSyncCoordinator.Binding.FolderPath ?? string.Empty)
-                        : snapshot.LastError;
+                    _statusSyncLabel.ToolTipText = string.Empty;
+                }
+                else
+                {
+                    var odSnap = _oneDriveSyncCoordinator != null
+                        ? (snapshot ?? _oneDriveSyncCoordinator.CurrentSnapshot)
+                        : null;
+                    if (_database == null || _oneDriveSyncCoordinator == null || odSnap == null)
+                    {
+                        _statusSyncLabel.Visible = false;
+                        _statusSyncLabel.Text = string.Empty;
+                        _statusSyncLabel.ToolTipText = string.Empty;
+                    }
+                    else
+                    {
+                        _statusSyncLabel.Visible = true;
+                        var timeText = odSnap.LastSyncedAtUtc.HasValue
+                            ? odSnap.LastSyncedAtUtc.Value.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture)
+                            : string.Empty;
+
+                        switch (odSnap.Status)
+                        {
+                            case ChannelAutoSyncStatus.Syncing:
+                                _statusSyncLabel.Text = Loc.Get("Channel.StatusSyncing");
+                                _statusSyncLabel.LinkColor = UiTheme.BrandDark;
+                                _statusSyncLabel.ForeColor = UiTheme.BrandDark;
+                                break;
+                            case ChannelAutoSyncStatus.Conflict:
+                                _statusSyncLabel.Text = Loc.Format("Channel.StatusConflicts", Math.Max(1, odSnap.PendingConflictFiles.Count));
+                                _statusSyncLabel.LinkColor = UiTheme.Warn;
+                                _statusSyncLabel.ForeColor = UiTheme.Warn;
+                                break;
+                            case ChannelAutoSyncStatus.Offline:
+                                _statusSyncLabel.Text = Loc.Get("Channel.StatusOffline");
+                                _statusSyncLabel.LinkColor = UiTheme.Ink3;
+                                _statusSyncLabel.ForeColor = UiTheme.Ink3;
+                                break;
+                            case ChannelAutoSyncStatus.Disabled:
+                                _statusSyncLabel.Text = Loc.Get("Channel.StatusManual");
+                                _statusSyncLabel.LinkColor = UiTheme.Ink3;
+                                _statusSyncLabel.ForeColor = UiTheme.Ink3;
+                                break;
+                            case ChannelAutoSyncStatus.Error:
+                                _statusSyncLabel.Text = Loc.Get("Channel.StatusError");
+                                _statusSyncLabel.LinkColor = UiTheme.Danger;
+                                _statusSyncLabel.ForeColor = UiTheme.Danger;
+                                break;
+                            default:
+                                _statusSyncLabel.Text = Loc.Format("Channel.StatusSynced", timeText).Trim();
+                                _statusSyncLabel.LinkColor = UiTheme.Success;
+                                _statusSyncLabel.ForeColor = UiTheme.Success;
+                                break;
+                        }
+
+                        _statusSyncLabel.ToolTipText = string.Empty;
+                    }
                 }
             }
 
             UpdateToolsButtonVisualState();
             UpdateToolsButtonTooltip();
+        }
+
+        private void ShowSyncStatusBadgeToolTip()
+        {
+            var owner = _statusSyncLabel?.Owner;
+            if (_toolTipDisposed || _toolTip == null || owner == null || owner.IsDisposed || !_statusSyncLabel.Visible)
+            {
+                return;
+            }
+
+            string tip = null;
+            if (_cloudSyncCoordinator != null)
+            {
+                GetSyncIndicatorState(out _, out var statusLine);
+                var cloudSnap = _cloudSyncCoordinator.CurrentSnapshot;
+                var detail = statusLine;
+                if (!string.IsNullOrWhiteSpace(cloudSnap?.LastError) &&
+                    (string.IsNullOrWhiteSpace(detail) || !detail.Contains(cloudSnap.LastError)))
+                {
+                    detail = string.IsNullOrWhiteSpace(detail)
+                        ? cloudSnap.LastError
+                        : detail + " · " + cloudSnap.LastError;
+                }
+
+                tip = Loc.Get("Tip.CloudDirectStatus");
+                if (!string.IsNullOrWhiteSpace(detail))
+                {
+                    tip += Environment.NewLine + "💡 " + detail;
+                }
+            }
+            else if (_oneDriveSyncCoordinator != null)
+            {
+                var odSnap = _oneDriveSyncCoordinator.CurrentSnapshot;
+                var detail = string.IsNullOrWhiteSpace(odSnap?.LastError)
+                    ? (_oneDriveSyncCoordinator.Binding?.FolderPath ?? string.Empty)
+                    : odSnap.LastError;
+                tip = Loc.Get("Tip.OneDriveStatusBadge");
+                if (!string.IsNullOrWhiteSpace(detail))
+                {
+                    tip += Environment.NewLine + "💡 " + detail;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(tip))
+            {
+                return;
+            }
+
+            var bounds = _statusSyncLabel.Bounds;
+            _toolTip.Show(tip, owner, Math.Max(4, bounds.Left), bounds.Top - 104, 8000);
+        }
+
+        private void HideSyncStatusBadgeToolTip()
+        {
+            var owner = _statusSyncLabel?.Owner;
+            if (!_toolTipDisposed && _toolTip != null && owner != null && !owner.IsDisposed)
+            {
+                _toolTip.Hide(owner);
+            }
         }
 
         private void ToolsButton_Paint(object sender, PaintEventArgs e)
@@ -7513,6 +7637,19 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void StatusSyncLabel_Click(object sender, EventArgs e)
         {
+            HideSyncStatusBadgeToolTip();
+            if (_cloudSyncCoordinator != null)
+            {
+                if (_cloudSyncCoordinator.PendingConflictCount > 0)
+                {
+                    ResolveNextCloudConflict();
+                    return;
+                }
+
+                OpenTeamSyncDialog();
+                return;
+            }
+
             var coordinator = _oneDriveSyncCoordinator;
             var snapshot = coordinator?.CurrentSnapshot;
             if (coordinator != null && snapshot != null && snapshot.PendingConflictFiles.Count > 0)

@@ -355,11 +355,11 @@ test("issue_media upload receipt verifies matching scope and rejects tampering",
   );
 });
 
-test("cloud-client-handshake defaults match v4.0.0.0 and schema v22", () => {
-  assert.equal(DEFAULT_LATEST_CLIENT_VERSION, "4.0.0.0");
+test("cloud-client-handshake defaults match v4.0.0.1 and schema v22", () => {
+  assert.equal(DEFAULT_LATEST_CLIENT_VERSION, "4.0.0.1");
   assert.equal(DEFAULT_LATEST_SCHEMA_VERSION, "22");
   const status = evaluateClientHandshake({
-    clientVersion: "4.0.0.0",
+    clientVersion: "4.0.0.1",
     schemaVersion: 22,
     hostApp: "Navisworks",
   });

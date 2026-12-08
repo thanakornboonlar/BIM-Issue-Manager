@@ -124,6 +124,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 _database.ModelKeyHash, _binding.ApiBaseUrl, _binding.ProjectId, _binding.BuildingId);
             _quarantine = quarantineStore ?? new CloudSyncQuarantineStore(Path.Combine(_conflictDirectory, "quarantine-" + scopeId.ToString("N") + ".json"), scopeId);
 
+            try
+            {
+                _database.GetCloudSyncState(out var stateProj, out var stateBld, out var stateRev, out _);
+                if (stateRev > 0
+                    && string.Equals(stateProj, _binding.ProjectId, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(stateBld, _binding.BuildingId, StringComparison.OrdinalIgnoreCase))
+                {
+                    ClearRetainedConflicts();
+                }
+            }
+            catch
+            {
+            }
+
             if (!_binding.LastPushWatermarkUtc.HasValue)
             {
                 _localMutationSeq = 1;
@@ -351,6 +365,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     }
                 }
 
+                if (PendingConflictCount > 0)
+                {
+                    ClearRetainedConflicts();
+                }
+
+                runResult.PendingConflictFiles.Clear();
                 _binding.LastPullWatermarkUtc = nowUtc;
                 bindingUpdated = true;
 
@@ -864,6 +884,49 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 TryDeleteFile(path);
                 TryDeleteFile(Path.ChangeExtension(path, ConflictBasisExtension));
             }
+        }
+
+        private int ClearRetainedConflicts()
+        {
+            var removed = 0;
+            foreach (var path in PendingConflictPackagePaths)
+            {
+                DeleteRetainedConflict(path);
+                if (!File.Exists(path))
+                {
+                    removed++;
+                }
+            }
+
+            return removed;
+        }
+
+        /// <summary>Clears obsolete v3.x retained .bimsync conflict files when running Cloud-Direct v4.0+.</summary>
+        internal int ClearLegacyConflictPackages()
+        {
+            var removed = ClearRetainedConflicts();
+            if (removed <= 0)
+            {
+                return 0;
+            }
+
+            var current = CurrentSnapshot;
+            var pendingOutbox = 0;
+            try
+            {
+                pendingOutbox = _database.GetPendingCloudMutationCount();
+            }
+            catch
+            {
+            }
+
+            var status = !_binding.AutoSyncEnabled
+                ? ChannelAutoSyncStatus.Disabled
+                : (current.Status == ChannelAutoSyncStatus.Conflict
+                    ? (pendingOutbox > 0 ? ChannelAutoSyncStatus.Offline : ChannelAutoSyncStatus.Synced)
+                    : current.Status);
+            PublishSnapshot(status, null, current.LastError);
+            return removed;
         }
 
         /// <summary>

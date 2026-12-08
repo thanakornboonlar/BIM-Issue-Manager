@@ -433,6 +433,86 @@ namespace BIMIssueManager.RegressionTests
                 Equal(1, run.ImagesAdded);
                 Equal(1, run.AttachmentsAdded);
             });
+
+            RunFiles("CloudDirect: clears obsolete v3.x retained conflict files when Cloud-Direct revision is active", scope =>
+            {
+                var db = scope.Database;
+                var imgSvc = new IssueImageService(db);
+                var attSvc = new IssueAttachmentService(db);
+                var syncSvc = new IssueSyncService(db, imgSvc, attSvc);
+                var conflictRoot = Path.Combine(scope.Root, "cloud-conflicts-cleanup");
+
+                var binding = new CloudSyncBinding
+                {
+                    ApiBaseUrl = "https://portal.test",
+                    ProjectId = "11111111-1111-4111-8111-111111111111",
+                    BuildingId = "22222222-2222-4222-8222-222222222222",
+                    Token = "test-token",
+                    AutoSyncEnabled = true
+                };
+
+                // 1. Before initial Cloud-Direct revision (rev == 0), retained conflict packages stay intact until explicitly cleared.
+                string retainedPkg;
+                string retainedBasis;
+                using (var seedCoord = new CloudSyncCoordinator(
+                    db,
+                    syncSvc,
+                    binding,
+                    scope.ModelKey,
+                    "model.nwf",
+                    persistBinding: null,
+                    enableBackgroundTimers: false,
+                    conflictRetentionRoot: conflictRoot))
+                {
+                    Directory.CreateDirectory(seedCoord.ConflictDirectory);
+                    var legacyId = Guid.NewGuid().ToString("D");
+                    retainedPkg = Path.Combine(seedCoord.ConflictDirectory, legacyId + ".bimsync");
+                    retainedBasis = Path.Combine(seedCoord.ConflictDirectory, legacyId + ".basis");
+                    File.WriteAllText(retainedPkg, "legacy-package");
+                    File.WriteAllText(retainedBasis, DateTime.UtcNow.ToString("o"));
+                }
+
+                using (var preMigration = new CloudSyncCoordinator(
+                    db,
+                    syncSvc,
+                    binding,
+                    scope.ModelKey,
+                    "model.nwf",
+                    persistBinding: null,
+                    enableBackgroundTimers: false,
+                    conflictRetentionRoot: conflictRoot))
+                {
+                    Equal(1, preMigration.PendingConflictCount);
+                    Equal(ChannelAutoSyncStatus.Conflict, preMigration.CurrentSnapshot.Status);
+                    Equal(1, preMigration.ClearLegacyConflictPackages());
+                    Equal(0, preMigration.PendingConflictCount);
+                    Equal(ChannelAutoSyncStatus.Synced, preMigration.CurrentSnapshot.Status);
+                    True(!File.Exists(retainedPkg), "Explicit cleanup should delete legacy .bimsync");
+                    True(!File.Exists(retainedBasis), "Explicit cleanup should delete legacy .basis");
+
+                    // 2. Once Cloud-Direct revision > 0 is persisted, coordinator startup clears any stale v3.x files automatically.
+                    db.SetCloudSyncState(binding.ProjectId, binding.BuildingId, 7, DateTime.UtcNow);
+                    Directory.CreateDirectory(preMigration.ConflictDirectory);
+                    File.WriteAllText(retainedPkg, "stale-v3-package");
+                    File.WriteAllText(retainedBasis, DateTime.UtcNow.ToString("o"));
+                }
+
+                using (var postMigration = new CloudSyncCoordinator(
+                    db,
+                    syncSvc,
+                    binding,
+                    scope.ModelKey,
+                    "model.nwf",
+                    persistBinding: null,
+                    enableBackgroundTimers: false,
+                    conflictRetentionRoot: conflictRoot))
+                {
+                    Equal(0, postMigration.PendingConflictCount);
+                    Equal(ChannelAutoSyncStatus.Synced, postMigration.CurrentSnapshot.Status);
+                    True(!File.Exists(retainedPkg), "Startup cleanup should delete stale .bimsync when Cloud-Direct revision > 0");
+                    True(!File.Exists(retainedBasis), "Startup cleanup should delete stale .basis when Cloud-Direct revision > 0");
+                }
+            });
         }
     }
 }

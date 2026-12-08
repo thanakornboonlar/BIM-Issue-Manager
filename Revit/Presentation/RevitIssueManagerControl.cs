@@ -3077,6 +3077,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     case ChannelAutoSyncStatus.Error:
                         _syncBadge.SetPill(Loc.Get("Revit.CloudBadgeError"), UiTheme.Danger, UiTheme.DangerSoft);
                         break;
+                    case ChannelAutoSyncStatus.Disabled:
+                        _syncBadge.SetPill(Loc.Get("CloudSync.StatusBarManual"), UiTheme.Ink2, UiTheme.NeutralSoft);
+                        break;
                     default:
                         var pendingOutbox = cloudSnap?.PendingOutboxCount ?? 0;
                         _syncBadge.SetPill(
