@@ -38,6 +38,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         private const string ManifestFileName = "sync-manifest.xml";
         private const int MaxEntries = 25000;
         private const long MaxEntryBytes = 512L * 1024 * 1024;
+        internal const long MaxTotalArchiveBytes = 1024L * 1024 * 1024;
 
         private readonly IssueDatabase _database;
         private readonly IssueImageService _imageService;
@@ -1465,8 +1466,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             return diffs;
         }
 
-        private static void ExtractArchiveSafely(string zipPath, string destinationDir)
+        internal static void ExtractArchiveSafely(string zipPath, string destinationDir)
         {
+            ExtractArchiveSafely(zipPath, destinationDir, MaxEntryBytes, MaxTotalArchiveBytes);
+        }
+
+        internal static void ExtractArchiveSafely(string zipPath, string destinationDir, long maxEntryBytes, long maxTotalBytes)
+        {
+            if (maxEntryBytes <= 0 || maxTotalBytes <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maxTotalBytes));
+            }
+
             using (var archive = ZipFile.OpenRead(zipPath))
             {
                 if (archive.Entries.Count > MaxEntries)
@@ -1476,6 +1487,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                 long total = 0;
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var buffer = new byte[81920];
                 foreach (var entry in archive.Entries)
                 {
                     if (string.IsNullOrEmpty(entry.Name))
@@ -1483,12 +1495,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         continue;
                     }
 
-                    if (entry.Length > MaxEntryBytes || entry.Length > (4L << 30) - total)
+                    if (entry.Length > maxEntryBytes || entry.Length > maxTotalBytes - total)
                     {
                         throw new InvalidDataException("An entry in the .bimsync package exceeds the allowed file size limit.");
                     }
 
-                    total += entry.Length;
                     var targetPath = SafeResolveExtractedPath(destinationDir, entry.FullName);
                     if (targetPath == null || entry.FullName.Equals(PendingFile, StringComparison.OrdinalIgnoreCase) || !seen.Add(targetPath))
                     {
@@ -1496,7 +1507,40 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     }
 
                     Directory.CreateDirectory(Path.GetDirectoryName(targetPath));
-                    entry.ExtractToFile(targetPath, false);
+                    var deletePartial = false;
+                    try
+                    {
+                        using (var source = entry.Open())
+                        using (var destination = new FileStream(targetPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        {
+                            long entryWritten = 0;
+                            int read;
+                            while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+                            {
+                                entryWritten += read;
+                                total += read;
+                                if (entryWritten > maxEntryBytes || total > maxTotalBytes)
+                                {
+                                    deletePartial = true;
+                                    throw new InvalidDataException("An entry in the .bimsync package exceeds the allowed file size limit.");
+                                }
+
+                                destination.Write(buffer, 0, read);
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        deletePartial = true;
+                        throw;
+                    }
+                    finally
+                    {
+                        if (deletePartial && File.Exists(targetPath))
+                        {
+                            try { File.Delete(targetPath); } catch { }
+                        }
+                    }
                 }
             }
         }
@@ -1516,7 +1560,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             return candidate.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase) ? candidate : null;
         }
 
-        private static string CleanXml(string value)
+        internal static string CleanXml(string value)
         {
             if (string.IsNullOrEmpty(value))
             {

@@ -106,6 +106,18 @@ namespace BIMIssueManager.AddIn.Presentation
         private List<ClashImportCandidate> _visibleCandidates = new List<ClashImportCandidate>();
         private readonly List<Guid> _modifiedViewpointIssueIds = new List<Guid>();
         private bool _isLoading;
+        private bool _isImporting;
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (_isImporting && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            base.OnFormClosing(e);
+        }
 
         public int ImportedCount { get; private set; }
         public IReadOnlyList<Guid> ModifiedViewpointIssueIds => _modifiedViewpointIssueIds.AsReadOnly();
@@ -953,6 +965,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ImportButton_Click(object sender, EventArgs e)
         {
+            if (_isImporting || IsDisposed || Disposing)
+            {
+                return;
+            }
+
             var selected = _visibleCandidates
                 .Where(c => c.IsSelected && !c.IsAlreadyImported)
                 .ToList();
@@ -1017,6 +1034,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var imported = 0;
             _modifiedViewpointIssueIds.Clear();
 
+            _isImporting = true;
             SetControlsBusy(true);
             _progressBar.Minimum = 0;
             _progressBar.Maximum = selected.Count;
@@ -1060,7 +1078,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         index + 1,
                         selected.Count,
                         candidate.Title);
-                    System.Windows.Forms.Application.DoEvents();
+                    _progressLabel.Refresh();
+                    _progressBar.Refresh();
                     Infrastructure.Viewpoints.DocumentRecovery.Key(_database, _document);
                     using var operation = _database.BeginWrite();
                     var clashItem = ClashIntegrationService.FindClashResultByReference(_document, candidate.SourceReference);
@@ -1193,9 +1212,13 @@ namespace BIMIssueManager.AddIn.Presentation
             }
             finally
             {
-                Cursor = Cursors.Default;
-                SetControlsBusy(false);
-                _progressLabel.Text = string.Empty;
+                _isImporting = false;
+                if (!IsDisposed && !Disposing)
+                {
+                    Cursor = Cursors.Default;
+                    SetControlsBusy(false);
+                    _progressLabel.Text = string.Empty;
+                }
             }
         }
 

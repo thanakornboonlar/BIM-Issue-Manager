@@ -25,6 +25,8 @@ namespace BIMIssueManager.AddIn.Revit
         private static RevitDockablePaneHost _paneHost;
         private static RibbonItem _legacyOneDriveRibbonItem;
 
+        private static string _pendingClosingDocKey = string.Empty;
+
         internal static void UpdateOneDriveRibbonVisibility(bool visible)
         {
             if (_legacyOneDriveRibbonItem != null && _legacyOneDriveRibbonItem.Visible != visible)
@@ -59,6 +61,9 @@ namespace BIMIssueManager.AddIn.Revit
                 application.ControlledApplication.ApplicationInitialized += OnApplicationInitialized;
                 application.ControlledApplication.DocumentOpened += OnDocumentOpened;
                 application.ControlledApplication.DocumentClosing += OnDocumentClosing;
+                application.ControlledApplication.DocumentClosed += OnDocumentClosed;
+                application.ControlledApplication.DocumentSaved += OnDocumentSaved;
+                application.ControlledApplication.DocumentSavedAs += OnDocumentSavedAs;
                 application.ViewActivated += OnViewActivated;
 
                 return Result.Succeeded;
@@ -99,8 +104,12 @@ namespace BIMIssueManager.AddIn.Revit
             application.ControlledApplication.ApplicationInitialized -= OnApplicationInitialized;
             application.ControlledApplication.DocumentOpened -= OnDocumentOpened;
             application.ControlledApplication.DocumentClosing -= OnDocumentClosing;
+            application.ControlledApplication.DocumentClosed -= OnDocumentClosed;
+            application.ControlledApplication.DocumentSaved -= OnDocumentSaved;
+            application.ControlledApplication.DocumentSavedAs -= OnDocumentSavedAs;
             application.ViewActivated -= OnViewActivated;
 
+            CommandQueue?.Clear();
             Bridge?.UnregisterPushpinServer();
             DockableControl?.Dispose();
             DockableControl = null;
@@ -189,20 +198,61 @@ namespace BIMIssueManager.AddIn.Revit
 
         private static void OnDocumentClosing(object sender, DocumentClosingEventArgs e)
         {
-            if (DockableControl == null)
-            {
-                return;
-            }
-
             var closingDocument = e?.Document;
             var closingKey = closingDocument?.PathName;
             if (string.IsNullOrWhiteSpace(closingKey))
                 closingKey = closingDocument?.Title;
+            _pendingClosingDocKey = closingKey ?? string.Empty;
+        }
+
+        private static void OnDocumentClosed(object sender, DocumentClosedEventArgs e)
+        {
+            if (DockableControl == null)
+            {
+                _pendingClosingDocKey = string.Empty;
+                return;
+            }
+
+            if (e != null && e.Status != RevitAPIEventStatus.Succeeded)
+            {
+                _pendingClosingDocKey = string.Empty;
+                return;
+            }
+
+            var closingKey = _pendingClosingDocKey;
+            _pendingClosingDocKey = string.Empty;
             if (!string.IsNullOrWhiteSpace(closingKey)
                 && string.Equals(closingKey, Bridge?.ActiveDocumentKey, StringComparison.OrdinalIgnoreCase))
             {
                 Bridge?.UpdateActiveDocument(null);
                 DockableControl.AttachToDocument(string.Empty, string.Empty);
+            }
+
+            CommandQueue?.Enqueue(uiApp =>
+            {
+                var nextDoc = uiApp?.ActiveUIDocument?.Document;
+                if (nextDoc != null)
+                {
+                    SyncActiveDocument(nextDoc);
+                }
+            });
+        }
+
+        private static void OnDocumentSaved(object sender, DocumentSavedEventArgs e)
+        {
+            EnsureCommandQueueInitialized();
+            if (e?.Document != null)
+            {
+                SyncActiveDocument(e.Document);
+            }
+        }
+
+        private static void OnDocumentSavedAs(object sender, DocumentSavedAsEventArgs e)
+        {
+            EnsureCommandQueueInitialized();
+            if (e?.Document != null)
+            {
+                SyncActiveDocument(e.Document);
             }
         }
 

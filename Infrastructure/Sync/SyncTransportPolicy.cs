@@ -1,5 +1,6 @@
 using System;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Auth;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Sync
 {
@@ -11,6 +12,37 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
     /// </summary>
     internal static class SyncTransportPolicy
     {
+        internal static bool IsCloudBindingPullOnly(CloudSyncBinding binding)
+        {
+            if (binding == null || !binding.IsConfigured)
+            {
+                return false;
+            }
+
+            if (binding.IsReadOnlyPullOnly)
+            {
+                return true;
+            }
+
+            try
+            {
+                if (DesktopAuthService.TryGetActiveSessionForPortal(binding.ApiBaseUrl, out var session)
+                    && session != null)
+                {
+                    var sessionRole = session.GetProjectRole(binding.ProjectId);
+                    if (string.Equals(sessionRole, "Watcher", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            return false;
+        }
+
         internal static bool ShouldShowLegacyOneDriveUi(AppSettings settings, OneDriveSyncBinding activeBinding)
         {
             return settings?.ShowLegacyOneDriveSync == true || activeBinding?.IsConfigured == true;

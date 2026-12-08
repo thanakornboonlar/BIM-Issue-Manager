@@ -679,7 +679,7 @@ namespace BIMIssueManagerSetup
                         Program.ProductName + " 2027",
                         installPath,
                         uninstaller,
-                        null,
+                        "--no-revit --install-path=\"" + installPath + "\"",
                         log);
                 }
 

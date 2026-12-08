@@ -273,7 +273,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 if (_writeDepth == 0)
                 {
                     if (EffectiveStorageMode == DatabaseStorageMode.LocalAppData)
-                        _localOperationLock = File.Open(DatabasePath + ".operation", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+                        _localOperationLock = OpenOperationLockWithRetry(DatabasePath + ".operation");
                     if (_initialized)
                     {
                         StorageRecovery.Recover(DatabasePath, EnsureStorageOwnership, ModelKeyHash);
@@ -293,6 +293,37 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 if (_writeDepth == 0) { _localOperationLock?.Dispose(); _localOperationLock = null; }
                 System.Threading.Monitor.Exit(_gate);
                 throw;
+            }
+        }
+
+        internal static FileStream OpenOperationLockWithRetry(string lockPath, int maxAttempts = 10, int initialDelayMs = 15)
+        {
+            if (string.IsNullOrWhiteSpace(lockPath))
+            {
+                throw new ArgumentException("Lock path is required.", nameof(lockPath));
+            }
+
+            if (maxAttempts < 1)
+            {
+                maxAttempts = 1;
+            }
+
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return File.Open(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+                }
+                catch (Exception ex) when (attempt < maxAttempts && (ex is IOException || ex is UnauthorizedAccessException))
+                {
+                    var parentDir = Path.GetDirectoryName(lockPath);
+                    if (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
+                    {
+                        throw;
+                    }
+
+                    System.Threading.Thread.Sleep(Math.Min(150, initialDelayMs * attempt));
+                }
             }
         }
 

@@ -72,6 +72,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private IssuePriority _selectedPriority = IssuePriority.Normal;
         private bool _suppressTypeEvents;
         private bool _canChangeStatus = true;
+        private bool _canChangeVisibility = true;
         private ContextMenuStrip _assigneePickerMenu;
         private ContextMenuStrip _watchersPickerMenu;
         private Timer _draftAutoSaveTimer;
@@ -111,6 +112,15 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_statusComboBox != null)
             {
                 _statusComboBox.Enabled = _canChangeStatus;
+            }
+        }
+
+        internal void SetCanChangeVisibility(bool canChangeVisibility)
+        {
+            _canChangeVisibility = _isNewIssue || canChangeVisibility;
+            if (_saveAsDraftCheckBox != null)
+            {
+                _saveAsDraftCheckBox.Enabled = _canChangeVisibility;
             }
         }
 
@@ -1962,7 +1972,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 _watchersTextBox.Text = draft.WatchersText ?? string.Empty;
-                _saveAsDraftCheckBox.Checked = draft.SaveAsDraft;
+                if (_canChangeVisibility)
+                {
+                    _saveAsDraftCheckBox.Checked = draft.SaveAsDraft;
+                }
                 if (draft.StartDate.HasValue)
                 {
                     _startDatePicker.Value = draft.StartDate.Value;
@@ -2175,7 +2188,9 @@ namespace BIMIssueManager.AddIn.Presentation
             var rootCause = Loc.RootCauseCanonicalFromInput(_rootCauseComboBox.Text);
             var issueType = Loc.IssueTypeCanonicalFromInput(_typeComboBox.Text);
             var issueSubtype = Loc.IssueSubtypeCanonicalFromInput(_subtypeComboBox.Text);
-            var isPublished = !_saveAsDraftCheckBox.Checked;
+            var isPublished = _canChangeVisibility || _originalIssue == null
+                ? !_saveAsDraftCheckBox.Checked
+                : _originalIssue.IsPublished;
             IList<TeamMemberEntry> teamMembers = null;
             try
             {

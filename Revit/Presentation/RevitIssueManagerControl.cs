@@ -469,6 +469,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
                 if (dialog.CloudConfigChanged)
                 {
+                    SyncActiveCoordinateModeFromBindings();
                     InitializeCloudSyncCoordinator();
                 }
 
@@ -637,8 +638,41 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             settings.RemoveOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
             Loc.ApplySettings(settings, true);
 
+            SyncActiveCoordinateModeFromBindings();
             RefreshSyncBadges();
             ApplyConnectBannerVisibility();
+            _bridge.UpdatePushpins(_filteredIssues, _selectedIssueId);
+        }
+
+        private void SyncActiveCoordinateModeFromBindings()
+        {
+            if (_database == null)
+            {
+                _bridge.ActiveCoordinateMode = CoordinateSystemMode.Shared;
+                return;
+            }
+
+            var settings = Loc.GetCurrentSettings();
+            var cloudBinding = settings.FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            if (cloudBinding != null
+                && cloudBinding.IsConfigured
+                && !string.IsNullOrWhiteSpace(cloudBinding.CoordinateMode)
+                && Enum.TryParse<CoordinateSystemMode>(cloudBinding.CoordinateMode.Trim(), true, out var cloudMode))
+            {
+                _bridge.ActiveCoordinateMode = cloudMode;
+                return;
+            }
+
+            var oneDriveBinding = settings.FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            if (oneDriveBinding != null
+                && oneDriveBinding.ChannelId != Guid.Empty
+                && !string.IsNullOrWhiteSpace(oneDriveBinding.FolderPath))
+            {
+                _bridge.ActiveCoordinateMode = oneDriveBinding.CoordinateMode;
+                return;
+            }
+
+            _bridge.ActiveCoordinateMode = CoordinateSystemMode.Shared;
         }
 
         private void InitializeCloudSyncCoordinator()
@@ -662,9 +696,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 }
             }
 
+            SyncActiveCoordinateModeFromBindings();
+
             var binding = Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
             if (binding == null || !binding.IsConfigured)
             {
+                SetInteractiveEnabled(_database != null);
+                RenderSelectedIssueDetails();
                 RefreshSyncBadges();
                 ApplyConnectBannerVisibility();
                 return;
@@ -691,6 +729,19 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                         {
                         }
                     }
+
+                    if (!string.IsNullOrWhiteSpace(updated?.CoordinateMode)
+                        && Enum.TryParse<CoordinateSystemMode>(updated.CoordinateMode.Trim(), true, out var syncedMode)
+                        && _bridge.ActiveCoordinateMode != syncedMode)
+                    {
+                        _bridge.ActiveCoordinateMode = syncedMode;
+                        InvokeIfRequired(() =>
+                        {
+                            RefreshSyncBadges();
+                            RenderSelectedIssueDetails();
+                            _bridge.UpdatePushpins(_filteredIssues, _selectedIssueId);
+                        });
+                    }
                 },
                 enableBackgroundTimers: true,
                 sourceHostLabel: "Revit",
@@ -699,8 +750,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             coordinator.StatusChanged += CloudSyncCoordinator_StatusChanged;
             coordinator.RemoteChangesApplied += CloudSyncCoordinator_RemoteChangesApplied;
             _cloudSyncCoordinator = coordinator;
+            SetInteractiveEnabled(_database != null);
+            RenderSelectedIssueDetails();
             RefreshSyncBadges();
             ApplyConnectBannerVisibility();
+            _bridge.UpdatePushpins(_filteredIssues, _selectedIssueId);
         }
 
         private void DisposeCloudSyncCoordinator()
@@ -1002,10 +1056,56 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private bool IsCurrentUserTeamAdmin() => TeamDirectoryService.IsCurrentUserAdmin(null, TeamDirectoryScope);
 
-        private bool CanAttachMedia(Issue issue, IssueParticipantRole? role = null) => issue != null && _database?.IsReadOnly == false &&
+        private bool IsCloudPullOnlyViewer()
+        {
+            if (_database == null)
+            {
+                return false;
+            }
+
+            var binding = _cloudSyncCoordinator?.Binding
+                ?? Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            return SyncTransportPolicy.IsCloudBindingPullOnly(binding);
+        }
+
+        private bool IsEffectivelyReadOnly => _database == null || _database.IsReadOnly || IsCloudPullOnlyViewer();
+
+        private bool CanPublishIssueInRevit(Issue issue)
+        {
+            return issue != null
+                && !issue.IsPublished
+                && !IsEffectivelyReadOnly
+                && RevitCoordinateMath.CanChangeIssueVisibility(
+                    IsCurrentUserTeamAdmin(),
+                    issue,
+                    true,
+                    ResolveCurrentUserIdentityTokens());
+        }
+
+        private bool CanEditIssueInRevit(Issue issue)
+        {
+            return issue != null
+                && !IsEffectivelyReadOnly
+                && RevitCoordinateMath.CanEditIssueMetadata(
+                    IsCurrentUserTeamAdmin(),
+                    issue,
+                    LoadTeamDirectoryMembersSafe(),
+                    ResolveCurrentUserIdentityTokens());
+        }
+
+        private bool CanDeleteIssueInRevit(Issue issue)
+        {
+            return issue != null
+                && !IsEffectivelyReadOnly
+                && RevitCoordinateMath.CanDeleteIssueInNavisworks(
+                    IsCurrentUserTeamAdmin(),
+                    issue,
+                    ResolveCurrentUserIdentityTokens());
+        }
+
+        private bool CanAttachMedia(Issue issue, IssueParticipantRole? role = null) => issue != null && !IsEffectivelyReadOnly &&
             (RevitCoordinateMath.CanAttachMediaInRevit(role ?? ResolveCurrentUserRoleForIssue(issue), IsCurrentUserTeamAdmin()) ||
-             (!issue.IsPublished && !string.IsNullOrWhiteSpace(issue.CreatedBy) &&
-                RevitCoordinateMath.CanDeleteIssueInNavisworks(false, issue, ResolveCurrentUserIdentityTokens())));
+             (!issue.IsPublished && RevitCoordinateMath.IsIssueDraftCreator(issue, ResolveCurrentUserIdentityTokens())));
 
         private void UpdateQuickPillCounts()
         {
@@ -1403,8 +1503,31 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _detailTitleLabel.Text = issue.Title ?? string.Empty;
 
             var participantRole = ResolveCurrentUserRoleForIssue(issue);
-            var canChangeStatus = _database?.IsReadOnly == false && RevitCoordinateMath.CanChangeStatusInRevit(participantRole, IsCurrentUserTeamAdmin());
+            var isTeamAdmin = IsCurrentUserTeamAdmin();
+            var userTokens = ResolveCurrentUserIdentityTokens();
+            var isOwnDraft = RevitCoordinateMath.IsIssueDraftCreator(issue, userTokens);
+            var canChangeStatus = !IsEffectivelyReadOnly && RevitCoordinateMath.CanChangeStatusInRevit(participantRole, isTeamAdmin, isOwnDraft);
+            var canPublishDraft = CanPublishIssueInRevit(issue);
+            var canEditIssue = CanEditIssueInRevit(issue);
+            var canDeleteIssue = CanDeleteIssueInRevit(issue);
             var canAttachMedia = CanAttachMedia(issue, participantRole);
+
+            if (_detailDraftPill != null)
+            {
+                if (!issue.IsPublished)
+                {
+                    _detailDraftPill.SetPill(
+                        Loc.Get("Card.DraftBadge"),
+                        UiTheme.Warn,
+                        UiTheme.WarnSoft);
+                    _detailDraftPill.Cursor = canPublishDraft ? Cursors.Hand : Cursors.Default;
+                    _detailDraftPill.Visible = true;
+                }
+                else
+                {
+                    _detailDraftPill.Visible = false;
+                }
+            }
 
             _detailStatusPill.SetPill(
                 canChangeStatus
@@ -1444,6 +1567,20 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 : Loc.Format("Revit.ActionSnapshots", imageCount);
             _photosButton.Enabled = _database != null;
             _attachmentsButton.Text = Loc.Format("Revit.ActionAttachments", attachmentCount);
+            if (_publishDraftButton != null)
+            {
+                _publishDraftButton.Visible = !issue.IsPublished;
+                _publishDraftButton.Enabled = canPublishDraft;
+            }
+            if (_editIssueButton != null)
+            {
+                _editIssueButton.Enabled = canEditIssue;
+            }
+            if (_deleteIssueButton != null)
+            {
+                _deleteIssueButton.Enabled = canDeleteIssue;
+                _deleteIssueButton.ForeColor = canDeleteIssue ? UiTheme.Danger : UiTheme.Ink3;
+            }
             var hasElementRefs = issue.ElementRefs != null && issue.ElementRefs.Count > 0;
             _selectElementsButton.Enabled = hasElementRefs;
             _copyIdsButton.Enabled = hasElementRefs;
@@ -1624,8 +1761,15 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
+            if (IsCloudPullOnlyViewer())
+            {
+                ShowToast(Loc.Get("CloudPicker.ViewerBannerTitle"), isWarning: true);
+                return;
+            }
+
             var role = ResolveCurrentUserRoleForIssue(issue);
-            if (_database.IsReadOnly || !RevitCoordinateMath.CanChangeStatusInRevit(role, IsCurrentUserTeamAdmin()))
+            var isOwnDraft = RevitCoordinateMath.IsIssueDraftCreator(issue, ResolveCurrentUserIdentityTokens());
+            if (_database.IsReadOnly || !RevitCoordinateMath.CanChangeStatusInRevit(role, IsCurrentUserTeamAdmin(), isOwnDraft))
             {
                 ShowToast(
                     Loc.Get(role == IssueParticipantRole.Watcher
@@ -1663,8 +1807,15 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
+            if (IsCloudPullOnlyViewer())
+            {
+                ShowToast(Loc.Get("CloudPicker.ViewerBannerTitle"), isWarning: true);
+                return;
+            }
+
             var role = ResolveCurrentUserRoleForIssue(issue);
-            if (_database.IsReadOnly || !RevitCoordinateMath.CanChangeStatusInRevit(role, IsCurrentUserTeamAdmin()))
+            var isOwnDraft = RevitCoordinateMath.IsIssueDraftCreator(issue, ResolveCurrentUserIdentityTokens());
+            if (_database.IsReadOnly || !RevitCoordinateMath.CanChangeStatusInRevit(role, IsCurrentUserTeamAdmin(), isOwnDraft))
             {
                 ShowToast(
                     Loc.Get(role == IssueParticipantRole.Watcher
@@ -1745,12 +1896,279 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private void IssueCardList_MouseDown(object sender, MouseEventArgs e)
         {
             _pressedViewpointIssue = null;
+            if (e.Button == MouseButtons.Right)
+            {
+                var idx = _issueCardList.IndexFromPoint(e.Location);
+                if (idx >= 0 && idx < _issueCardList.Items.Count && _issueCardList.SelectedIndex != idx)
+                {
+                    _issueCardList.SelectedIndex = idx;
+                }
+                return;
+            }
+
             if (e.Button != MouseButtons.Left || e.Clicks != 1)
             {
                 return;
             }
 
             _issueCardList.TryHitViewpointButton(e.Location, out _pressedViewpointIssue);
+        }
+
+        private void CardContextMenu_Opening(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            var issue = SelectedIssue;
+            if (issue == null || _database == null || _issueCardList.ShouldCancelContextMenu())
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            UiTheme.AttachMenuRichToolTips(_cardContextMenu);
+            _cardContextMenu.Items.Clear();
+
+            var zoomItem = new ToolStripMenuItem(Loc.Get("Revit.ActionZoom3D"), null, (s, args) => JumpToIssue(issue))
+            {
+                ToolTipText = Loc.Get("Tip.Revit.Zoom3D")
+            };
+            _cardContextMenu.Items.Add(zoomItem);
+
+            if (!issue.IsPublished)
+            {
+                var canPublish = CanPublishIssueInRevit(issue);
+                var publishItem = new ToolStripMenuItem(Loc.Get("Action.Publish"), null, (s, args) => PublishIssueFromRevit(issue))
+                {
+                    Enabled = canPublish,
+                    ToolTipText = Loc.Get("Tip.Revit.PublishDraft")
+                };
+                _cardContextMenu.Items.Add(publishItem);
+            }
+
+            var canEdit = CanEditIssueInRevit(issue);
+            var editItem = new ToolStripMenuItem(Loc.Get("Action.Edit"), null, (s, args) => EditIssueFromRevit(issue))
+            {
+                Enabled = canEdit,
+                ToolTipText = Loc.Get("Tip.Revit.EditIssue")
+            };
+            _cardContextMenu.Items.Add(editItem);
+
+            var photosItem = new ToolStripMenuItem(_photosButton?.Text ?? Loc.Format("Revit.ActionSnapshots", 0), null, (s, args) => OpenIssuePhotosDialog())
+            {
+                Enabled = _database != null,
+                ToolTipText = Loc.Get("Tip.Revit.Photos")
+            };
+            _cardContextMenu.Items.Add(photosItem);
+
+            var filesItem = new ToolStripMenuItem(_attachmentsButton?.Text ?? Loc.Format("Revit.ActionAttachments", 0), null, (s, args) => OpenIssueAttachmentsDialog())
+            {
+                Enabled = _database != null,
+                ToolTipText = Loc.Get("Tip.Revit.Attachments")
+            };
+            _cardContextMenu.Items.Add(filesItem);
+
+            var historyItem = new ToolStripMenuItem(Loc.Get("Revit.ActionHistory"), null, (s, args) => OpenIssueHistoryDialog())
+            {
+                Enabled = _database != null,
+                ToolTipText = Loc.Get("Tip.Revit.History")
+            };
+            _cardContextMenu.Items.Add(historyItem);
+
+            _cardContextMenu.Items.Add(new ToolStripSeparator());
+
+            var canDelete = CanDeleteIssueInRevit(issue);
+            var deleteItem = new ToolStripMenuItem(Loc.Get("Action.Delete"), null, (s, args) => DeleteIssueFromRevit(issue))
+            {
+                Enabled = canDelete,
+                ForeColor = canDelete ? UiTheme.Danger : SystemColors.GrayText,
+                ToolTipText = Loc.Get("Tip.Revit.DeleteIssue")
+            };
+            _cardContextMenu.Items.Add(deleteItem);
+        }
+
+        private List<string> BuildKnownRevitAssignees()
+        {
+            var knownAssignees = new List<string>();
+            try
+            {
+                var teamMembers = TeamDirectoryService.Load(TeamDirectoryScope)?.Members;
+                if (teamMembers != null)
+                {
+                    knownAssignees.AddRange(teamMembers
+                        .Where(m => m != null && !string.IsNullOrWhiteSpace(m.DisplayName))
+                        .Select(m => m.DisplayName.Trim()));
+                }
+            }
+            catch
+            {
+            }
+
+            knownAssignees.AddRange(_allIssues.Select(i => i.Assignee).Where(a => !string.IsNullOrWhiteSpace(a)));
+            return knownAssignees
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        private void PublishIssueFromRevit(Issue issue)
+        {
+            if (issue == null || _database == null || issue.IsPublished)
+            {
+                return;
+            }
+
+            if (IsCloudPullOnlyViewer())
+            {
+                ShowToast(Loc.Get("CloudPicker.ViewerBannerTitle"), isWarning: true);
+                return;
+            }
+
+            if (_database.IsReadOnly || !CanPublishIssueInRevit(issue))
+            {
+                ShowToast(Loc.Get("Revit.DraftPublishLockedNotice"), isWarning: true);
+                return;
+            }
+
+            try
+            {
+                issue.SetPublished(true);
+                _database.Update(issue);
+                _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                _cloudSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                RefreshIssuesFromDatabase();
+                ShowToast(Loc.Format("Revit.DraftPublishedToast", issue.DisplayId));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ResolveDialogOwner(), ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void EditIssueFromRevit(Issue issue)
+        {
+            if (issue == null || _database == null)
+            {
+                return;
+            }
+
+            if (IsCloudPullOnlyViewer())
+            {
+                ShowToast(Loc.Get("CloudPicker.ViewerBannerTitle"), isWarning: true);
+                return;
+            }
+
+            if (_database.IsReadOnly || !CanEditIssueInRevit(issue))
+            {
+                ShowToast(Loc.Get("Revit.DraftEditLockedNotice"), isWarning: true);
+                return;
+            }
+
+            var knownAssignees = BuildKnownRevitAssignees();
+            var isTeamAdmin = IsCurrentUserTeamAdmin();
+            var userTokens = ResolveCurrentUserIdentityTokens();
+            var canToggleVisibility = RevitCoordinateMath.CanChangeIssueVisibility(
+                isTeamAdmin,
+                issue,
+                !issue.IsPublished,
+                userTokens);
+
+            using (var dlg = new RevitNewIssueForm(issue, TeamDirectoryScope, knownAssignees, canToggleVisibility))
+            {
+                if (dlg.ShowDialog(ResolveDialogOwner()) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                try
+                {
+                    var assignee = dlg.Assignee;
+                    IList<TeamMemberEntry> teamMembers = null;
+                    try
+                    {
+                        teamMembers = TeamDirectoryService.Load(TeamDirectoryScope)?.Members;
+                        if (teamMembers != null && !string.IsNullOrWhiteSpace(assignee))
+                        {
+                            assignee = TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, assignee, out _);
+                        }
+                    }
+                    catch
+                    {
+                    }
+
+                    var watchers = WatcherDisciplineResolver.CanonicalizeWatchers(dlg.Watchers, teamMembers);
+                    issue.Update(
+                        dlg.IssueTitle,
+                        dlg.IssueDescription,
+                        issue.Status,
+                        dlg.Priority,
+                        assignee,
+                        issue.DueDate,
+                        dlg.Level,
+                        dlg.LocationText,
+                        issue.RootCause);
+                    issue.SetWatchers(watchers);
+
+                    var targetPublished = !dlg.CreateAsDraft;
+                    if (RevitCoordinateMath.CanChangeIssueVisibility(isTeamAdmin, issue, targetPublished, userTokens))
+                    {
+                        issue.SetPublished(targetPublished);
+                    }
+
+                    _database.Update(issue);
+                    _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                    _cloudSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                    _selectedIssueId = issue.Id;
+                    RefreshIssuesFromDatabase();
+                    ShowToast(Loc.Format("Revit.IssueUpdatedToast", issue.DisplayId));
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(ResolveDialogOwner(), ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private void DeleteIssueFromRevit(Issue issue)
+        {
+            if (issue == null || _database == null || _imageService == null)
+            {
+                return;
+            }
+
+            if (IsCloudPullOnlyViewer())
+            {
+                ShowToast(Loc.Get("CloudPicker.ViewerBannerTitle"), isWarning: true);
+                return;
+            }
+
+            if (_database.IsReadOnly || !CanDeleteIssueInRevit(issue))
+            {
+                ShowToast(Loc.Get("Revit.DeleteLockedNotice"), isWarning: true);
+                return;
+            }
+
+            var confirmation = MessageBox.Show(
+                ResolveDialogOwner(),
+                Loc.Format("Revit.DeleteConfirm", issue.Title),
+                Loc.Get("Action.Delete"),
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (confirmation != DialogResult.Yes)
+            {
+                return;
+            }
+
+            try
+            {
+                var deletedDisplayId = issue.DisplayId;
+                _imageService.DeleteIssues(new[] { issue.Id });
+                _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                _cloudSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                RefreshIssuesFromDatabase();
+                ShowToast(Loc.Format("Revit.IssueDeletedToast", deletedDisplayId));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ResolveDialogOwner(), ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void IssueCardList_MouseUp(object sender, MouseEventArgs e)
@@ -1959,7 +2377,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             var canAttachMedia = CanAttachMedia(issue);
             var captureRequested = false;
-            using (var form = new RevitImageGalleryForm(issue, _imageService, allowCapture3D: true, allowAttachPhoto: canAttachMedia))
+            using (var form = new RevitImageGalleryForm(issue, _imageService, allowCapture3D: canAttachMedia, allowAttachPhoto: canAttachMedia))
             {
                 form.ShowDialog(ResolveDialogOwner());
                 captureRequested = form.Capture3DRequested;
@@ -2095,6 +2513,12 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
+            if (IsCloudPullOnlyViewer())
+            {
+                ShowToast(Loc.Get("CloudPicker.ViewerBannerTitle"), isWarning: true);
+                return;
+            }
+
             if (_database.IsReadOnly)
             {
                 ShowToast(Loc.Get("RevitNew.ReadOnlyBlocked"), isWarning: true);
@@ -2123,6 +2547,12 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                             return;
                         }
 
+                        if (IsCloudPullOnlyViewer())
+                        {
+                            ShowToast(Loc.Get("CloudPicker.ViewerBannerTitle"), isWarning: true);
+                            return;
+                        }
+
                         if (_database.IsReadOnly)
                         {
                             ShowToast(Loc.Get("RevitNew.ReadOnlyBlocked"), isWarning: true);
@@ -2135,22 +2565,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                             return;
                         }
 
-                        var knownAssignees = new List<string>();
-                        try
-                        {
-                            var teamMembers = TeamDirectoryService.Load(TeamDirectoryScope)?.Members;
-                            if (teamMembers != null)
-                            {
-                                knownAssignees.AddRange(teamMembers
-                                    .Where(m => m != null && !string.IsNullOrWhiteSpace(m.DisplayName))
-                                    .Select(m => m.DisplayName.Trim()));
-                            }
-                        }
-                        catch
-                        {
-                        }
-                        knownAssignees.AddRange(_allIssues.Select(i => i.Assignee).Where(a => !string.IsNullOrWhiteSpace(a)));
-                        knownAssignees = knownAssignees.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+                        var knownAssignees = BuildKnownRevitAssignees();
 
                         using (var dlg = new RevitNewIssueForm(context, TeamDirectoryScope, knownAssignees))
                         {
@@ -2577,7 +2992,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         {
             if (_newIssueButton != null)
             {
-                _newIssueButton.Enabled = enabled && _database != null && !_database.IsReadOnly;
+                _newIssueButton.Enabled = enabled && !IsEffectivelyReadOnly;
             }
             _syncNowButton.Enabled = enabled;
             _oneDriveButton.Enabled = enabled;
@@ -2586,6 +3001,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _pickPinButton.Enabled = enabled;
             var selectedIssue = SelectedIssue;
             var canAttach = CanAttachMedia(selectedIssue);
+            if (_publishDraftButton != null) _publishDraftButton.Enabled = enabled && CanPublishIssueInRevit(selectedIssue);
+            if (_editIssueButton != null) _editIssueButton.Enabled = enabled && CanEditIssueInRevit(selectedIssue);
+            if (_deleteIssueButton != null) _deleteIssueButton.Enabled = enabled && CanDeleteIssueInRevit(selectedIssue);
             _capture3dButton.Enabled = enabled && canAttach;
             _historyButton.Enabled = enabled && selectedIssue != null;
             _quickAllButton.Enabled = enabled;
@@ -2819,10 +3237,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _zoom3dButton.Text = Loc.Get("Revit.ActionZoom3D");
             _sectionBoxButton.Text = Loc.Get("Revit.ActionSectionBox");
             UpdateSectionBoxButtonStyle();
+            if (_publishDraftButton != null) _publishDraftButton.Text = Loc.Get("Action.Publish");
+            if (_editIssueButton != null) _editIssueButton.Text = Loc.Get("Action.Edit");
             _selectElementsButton.Text = Loc.Get("Revit.ActionSelect");
             _capture3dButton.Text = Loc.Get("Revit.Capture3DButton");
             _copyIdsButton.Text = Loc.Get("Revit.ActionCopyIds");
             _historyButton.Text = Loc.Get("Revit.ActionHistory");
+            if (_deleteIssueButton != null) _deleteIssueButton.Text = Loc.Get("Action.Delete");
             _attachPhotoButton.Text = Loc.Get("Revit.AttachPhotoButton");
             _sendReplyButton.Text = Loc.Get("Revit.SendReplyButton");
             _detailEmptyLabel.Text = Loc.Get("Revit.NoSelectionHint");
@@ -2880,11 +3301,14 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             SetTip(_priorityFilterCombo, "Tip.Revit.PriorityFilter");
             SetTip(_sourceFilterCombo, "Tip.Revit.SourceFilter");
 
+            SetTip(_detailDraftPill, "Tip.Revit.DraftPill");
             SetTip(_detailStatusPill, "Tip.Revit.StatusPill");
             SetTip(_detailPriorityPill, "Tip.Revit.PriorityPill");
             SetTip(_zoom3dButton, "Tip.Revit.Zoom3D");
             SetTip(_sectionBoxButton, "Tip.Revit.SectionBox");
             SetTip(_sectionBoxDropdownButton, "Tip.Revit.SectionBoxDrop");
+            SetTip(_publishDraftButton, "Tip.Revit.PublishDraft");
+            SetTip(_editIssueButton, "Tip.Revit.EditIssue");
             SetTip(_selectElementsButton, "Tip.Revit.SelectElements");
             var hasBeforeImage = _capture3dButton != null
                 && string.Equals(_capture3dButton.Text, Loc.Get("Revit.Capture3DAfterButton"), StringComparison.Ordinal);
@@ -2893,6 +3317,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             SetTip(_attachmentsButton, "Tip.Revit.Attachments");
             SetTip(_copyIdsButton, "Tip.Revit.CopyIds");
             SetTip(_historyButton, "Tip.Revit.History");
+            SetTip(_deleteIssueButton, "Tip.Revit.DeleteIssue");
             SetTip(_actionMoreButton, "Tip.Revit.ActionMore");
 
             SetTip(_replyBox, "Tip.Revit.ReplyBox");
@@ -2964,7 +3389,33 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var moreWidth = Math.Max(34, _actionMoreButton.PreferredSize.Width + 6);
             var y = Math.Max(2, (_actionBarPanel.ClientSize.Height - 26) / 2);
 
-            var secondaryButtons = new[] { _selectElementsButton, _capture3dButton, _photosButton, _attachmentsButton, _copyIdsButton, _historyButton };
+            var showPublishButton = _publishDraftButton != null && SelectedIssue != null && !SelectedIssue.IsPublished;
+            if (_publishDraftButton != null && !showPublishButton)
+            {
+                _publishDraftButton.Visible = false;
+            }
+
+            var secondaryList = new List<Button>(9);
+            if (showPublishButton)
+            {
+                secondaryList.Add(_publishDraftButton);
+            }
+            if (_editIssueButton != null)
+            {
+                secondaryList.Add(_editIssueButton);
+            }
+            secondaryList.Add(_selectElementsButton);
+            secondaryList.Add(_capture3dButton);
+            secondaryList.Add(_photosButton);
+            secondaryList.Add(_attachmentsButton);
+            secondaryList.Add(_copyIdsButton);
+            secondaryList.Add(_historyButton);
+            if (_deleteIssueButton != null)
+            {
+                secondaryList.Add(_deleteIssueButton);
+            }
+
+            var secondaryButtons = secondaryList.ToArray();
             var zoomWidth = _zoom3dButton.PreferredSize.Width + widthBuffer;
             var secMainWidth = _sectionBoxButton.PreferredSize.Width + widthBuffer;
             const int secDropWidth = 22;
@@ -3252,10 +3703,30 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 _actionOverflowMenu.Items.Add(new ToolStripSeparator());
             }
 
-            var candidates = new[] { _selectElementsButton, _capture3dButton, _photosButton, _attachmentsButton, _copyIdsButton, _historyButton };
-            foreach (var btn in candidates)
+            var showPublishButton = _publishDraftButton != null && SelectedIssue != null && !SelectedIssue.IsPublished;
+            var candidateList = new List<Button>(9);
+            if (showPublishButton)
             {
-                if (btn.Visible)
+                candidateList.Add(_publishDraftButton);
+            }
+            if (_editIssueButton != null)
+            {
+                candidateList.Add(_editIssueButton);
+            }
+            candidateList.Add(_selectElementsButton);
+            candidateList.Add(_capture3dButton);
+            candidateList.Add(_photosButton);
+            candidateList.Add(_attachmentsButton);
+            candidateList.Add(_copyIdsButton);
+            candidateList.Add(_historyButton);
+            if (_deleteIssueButton != null)
+            {
+                candidateList.Add(_deleteIssueButton);
+            }
+
+            foreach (var btn in candidateList)
+            {
+                if (btn == null || btn.Visible)
                 {
                     continue;
                 }
@@ -3264,6 +3735,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 var item = new ToolStripMenuItem(btn.Text)
                 {
                     Enabled = btn.Enabled,
+                    ForeColor = ReferenceEquals(btn, _deleteIssueButton)
+                        ? (btn.Enabled ? UiTheme.Danger : SystemColors.GrayText)
+                        : _actionOverflowMenu.ForeColor,
                     ToolTipText = _toolTip?.GetToolTip(btn) ?? string.Empty
                 };
                 item.Click += (s, e) => captured.PerformClick();
@@ -3345,6 +3819,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 if (dlg.SessionChangedByDialog)
                 {
                     UpdateAccountBadge();
+                    SetInteractiveEnabled(_database != null);
                     UpdateQuickPillCounts();
                     RenderSelectedIssueDetails();
                     ArrangeHeaderBadges();
@@ -3366,6 +3841,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
 
             UpdateAccountBadge();
+            SetInteractiveEnabled(_database != null);
             UpdateQuickPillCounts();
             RenderSelectedIssueDetails();
             ArrangeHeaderBadges();
@@ -3420,6 +3896,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 Loc.LanguageChanged -= OnLanguageChanged;
                 _sectionBoxMenu?.Dispose();
                 _sectionBoxMenu = null;
+                _cardContextMenu?.Dispose();
+                _cardContextMenu = null;
                 _toolbarOverflowMenu?.Dispose();
                 _quickOverflowMenu?.Dispose();
                 _actionOverflowMenu?.Dispose();

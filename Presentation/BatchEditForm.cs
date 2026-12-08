@@ -15,6 +15,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly IList<Issue> _selectedIssues;
         private readonly IList<string> _knownTeamMembers;
         private readonly Func<Issue, bool> _canChangeStatusPredicate;
+        private readonly Func<Issue, bool> _canEditMetadataPredicate;
+        private readonly Func<Issue, bool, bool> _canChangeVisibilityPredicate;
         private readonly string _teamSyncFolder;
 
         private readonly CheckBox _enableStatusCheck;
@@ -43,7 +45,9 @@ namespace BIMIssueManager.AddIn.Presentation
             IList<Issue> selectedIssues,
             IEnumerable<string> knownTeamMembers = null,
             Func<Issue, bool> canChangeStatusPredicate = null,
-            string teamSyncFolder = null)
+            string teamSyncFolder = null,
+            Func<Issue, bool> canEditMetadataPredicate = null,
+            Func<Issue, bool, bool> canChangeVisibilityPredicate = null)
         {
             if (selectedIssues == null || selectedIssues.Count == 0)
             {
@@ -52,6 +56,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _selectedIssues = selectedIssues.ToList();
             _canChangeStatusPredicate = canChangeStatusPredicate;
+            _canEditMetadataPredicate = canEditMetadataPredicate;
+            _canChangeVisibilityPredicate = canChangeVisibilityPredicate;
             _teamSyncFolder = teamSyncFolder;
             var dirNames = (TeamDirectoryService.Load(_teamSyncFolder).Members ?? new List<TeamMemberEntry>())
                 .Select(m => m?.DisplayName);
@@ -196,6 +202,24 @@ namespace BIMIssueManager.AddIn.Presentation
                 _enableStatusCheck.Checked = false;
                 _enableStatusCheck.Enabled = false;
                 _enableStatusCheck.Text += " 🔒";
+            }
+
+            if (_canEditMetadataPredicate != null && !_selectedIssues.Any(_canEditMetadataPredicate))
+            {
+                foreach (var metaCheck in new[] { _enablePriorityCheck, _enableAssigneeCheck, _enableDueDateCheck, _enableAddWatcherCheck })
+                {
+                    metaCheck.Checked = false;
+                    metaCheck.Enabled = false;
+                    metaCheck.Text += " 🔒";
+                }
+            }
+
+            if (_canChangeVisibilityPredicate != null
+                && !_selectedIssues.Any(i => _canChangeVisibilityPredicate(i, true) || _canChangeVisibilityPredicate(i, false)))
+            {
+                _enableVisibilityCheck.Checked = false;
+                _enableVisibilityCheck.Enabled = false;
+                _enableVisibilityCheck.Text += " 🔒";
             }
             BuildLayout();
             AcceptButton = _applyButton;
@@ -516,11 +540,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 _addWatchersTextBox.Text,
                 teamMembers);
 
+            var actor = Loc.ResolveActorName();
             var results = new List<Issue>(_selectedIssues.Count);
             foreach (var orig in _selectedIssues)
             {
+                var canEditMeta = _canEditMetadataPredicate == null || _canEditMetadataPredicate(orig);
                 var watchers = new List<string>(orig.Watchers ?? Array.Empty<string>());
-                if (_enableAddWatcherCheck.Checked && addedWatchers.Count > 0)
+                if (canEditMeta && _enableAddWatcherCheck.Checked && addedWatchers.Count > 0)
                 {
                     foreach (var watcher in addedWatchers)
                     {
@@ -533,14 +559,21 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 var canChangeStatus = _canChangeStatusPredicate == null || _canChangeStatusPredicate(orig);
                 var status = _enableStatusCheck.Checked && canChangeStatus ? nextStatus : orig.Status;
-                var priority = _enablePriorityCheck.Checked ? nextPriority : orig.Priority;
-                var assignee = _enableAssigneeCheck.Checked ? nextAssignee : orig.Assignee;
-                var dueDate = _enableDueDateCheck.Checked ? nextDueDate : orig.DueDate;
-                var published = _enableVisibilityCheck.Checked ? nextPublished : orig.IsPublished;
+                var priority = canEditMeta && _enablePriorityCheck.Checked ? nextPriority : orig.Priority;
+                var assignee = canEditMeta && _enableAssigneeCheck.Checked ? nextAssignee : orig.Assignee;
+                var dueDate = canEditMeta && _enableDueDateCheck.Checked ? nextDueDate : orig.DueDate;
+                var canChangeVis = _canChangeVisibilityPredicate == null || _canChangeVisibilityPredicate(orig, nextPublished);
+                var published = _enableVisibilityCheck.Checked && canChangeVis ? nextPublished : orig.IsPublished;
                 if (status == orig.Status && priority == orig.Priority &&
                     string.Equals(assignee, orig.Assignee, StringComparison.Ordinal) && dueDate == orig.DueDate &&
                     published == orig.IsPublished && watchers.SequenceEqual(orig.Watchers, StringComparer.OrdinalIgnoreCase))
                     continue;
+                var closedBy = status == IssueStatus.Closed
+                    ? (!string.IsNullOrWhiteSpace(orig.ClosedBy) ? orig.ClosedBy : actor)
+                    : string.Empty;
+                DateTime? closedAtUtc = status == IssueStatus.Closed
+                    ? (orig.ClosedAtUtc ?? utcNow)
+                    : (DateTime?)null;
                 results.Add(new Issue(
                     orig.Id,
                     orig.Title,
@@ -572,7 +605,11 @@ namespace BIMIssueManager.AddIn.Presentation
                     orig.PinMetersY,
                     orig.PinMetersZ,
                     orig.CameraPose,
-                    orig.ElementRefs));
+                    orig.ElementRefs,
+                    orig.CreatedBy,
+                    actor,
+                    closedBy,
+                    closedAtUtc));
             }
 
             return results;

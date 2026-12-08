@@ -53,6 +53,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private SplitContainer _splitContainer;
         private IssueCardListBox _issueCardList;
+        private ContextMenuStrip _cardContextMenu;
 
         private Panel _detailHostPanel;
         private Panel _detailEmptyPanel;
@@ -61,6 +62,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private Label _detailIdLabel;
         private Label _detailTitleLabel;
+        private PillLabel _detailDraftPill;
         private PillLabel _detailStatusPill;
         private PillLabel _detailPriorityPill;
         private ContextMenuStrip _statusChangeMenu;
@@ -70,12 +72,15 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private Button _sectionBoxButton;
         private Button _sectionBoxDropdownButton;
         private ContextMenuStrip _sectionBoxMenu;
+        private Button _publishDraftButton;
+        private Button _editIssueButton;
         private Button _selectElementsButton;
         private Button _capture3dButton;
         private Button _photosButton;
         private Button _attachmentsButton;
         private Button _copyIdsButton;
         private Button _historyButton;
+        private Button _deleteIssueButton;
         private Button _actionMoreButton;
         private ContextMenuStrip _actionOverflowMenu;
 
@@ -517,6 +522,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _issueCardList.MouseDown += IssueCardList_MouseDown;
             _issueCardList.MouseUp += IssueCardList_MouseUp;
             _issueCardList.MouseDoubleClick += IssueCardList_MouseDoubleClick;
+            _cardContextMenu = new ContextMenuStrip { Font = UiTheme.BodyFont };
+            _cardContextMenu.Opening += CardContextMenu_Opening;
+            _issueCardList.ContextMenuStrip = _cardContextMenu;
 
             _splitContainer.Panel1.BackColor = UiTheme.Canvas;
             _splitContainer.Panel1.Controls.Add(_issueCardList);
@@ -573,6 +581,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 Location = new Point(0, 2)
             };
 
+            _detailDraftPill = new PillLabel
+            {
+                Height = 20,
+                Visible = false
+            };
+            _detailDraftPill.Click += (s, e) => PublishIssueFromRevit(SelectedIssue);
+
             _detailStatusPill = new PillLabel { Height = 20 };
             _detailStatusPill.Click += (s, e) => ShowStatusChangeMenu();
 
@@ -590,6 +605,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 UseMnemonic = false
             };
             titleHeader.Controls.Add(_detailIdLabel);
+            titleHeader.Controls.Add(_detailDraftPill);
             titleHeader.Controls.Add(_detailStatusPill);
             titleHeader.Controls.Add(_detailPriorityPill);
             titleHeader.Controls.Add(_detailTitleLabel);
@@ -625,31 +641,44 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _sectionBoxDropdownButton.Click += (s, e) => ShowSectionBoxMenu();
             _sectionBoxMenu = new ContextMenuStrip { ShowImageMargin = true, Font = UiTheme.BodyFont };
 
-            _selectElementsButton = new Button { Text = Loc.Get("Revit.ActionSelect") };
+            _selectElementsButton = new Button { Text = Loc.Get("Revit.ActionSelect"), UseMnemonic = false };
             UiTheme.StyleActionButton(_selectElementsButton);
             _selectElementsButton.Click += (s, e) => SelectAllIssueElements();
 
-            _capture3dButton = new Button { Text = Loc.Get("Revit.Capture3DButton") };
+            _publishDraftButton = new Button { Text = Loc.Get("Action.Publish"), UseMnemonic = false, Visible = false };
+            UiTheme.StylePrimaryButton(_publishDraftButton);
+            _publishDraftButton.Click += (s, e) => PublishIssueFromRevit(SelectedIssue);
+
+            _editIssueButton = new Button { Text = Loc.Get("Action.Edit"), UseMnemonic = false };
+            UiTheme.StyleActionButton(_editIssueButton);
+            _editIssueButton.Click += (s, e) => EditIssueFromRevit(SelectedIssue);
+
+            _capture3dButton = new Button { Text = Loc.Get("Revit.Capture3DButton"), UseMnemonic = false };
             UiTheme.StyleActionButton(_capture3dButton);
             _capture3dButton.Click += (s, e) => CaptureSnapshotForSelectedIssue();
 
-            _photosButton = new Button { Text = Loc.Format("Revit.ActionSnapshots", 0) };
+            _photosButton = new Button { Text = Loc.Format("Revit.ActionSnapshots", 0), UseMnemonic = false };
             UiTheme.StyleActionButton(_photosButton);
             _photosButton.Click += (s, e) => OpenIssuePhotosDialog();
 
-            _attachmentsButton = new Button { Text = Loc.Format("Revit.ActionAttachments", 0) };
+            _attachmentsButton = new Button { Text = Loc.Format("Revit.ActionAttachments", 0), UseMnemonic = false };
             UiTheme.StyleActionButton(_attachmentsButton);
             _attachmentsButton.Click += (s, e) => OpenIssueAttachmentsDialog();
 
-            _copyIdsButton = new Button { Text = Loc.Get("Revit.ActionCopyIds") };
+            _copyIdsButton = new Button { Text = Loc.Get("Revit.ActionCopyIds"), UseMnemonic = false };
             UiTheme.StyleActionButton(_copyIdsButton);
             _copyIdsButton.Click += (s, e) => CopySelectedElementIds();
 
-            _historyButton = new Button { Text = Loc.Get("Revit.ActionHistory") };
+            _historyButton = new Button { Text = Loc.Get("Revit.ActionHistory"), UseMnemonic = false };
             UiTheme.StyleActionButton(_historyButton);
             _historyButton.Click += (s, e) => OpenIssueHistoryDialog();
 
-            _actionMoreButton = new Button { Text = "▾" };
+            _deleteIssueButton = new Button { Text = Loc.Get("Action.Delete"), UseMnemonic = false };
+            UiTheme.StyleActionButton(_deleteIssueButton);
+            _deleteIssueButton.ForeColor = UiTheme.Danger;
+            _deleteIssueButton.Click += (s, e) => DeleteIssueFromRevit(SelectedIssue);
+
+            _actionMoreButton = new Button { Text = "▾", UseMnemonic = false };
             UiTheme.StyleActionButton(_actionMoreButton);
             _actionMoreButton.Visible = false;
             _actionMoreButton.Click += (s, e) => ShowActionOverflowMenu();
@@ -658,12 +687,15 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _actionBarPanel.Controls.Add(_zoom3dButton);
             _actionBarPanel.Controls.Add(_sectionBoxButton);
             _actionBarPanel.Controls.Add(_sectionBoxDropdownButton);
+            _actionBarPanel.Controls.Add(_publishDraftButton);
+            _actionBarPanel.Controls.Add(_editIssueButton);
             _actionBarPanel.Controls.Add(_selectElementsButton);
             _actionBarPanel.Controls.Add(_capture3dButton);
             _actionBarPanel.Controls.Add(_photosButton);
             _actionBarPanel.Controls.Add(_attachmentsButton);
             _actionBarPanel.Controls.Add(_copyIdsButton);
             _actionBarPanel.Controls.Add(_historyButton);
+            _actionBarPanel.Controls.Add(_deleteIssueButton);
             _actionBarPanel.Controls.Add(_actionMoreButton);
 
             // Clickable Revit Elements Chip Strip
@@ -887,6 +919,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private void PositionTitlePills(int headerWidth)
         {
             var x = _detailIdLabel.Right + 8;
+            if (SelectedIssue != null && !SelectedIssue.IsPublished)
+            {
+                _detailDraftPill.Visible = x + _detailDraftPill.Width <= headerWidth;
+                _detailDraftPill.Location = new Point(x, 1);
+                x = _detailDraftPill.Right + 6;
+            }
+            else
+            {
+                _detailDraftPill.Visible = false;
+            }
+
             _detailStatusPill.Visible = x + _detailStatusPill.Width <= headerWidth;
             _detailStatusPill.Location = new Point(x, 1);
             x = _detailStatusPill.Right + 6;

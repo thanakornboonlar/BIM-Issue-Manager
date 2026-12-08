@@ -65,56 +65,73 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 var matchesHost = !hasModelFilter
                     || hostNames.Any(name => RevitCoordinateMath.MatchesModelFileName(itemRef.SourceModelFile, name));
                 var matchedStrict = false;
+                var hasUniqueId = !string.IsNullOrWhiteSpace(itemRef.RevitUniqueId);
 
-                if (matchesHost)
+                // Pass A: try exact RevitUniqueId match across eligible documents BEFORE integer ElementId fallback
+                // so a coincidental ElementId in the host document cannot shadow an exact UniqueId in a link.
+                var allowIdPasses = hasUniqueId ? new[] { false, true } : new[] { true };
+                foreach (var allowElementIdFallback in allowIdPasses)
                 {
-                    var hostElem = ResolveElement(hostDoc, itemRef);
-                    if (hostElem != null && IsPhysicalModelElement(hostElem))
+                    if (matchesHost)
                     {
-                        var key = "HOST:" + hostElem.Id.Value;
-                        if (seenKeys.Add(key))
+                        var hostElem = ResolveElement(hostDoc, itemRef, allowElementIdFallback);
+                        if (hostElem != null && IsPhysicalModelElement(hostElem))
                         {
-                            results.Add(new LocatedRevitElement(
-                                hostElem,
-                                hostDoc,
-                                null,
-                                hostElem.get_BoundingBox(null)));
+                            var key = "HOST:" + hostElem.Id.Value;
+                            if (seenKeys.Add(key))
+                            {
+                                results.Add(new LocatedRevitElement(
+                                    hostElem,
+                                    hostDoc,
+                                    null,
+                                    hostElem.get_BoundingBox(null)));
+                            }
+
+                            matchedStrict = true;
+                            break;
+                        }
+                    }
+
+                    foreach (var link in linkInstances)
+                    {
+                        var matchesLink = !hasModelFilter
+                            || RevitCoordinateMath.MatchesModelFileName(itemRef.SourceModelFile, link.Doc.Title)
+                            || RevitCoordinateMath.MatchesModelFileName(itemRef.SourceModelFile, link.Doc.PathName)
+                            || RevitCoordinateMath.MatchesModelFileName(itemRef.SourceModelFile, link.Instance.Name);
+
+                        if (!matchesLink)
+                        {
+                            continue;
                         }
 
-                        matchedStrict = true;
-                        continue;
+                        var linkElem = ResolveElement(link.Doc, itemRef, allowElementIdFallback);
+                        if (linkElem != null && IsPhysicalModelElement(linkElem))
+                        {
+                            var key = "LINK:" + link.Instance.Id.Value + ":" + linkElem.Id.Value;
+                            if (seenKeys.Add(key))
+                            {
+                                var worldBox = TransformBoundingBox(linkElem.get_BoundingBox(null), link.Transform);
+                                results.Add(new LocatedRevitElement(
+                                    linkElem,
+                                    link.Doc,
+                                    link.Instance,
+                                    worldBox));
+                            }
+
+                            matchedStrict = true;
+                            break;
+                        }
+                    }
+
+                    if (matchedStrict)
+                    {
+                        break;
                     }
                 }
 
-                foreach (var link in linkInstances)
+                if (matchedStrict)
                 {
-                    var matchesLink = !hasModelFilter
-                        || RevitCoordinateMath.MatchesModelFileName(itemRef.SourceModelFile, link.Doc.Title)
-                        || RevitCoordinateMath.MatchesModelFileName(itemRef.SourceModelFile, link.Doc.PathName)
-                        || RevitCoordinateMath.MatchesModelFileName(itemRef.SourceModelFile, link.Instance.Name);
-
-                    if (!matchesLink)
-                    {
-                        continue;
-                    }
-
-                    var linkElem = ResolveElement(link.Doc, itemRef);
-                    if (linkElem != null && IsPhysicalModelElement(linkElem))
-                    {
-                        var key = "LINK:" + link.Instance.Id.Value + ":" + linkElem.Id.Value;
-                        if (seenKeys.Add(key))
-                        {
-                            var worldBox = TransformBoundingBox(linkElem.get_BoundingBox(null), link.Transform);
-                            results.Add(new LocatedRevitElement(
-                                linkElem,
-                                link.Doc,
-                                link.Instance,
-                                worldBox));
-                        }
-
-                        matchedStrict = true;
-                        break;
-                    }
+                    continue;
                 }
 
                 // Fallback when NWC filename differs from the Revit host/link filename (e.g. "ITG_T5C_ST_ALL_V26.nwc" vs "02-ST_For Shop Drawing...rvt").
@@ -337,28 +354,35 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             return true;
         }
 
-        private static Element ResolveElement(Document doc, IssueElementRef itemRef)
+        private static Element ResolveElement(Document doc, IssueElementRef itemRef, bool allowElementIdFallback = true)
         {
             if (doc == null || itemRef == null)
             {
                 return null;
             }
 
-            if (itemRef.RevitElementId.HasValue && itemRef.RevitElementId.Value > 0)
+            foreach (var strategy in RevitCoordinateMath.GetElementLookupOrder(itemRef, allowElementIdFallback))
             {
-                var byId = doc.GetElement(new ElementId(itemRef.RevitElementId.Value));
-                if (byId != null)
+                switch (strategy)
                 {
-                    return byId;
-                }
-            }
+                    case ElementLookupStrategy.UniqueId:
+                        var byUid = doc.GetElement(itemRef.RevitUniqueId);
+                        if (byUid != null)
+                        {
+                            return byUid;
+                        }
+                        break;
 
-            if (!string.IsNullOrWhiteSpace(itemRef.RevitUniqueId))
-            {
-                var byUid = doc.GetElement(itemRef.RevitUniqueId);
-                if (byUid != null)
-                {
-                    return byUid;
+                    case ElementLookupStrategy.ElementId:
+                        if (itemRef.RevitElementId.HasValue && itemRef.RevitElementId.Value > 0)
+                        {
+                            var byId = doc.GetElement(new ElementId(itemRef.RevitElementId.Value));
+                            if (byId != null)
+                            {
+                                return byId;
+                            }
+                        }
+                        break;
                 }
             }
 

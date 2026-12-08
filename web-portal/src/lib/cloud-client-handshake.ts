@@ -7,7 +7,7 @@ type HandshakeConfig = Partial<Record<
 >>;
 
 // Synced with BIMIssueManager.AddIn.csproj <Version> and IssueDatabase.CurrentSchemaVersion on every release.
-export const DEFAULT_LATEST_CLIENT_VERSION = "3.11.0.4";
+export const DEFAULT_LATEST_CLIENT_VERSION = "3.11.0.5";
 export const DEFAULT_LATEST_SCHEMA_VERSION = "21";
 
 const unspecifiedVersion: Version = [0, 0, 0, 0];

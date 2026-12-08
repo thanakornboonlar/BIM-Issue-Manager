@@ -14,9 +14,15 @@ namespace BIMIssueManager.AddIn.Revit.Events
         private ExternalEvent _externalEvent;
         private readonly object _initLock = new object();
 
+        public bool IsInitialized => _externalEvent != null;
+
         public void Initialize()
         {
             EnsureExternalEvent();
+            if (_externalEvent != null && !_queue.IsEmpty)
+            {
+                TryRaise();
+            }
         }
 
         public void Enqueue(Action<UIApplication> work)
@@ -28,7 +34,25 @@ namespace BIMIssueManager.AddIn.Revit.Events
 
             EnsureExternalEvent();
             _queue.Enqueue(work);
-            _externalEvent?.Raise();
+            TryRaise();
+        }
+
+        public void Clear()
+        {
+            while (_queue.TryDequeue(out _))
+            {
+            }
+        }
+
+        private void TryRaise()
+        {
+            try
+            {
+                _externalEvent?.Raise();
+            }
+            catch
+            {
+            }
         }
 
         public Task<T> EnqueueAsync<T>(Func<UIApplication, T> work)
@@ -81,7 +105,15 @@ namespace BIMIssueManager.AddIn.Revit.Events
             {
                 if (_externalEvent == null)
                 {
-                    _externalEvent = ExternalEvent.Create(this);
+                    try
+                    {
+                        _externalEvent = ExternalEvent.Create(this);
+                    }
+                    catch
+                    {
+                        // ExternalEvent.Create throws outside a valid Revit API context;
+                        // queued work will be raised once Initialize() succeeds inside API context.
+                    }
                 }
             }
         }

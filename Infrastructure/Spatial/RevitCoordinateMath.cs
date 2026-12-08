@@ -507,9 +507,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             return IssueParticipantRole.None;
         }
 
-        public static bool CanChangeStatusInRevit(IssueParticipantRole role, bool isTeamAdmin = false)
+        public static bool CanChangeStatusInRevit(IssueParticipantRole role, bool isTeamAdmin = false, bool isOwnDraft = false)
         {
-            return isTeamAdmin || role == IssueParticipantRole.Assignee;
+            return isTeamAdmin || role == IssueParticipantRole.Assignee || isOwnDraft;
         }
 
         public static bool CanAttachMediaInRevit(IssueParticipantRole role, bool isTeamAdmin = false)
@@ -517,9 +517,34 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             return isTeamAdmin || role == IssueParticipantRole.Assignee || role == IssueParticipantRole.Watcher;
         }
 
+        public static bool IsIssueDraftCreator(Issue issue, params string[] userIdentityTokens)
+        {
+            if (issue == null || issue.IsPublished)
+            {
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(issue.CreatedBy))
+            {
+                return true;
+            }
+
+            var cleanTokens = CleanIdentityTokens(userIdentityTokens);
+            return cleanTokens.Count > 0 && MatchesAnyToken(issue.CreatedBy, cleanTokens);
+        }
+
         public static bool CanChangeStatusInNavisworks(
             bool isTeamAdmin,
             Issue issue,
+            params string[] userIdentityTokens)
+        {
+            return CanChangeStatusInNavisworks(isTeamAdmin, issue, null, userIdentityTokens);
+        }
+
+        public static bool CanChangeStatusInNavisworks(
+            bool isTeamAdmin,
+            Issue issue,
+            IList<TeamMemberEntry> teamMembers,
             params string[] userIdentityTokens)
         {
             if (issue == null)
@@ -527,12 +552,64 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                 return false;
             }
 
+            if (isTeamAdmin || IsIssueDraftCreator(issue, userIdentityTokens))
+            {
+                return true;
+            }
+
+            return GetUserIssueRole(issue, teamMembers, isTeamAdmin, userIdentityTokens) == IssueParticipantRole.Assignee;
+        }
+
+        public static bool CanEditIssueMetadata(
+            bool isTeamAdmin,
+            Issue issue,
+            params string[] userIdentityTokens)
+        {
+            return CanEditIssueMetadata(isTeamAdmin, issue, null, userIdentityTokens);
+        }
+
+        public static bool CanEditIssueMetadata(
+            bool isTeamAdmin,
+            Issue issue,
+            IList<TeamMemberEntry> teamMembers,
+            params string[] userIdentityTokens)
+        {
+            if (issue == null)
+            {
+                return false;
+            }
+
+            if (isTeamAdmin || IsIssueDraftCreator(issue, userIdentityTokens))
+            {
+                return true;
+            }
+
+            return GetUserIssueRole(issue, teamMembers, isTeamAdmin, userIdentityTokens) == IssueParticipantRole.Assignee;
+        }
+
+        public static bool CanChangeIssueVisibility(
+            bool isTeamAdmin,
+            Issue issue,
+            bool targetPublished,
+            params string[] userIdentityTokens)
+        {
+            if (issue == null)
+            {
+                return false;
+            }
+
+            if (issue.IsPublished == targetPublished)
+            {
+                return true;
+            }
+
             if (isTeamAdmin)
             {
                 return true;
             }
 
-            return GetUserIssueRole(issue, userIdentityTokens) == IssueParticipantRole.Assignee;
+            // Non-admins may only publish their own unpublished Drafts; they cannot unpublish team issues.
+            return !issue.IsPublished && targetPublished && IsIssueDraftCreator(issue, userIdentityTokens);
         }
 
         public static bool CanDeleteIssueInNavisworks(
@@ -545,21 +622,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                 return false;
             }
 
-            if (isTeamAdmin)
-            {
-                return true;
-            }
+            return isTeamAdmin || IsIssueDraftCreator(issue, userIdentityTokens);
+        }
 
-            if (issue.IsPublished)
-            {
-                return false;
-            }
-
-            if (string.IsNullOrWhiteSpace(issue.CreatedBy))
-            {
-                return true;
-            }
-
+        private static List<string> CleanIdentityTokens(string[] userIdentityTokens)
+        {
             var cleanTokens = new List<string>();
             if (userIdentityTokens != null)
             {
@@ -572,7 +639,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                 }
             }
 
-            return cleanTokens.Count > 0 && MatchesAnyToken(issue.CreatedBy, cleanTokens);
+            return cleanTokens;
         }
 
         internal static bool MatchesAnyToken(string field, IList<string> tokens)
@@ -716,6 +783,35 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
 
             return bestId;
         }
+
+        public static IReadOnlyList<ElementLookupStrategy> GetElementLookupOrder(
+            IssueElementRef itemRef,
+            bool allowElementIdFallback = true)
+        {
+            if (itemRef == null)
+            {
+                return Array.Empty<ElementLookupStrategy>();
+            }
+
+            var order = new List<ElementLookupStrategy>(2);
+            if (!string.IsNullOrWhiteSpace(itemRef.RevitUniqueId))
+            {
+                order.Add(ElementLookupStrategy.UniqueId);
+            }
+
+            if (allowElementIdFallback && itemRef.RevitElementId.HasValue && itemRef.RevitElementId.Value > 0)
+            {
+                order.Add(ElementLookupStrategy.ElementId);
+            }
+
+            return order;
+        }
+    }
+
+    public enum ElementLookupStrategy
+    {
+        UniqueId = 0,
+        ElementId = 1
     }
 
     public readonly struct PushpinMarker3D

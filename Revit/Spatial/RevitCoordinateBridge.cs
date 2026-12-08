@@ -1084,16 +1084,45 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 if (alreadyQueued)
                     return;
             }
-            _queue.Enqueue(uiApp =>
+
+            try
+            {
+                _queue.Enqueue(DrainPendingPushpinUpdates);
+            }
+            catch
+            {
+                lock (_pushpinUpdateGate)
+                {
+                    _pendingPushpinUpdate = null;
+                }
+                throw;
+            }
+        }
+
+        private void DrainPendingPushpinUpdates(UIApplication uiApp)
+        {
+            while (true)
             {
                 (string DocumentKey, List<Issue> Issues, Guid? SelectedIssueId) update;
                 lock (_pushpinUpdateGate)
                 {
+                    if (!_pendingPushpinUpdate.HasValue)
+                    {
+                        return;
+                    }
+
                     update = _pendingPushpinUpdate.Value;
                     _pendingPushpinUpdate = null;
                 }
-                ApplyPushpinUpdate(uiApp, update.DocumentKey, update.Issues, update.SelectedIssueId);
-            });
+
+                try
+                {
+                    ApplyPushpinUpdate(uiApp, update.DocumentKey, update.Issues, update.SelectedIssueId);
+                }
+                catch
+                {
+                }
+            }
         }
 
         private void ApplyPushpinUpdate(UIApplication uiApp, string documentKey, List<Issue> issuesCopy, Guid? selectedIssueId)

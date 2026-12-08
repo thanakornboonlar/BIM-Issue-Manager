@@ -78,6 +78,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
         private const string PackageRelationshipNamespace =
             "http://schemas.openxmlformats.org/package/2006/relationships";
         private const string XmlNamespace = "http://www.w3.org/XML/1998/namespace";
+        private const int MaxWorkbookEntries = 2048;
+        internal const long MaxWorkbookXmlPartBytes = 64L * 1024 * 1024;
 
         private static readonly string[] Headers =
         {
@@ -315,6 +317,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 using (var file = File.OpenRead(filePath))
                 using (var archive = new ZipArchive(file, ZipArchiveMode.Read, false))
                 {
+                    if (archive.Entries.Count > MaxWorkbookEntries)
+                    {
+                        throw new InvalidDataException("The Excel workbook exceeds the maximum entry limit.");
+                    }
+
                     var workbookDocument = ReadXmlDocument(
                         GetRequiredEntry(archive, "xl/workbook.xml"));
                     var relationshipsDocument = ReadXmlDocument(
@@ -962,13 +969,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             return text.ToString();
         }
 
-        private static XmlDocument ReadXmlDocument(ZipArchiveEntry entry)
+        internal static XmlDocument ReadXmlDocument(ZipArchiveEntry entry, long maxBytes = MaxWorkbookXmlPartBytes)
         {
-            using (var stream = entry.Open())
-            using (var reader = XmlReader.Create(stream, new XmlReaderSettings
+            if (entry == null)
+            {
+                throw new ArgumentNullException(nameof(entry));
+            }
+
+            if (entry.Length > maxBytes)
+            {
+                throw new InvalidDataException("A worksheet XML part exceeds the maximum allowed size limit.");
+            }
+
+            using (var rawStream = entry.Open())
+            using (var boundedStream = new BoundedReadStream(rawStream, maxBytes))
+            using (var reader = XmlReader.Create(boundedStream, new XmlReaderSettings
             {
                 DtdProcessing = DtdProcessing.Prohibit,
-                XmlResolver = null
+                XmlResolver = null,
+                MaxCharactersInDocument = maxBytes,
+                MaxCharactersFromEntities = 1024L * 1024
             }))
             {
                 var document = new XmlDocument
@@ -977,6 +997,49 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 };
                 document.Load(reader);
                 return document;
+            }
+        }
+
+        private sealed class BoundedReadStream : Stream
+        {
+            private readonly Stream _inner;
+            private readonly long _maxBytes;
+            private long _bytesRead;
+
+            internal BoundedReadStream(Stream inner, long maxBytes)
+            {
+                _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+                _maxBytes = maxBytes;
+            }
+
+            public override bool CanRead => _inner.CanRead;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position
+            {
+                get => _bytesRead;
+                set => throw new NotSupportedException();
+            }
+
+            public override void Flush() => _inner.Flush();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                var read = _inner.Read(buffer, offset, count);
+                if (read > 0)
+                {
+                    _bytesRead += read;
+                    if (_bytesRead > _maxBytes)
+                    {
+                        throw new InvalidDataException("A worksheet XML part exceeds the maximum allowed decompressed size limit.");
+                    }
+                }
+
+                return read;
             }
         }
 
@@ -1620,7 +1683,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 writer.WriteStartElement("is");
                 writer.WriteStartElement("t");
                 writer.WriteAttributeString("xml", "space", XmlNamespace, "preserve");
-                writer.WriteString(values[column] ?? string.Empty);
+                writer.WriteString(Sync.IssueSyncService.CleanXml(values[column] ?? string.Empty));
                 writer.WriteEndElement();
                 writer.WriteEndElement();
                 writer.WriteEndElement();

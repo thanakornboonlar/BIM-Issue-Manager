@@ -326,17 +326,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 }
 
                 // 2. Push local delta (or full initial sync) if writable and needed
-                var isPullOnly = _binding.IsReadOnlyPullOnly;
-                if (!isPullOnly
-                    && DesktopAuthService.TryGetActiveSessionForPortal(_binding.ApiBaseUrl, out var activeSession)
-                    && activeSession != null)
-                {
-                    var sessionRole = activeSession.GetProjectRole(_binding.ProjectId);
-                    if (string.Equals(sessionRole, "Watcher", StringComparison.OrdinalIgnoreCase))
-                    {
-                        isPullOnly = true;
-                    }
-                }
+                var isPullOnly = SyncTransportPolicy.IsCloudBindingPullOnly(_binding);
 
                 if (isPullOnly)
                 {

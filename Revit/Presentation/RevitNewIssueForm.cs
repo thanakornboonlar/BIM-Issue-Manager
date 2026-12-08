@@ -19,8 +19,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
     internal sealed class RevitNewIssueForm : Form
     {
         private readonly HostNewIssueContext _context;
+        private readonly Issue _editingIssue;
+        private readonly bool _canChangeVisibility = true;
         private readonly string _teamSyncFolder;
         private readonly IList<string> _knownAssignees;
+        private ToolTip _toolTip;
 
         private TextBox _titleBox;
         private TextBox _descriptionBox;
@@ -67,6 +70,27 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             LoadSnapshotPreview();
         }
 
+        public RevitNewIssueForm(
+            Issue existingIssue,
+            string teamSyncFolder,
+            IList<string> knownAssignees = null,
+            bool canChangeVisibility = true)
+        {
+            _editingIssue = existingIssue ?? throw new ArgumentNullException(nameof(existingIssue));
+            _canChangeVisibility = canChangeVisibility;
+            _teamSyncFolder = teamSyncFolder;
+            _knownAssignees = knownAssignees ?? Array.Empty<string>();
+
+            Text = Loc.Get("Editor.TitleEdit");
+            StartPosition = FormStartPosition.CenterParent;
+            MinimumSize = new Size(560, 480);
+            Size = new Size(640, 540);
+            UiTheme.ApplyForm(this);
+
+            BuildLayout();
+            PopulateForEdit(existingIssue);
+        }
+
         private void BuildLayout()
         {
             var root = new TableLayoutPanel
@@ -101,7 +125,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             };
             var titleLbl = new Label
             {
-                Text = Loc.Get("RevitNew.WindowTitle"),
+                Text = _editingIssue != null
+                    ? (string.IsNullOrWhiteSpace(_editingIssue.DisplayId) ? Loc.Get("Editor.TitleEdit") : $"{_editingIssue.DisplayId} — {Loc.Get("Editor.TitleEdit")}")
+                    : Loc.Get("RevitNew.WindowTitle"),
                 Font = UiTheme.HeadingFont,
                 ForeColor = UiTheme.Ink,
                 AutoSize = true,
@@ -109,7 +135,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 UseMnemonic = false
             };
             var autoPill = new PillLabel { Margin = new Padding(0, 4, 0, 0) };
-            autoPill.SetPill(Loc.Get("RevitNew.AutoCaptured"), UiTheme.Info, UiTheme.InfoSoft);
+            if (_editingIssue != null)
+            {
+                autoPill.SetPill(
+                    _editingIssue.IsPublished ? Loc.Get("Batch.Published") : Loc.Get("Card.DraftBadge"),
+                    _editingIssue.IsPublished ? UiTheme.Success : UiTheme.Warn,
+                    _editingIssue.IsPublished ? UiTheme.SuccessSoft : UiTheme.WarnSoft);
+            }
+            else
+            {
+                autoPill.SetPill(Loc.Get("RevitNew.AutoCaptured"), UiTheme.Info, UiTheme.InfoSoft);
+            }
             headerTop.Controls.Add(titleLbl);
             headerTop.Controls.Add(autoPill);
 
@@ -128,23 +164,31 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             header.Controls.Add(headerTop);
 
             // Body
+            var isCreateMode = _editingIssue == null;
             var body = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                ColumnCount = 2,
+                ColumnCount = isCreateMode ? 2 : 1,
                 RowCount = 1,
                 Padding = new Padding(12),
                 BackColor = UiTheme.Canvas
             };
-            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58f));
-            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42f));
+            if (isCreateMode)
+            {
+                body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58f));
+                body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42f));
+            }
+            else
+            {
+                body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            }
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             // Left Form Fields Card
             var leftCard = new DashboardCardPanel
             {
                 Dock = DockStyle.Fill,
-                Margin = new Padding(0, 0, 10, 0),
+                Margin = isCreateMode ? new Padding(0, 0, 10, 0) : new Padding(0),
                 Padding = new Padding(14)
             };
             var formGrid = new TableLayoutPanel
@@ -231,7 +275,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _levelBox = new TextBox
             {
                 Dock = DockStyle.Top,
-                Text = _context.SuggestedLevel ?? string.Empty,
+                Text = _context?.SuggestedLevel ?? string.Empty,
                 Margin = new Padding(0, 2, 8, 8)
             };
             UiTheme.StyleInput(_levelBox);
@@ -282,13 +326,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _draftCheck = new CheckBox
             {
                 Text = Loc.Get("RevitNew.DraftCheck"),
-                Checked = !isTeamAdmin,
+                Checked = _editingIssue != null ? !_editingIssue.IsPublished : !isTeamAdmin,
+                Enabled = _editingIssue == null || _canChangeVisibility,
                 AutoSize = true,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink,
                 Margin = new Padding(0, 0, 0, 8),
                 UseMnemonic = false
             };
+            _toolTip = new ToolTip();
+            UiTheme.ConfigureRichToolTip(_toolTip);
+            _toolTip.SetToolTip(_draftCheck, Loc.Get("Tip.Revit.DraftCheck"));
             formGrid.Controls.Add(_draftCheck, 0, 8);
             formGrid.SetColumnSpan(_draftCheck, 2);
 
@@ -341,7 +389,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             snapLayout.Controls.Add(snapHeader, 0, 0);
             snapLayout.Controls.Add(_snapshotBox, 0, 1);
-            if (string.IsNullOrWhiteSpace(_context.SnapshotPngPath) || !File.Exists(_context.SnapshotPngPath))
+            if (_context == null || string.IsNullOrWhiteSpace(_context.SnapshotPngPath) || !File.Exists(_context.SnapshotPngPath))
             {
                 var emptySnap = new Label
                 {
@@ -361,7 +409,14 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             rightCard.Controls.Add(snapLayout);
 
             body.Controls.Add(leftCard, 0, 0);
-            body.Controls.Add(rightCard, 1, 0);
+            if (isCreateMode)
+            {
+                body.Controls.Add(rightCard, 1, 0);
+            }
+            else
+            {
+                rightCard.Dispose();
+            }
 
             // Footer
             var footer = new Panel
@@ -410,9 +465,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             _createButton = new Button
             {
-                Text = "✓ " + Loc.Get("RevitNew.CreateButton"),
+                Text = _editingIssue != null ? Loc.Get("Common.Save") : ("✓ " + Loc.Get("RevitNew.CreateButton")),
                 AutoSize = true,
-                MinimumSize = new Size(145, 30),
+                MinimumSize = new Size(115, 30),
                 UseMnemonic = false
             };
             UiTheme.StylePrimaryButton(_createButton);
@@ -446,6 +501,27 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private string BuildContextSummaryText()
         {
+            if (_editingIssue != null)
+            {
+                var editParts = new List<string>();
+                if (_editingIssue.ElementRefs != null && _editingIssue.ElementRefs.Count > 0)
+                {
+                    editParts.Add("Elements: " + SpatialMetadataSerializer.FormatCopyableElementIds(_editingIssue.ElementRefs));
+                }
+
+                if (_editingIssue.PinMetersX.HasValue && _editingIssue.PinMetersY.HasValue && _editingIssue.PinMetersZ.HasValue)
+                {
+                    editParts.Add($"3D Pin ({_editingIssue.CoordinateMode}): ({_editingIssue.PinMetersX.Value:0.00}, {_editingIssue.PinMetersY.Value:0.00}, {_editingIssue.PinMetersZ.Value:0.00} m)");
+                }
+
+                return editParts.Count > 0 ? string.Join("  ·  ", editParts) : Loc.Get("Revit.SyncNowButton");
+            }
+
+            if (_context == null)
+            {
+                return string.Empty;
+            }
+
             var parts = new List<string>();
             if (_context.ElementRefs != null && _context.ElementRefs.Count > 0)
             {
@@ -487,9 +563,27 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 _teamSyncFolder);
         }
 
+        private void PopulateForEdit(Issue existingIssue)
+        {
+            if (existingIssue == null)
+            {
+                return;
+            }
+
+            _titleBox.Text = existingIssue.Title ?? string.Empty;
+            _assigneeBox.Text = existingIssue.Assignee ?? string.Empty;
+            _priorityCombo.SelectedItem = existingIssue.Priority;
+            _levelBox.Text = existingIssue.Level ?? string.Empty;
+            _locationBox.Text = existingIssue.Location ?? string.Empty;
+            _watchersBox.Text = existingIssue.WatchersDisplay ?? string.Empty;
+            _descriptionBox.Text = existingIssue.Description ?? string.Empty;
+            _draftCheck.Checked = !existingIssue.IsPublished;
+            _draftCheck.Enabled = _canChangeVisibility;
+        }
+
         private void LoadSnapshotPreview()
         {
-            if (string.IsNullOrWhiteSpace(_context.SnapshotPngPath) || !File.Exists(_context.SnapshotPngPath))
+            if (_context == null || string.IsNullOrWhiteSpace(_context.SnapshotPngPath) || !File.Exists(_context.SnapshotPngPath))
             {
                 return;
             }
@@ -537,6 +631,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         {
             if (disposing)
             {
+                try { _toolTip?.Dispose(); } catch { }
+                _toolTip = null;
                 try { _assigneeMenu?.Dispose(); } catch { }
                 try { _watchersMenu?.Dispose(); } catch { }
                 try { _snapshotPreviewImage?.Dispose(); } catch { }

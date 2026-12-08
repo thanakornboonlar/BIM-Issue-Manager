@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.11.0.4`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.11.0.5`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.11.0.5** | **Wave 4 Desktop Navisworks/Revit Parity, Security & Installer Isolation**: ล็อกสิทธิ์ RBAC ครบทั้ง Metadata/Grid/Priority/Batch + โหมด Viewer Pull-Only ทั้ง Navisworks/Revit, ซิงก์ `ActiveCoordinateMode` & เพิ่มป้าย Draft/Publish/Edit/Delete พร้อม Lifecycle/Pushpin Queue ฝั่ง Revit, กัน ZIP Bomb ใน `.bimsync`/`.xlsx` + ล้าง XML Control Chars, กัน Batch Import `DoEvents` Re-entrancy + Retry `.operation` Lock, จัดลำดับ `RevitUniqueId` ก่อน `ElementId` และใส่ `--no-revit` ใน Navisworks UninstallString | v21 | `BIMIssueManager-Setup-3.11.0.5.exe` |
 | **v3.11.0.4** | **Wave 3 Web Frontend, 3D Engine Memory/Context & Draft Isolation**: แก้ Pending Edit Eviction กัน Clock Skew + อัปเดต `canonicalDisplayIds`, ปกป้อง Shared 3D Materials & คืน VRAM ครบชุด + กู้คืน WebGL Context Loss + O(1) IFC Streaming, แก้ Stale Closure, แยกสิทธิ์ Draft (`isPublished = false`) ครบ API/UI/Report/Notification, รวม Queue Metadata ครบทุกฟิลด์ และจัดการ `closedBy`/`closedAtUtc` เมื่อเปลี่ยนหรือ Merge สถานะ | v21 | `BIMIssueManager-Setup-3.11.0.4.exe` |
 | **v3.11.0.3** | **Wave 2 Sync Integrity, Security & Anti-Freeze**: บังคับ Staging/Receipt/Archive-Only R2 + ห้ามเขียนทับ `packageId`, กัน ZIP Bomb & ขนาดไฟล์ 64 MB, กัน Timeline ID case mismatch/tamper + Fail-Closed Auth/RBAC, คืน R1 Presence ให้ `DueDate`/`IssueType`, เข้ารหัส Token ด้วย DPAPI + บังคับ HTTPS, นับลำดับการแก้ไขระหว่าง Push, ย้อน Watermark ใน Quarantine Retry และยกเลิก HTTP ทันทีใน `Dispose()` + กันซิงก์ข้ามเอกสารใน Revit | v21 | `BIMIssueManager-Setup-3.11.0.3.exe` |
 | **v3.11.0.2** | **Security & RLS Hardening, R7 RBAC Fix, Revit Runtime Guard & Web Portal Edit/Preset Parity**: ปิดช่องโหว่ Supabase RLS (`016_rls_and_suspend_hardening.sql`) + Global Suspend Revocation, แก้ R7 Identity/DisplayName Spoofing บนเว็บ, ตรวจ `verificationUrl` ใน `DesktopSignInForm`, เพิ่ม Dynamic Runtime Path + Installer .NET 8/.NET 10 Guard ให้ Revit, และเพิ่ม Web Edit Issue Modal, 3D Pushpin Settings, Free Orbit และ `PresetComboBox` Type/Subtype | v21 | `BIMIssueManager-Setup-3.11.0.2.exe` |
@@ -61,6 +62,20 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.11.0.5** (2026-12-08) — Wave 4 Desktop Navisworks/Revit Parity, Security & Installer Packaging
+
+**English**
+
+- **Navisworks RBAC Parity & Cloud Viewer Pull-Only Guard (`RevitCoordinateMath.cs`, `SyncTransportPolicy.cs`, `IssueManagerControl.cs`, `IssueEditorForm.cs`, `BatchEditForm.cs`)**: Added shared `CanEditIssueMetadata`, `CanChangeIssueVisibility`, `IsIssueDraftCreator`, team-directory-aware `CanChangeStatusInNavisworks`, and `SyncTransportPolicy.IsCloudBindingPullOnly`; blocked Watcher self-escalation via inline grid `Assignee`/metadata edits, Priority pills, context menus, single/batch edits, and unauthorized Draft publishing; and enforced read-only Pull-Only guards when bound as Cloud `Watcher` across both Navisworks and Revit.
+- **Revit Cloud Coordinates, Full Draft Lifecycle & Event/Pushpin Hardening (`RevitIssueManagerControl.cs`, `RevitNewIssueForm.cs`, `BIMIssueManagerRevitApp.cs`, `RevitAsyncCommandQueue.cs`, `RevitCoordinateBridge.cs`, `RevitElementLocator.cs`)**: Synchronized `_bridge.ActiveCoordinateMode` from Cloud bindings on connect/pull/disconnect; added Draft pill, `Publish`, `Edit...` (`RevitNewIssueForm` edit mode), `Delete`, and card context menu with bilingual `UiTheme` Rich Hover Tooltips; switched document detach to succeeded `DocumentClosed` plus handled `DocumentSaved`/`DocumentSavedAs`; protected `ExternalEvent.Create` / `_pendingPushpinUpdate` queue draining against off-context exceptions; and prioritized `RevitUniqueId` across host and linked Revit documents before integer `ElementId` fallback.
+- **Archive Bounds, Excel Sanitization, Batch Import Safety, DB Lock Retry & Separate Uninstall (`IssueSyncService.cs`, `IssueExcelService.cs`, `BatchClashImportForm.cs`, `BatchViewpointImportForm.cs`, `IssueDatabase.cs`, `BIMIssueManagerSetup.cs`)**: Bounded `.bimsync` and `.xlsx` decompressed stream sizes (`InvalidDataException` on spoofed/oversized streams with partial-file cleanup); sanitized XML 1.0 control characters during Excel export; replaced unsafe `Application.DoEvents()` loops with close-locked control refreshes during batch clash/viewpoint import; added bounded retry to `IssueDatabase.OpenOperationLockWithRetry`; and added `--no-revit` + `--install-path` to the Navisworks ARP `UninstallString`.
+
+**ภาษาไทย**
+
+- **ล็อกสิทธิ์ RBAC ฝั่ง Navisworks & บังคับโหมด Cloud Viewer Pull-Only (`RevitCoordinateMath.cs`, `SyncTransportPolicy.cs`, `IssueManagerControl.cs`, `IssueEditorForm.cs`, `BatchEditForm.cs`)**: เพิ่มตัวตรวจกลาง `CanEditIssueMetadata`, `CanChangeIssueVisibility`, `IsIssueDraftCreator` และ `SyncTransportPolicy.IsCloudBindingPullOnly`; ป้องกันสมาชิก `Watcher` แก้ `Assignee` เพื่อเพิ่มสิทธิ์ตัวเองทั้งในตาราง Grid, ปุ่ม Priority, เมนูคลิกขวา, `IssueEditorForm`, `BatchEditForm` และการกด Publish Draft ของคนอื่น พร้อมล็อกการแก้ไขทั้งหมดเมื่อเชื่อมต่อ Cloud ด้วยบทบาท `Watcher` (Pull-Only) ทั้ง Navisworks และ Revit
+- **ซิงก์พิกัด Revit Cloud, จัดการ Draft ครบวงจร & เสริมเสถียรภาพ Event/Pushpin (`RevitIssueManagerControl.cs`, `RevitNewIssueForm.cs`, `BIMIssueManagerRevitApp.cs`, `RevitAsyncCommandQueue.cs`, `RevitCoordinateBridge.cs`, `RevitElementLocator.cs`)**: อัปเดต `_bridge.ActiveCoordinateMode` ตามอาคาร Cloud Sync อัตโนมัติ; เพิ่มป้าย `Draft`, ปุ่ม `Publish`, `Edit...` (`RevitNewIssueForm` โหมดแก้ไข), `Delete` และเมนูคลิกขวาการ์ดพร้อม Hover Tooltip EN/TH ครบชุด; ย้ายการถอดฐานข้อมูลจาก `DocumentClosing` ไป `DocumentClosed` และรองรับ `DocumentSaved`/`DocumentSavedAs`; ป้องกัน `ExternalEvent` / `_pendingPushpinUpdate` ค้างเมื่ออยู่นอก API Context; และค้นหาด้วย `RevitUniqueId` ทั้ง Host/Link ก่อนตกกลับไปใช้เลข `ElementId`
+- **กัน ZIP Bomb, ล้าง Control Char ใน Excel, กัน Batch Import ค้าง & แยก Uninstall (`IssueSyncService.cs`, `IssueExcelService.cs`, `BatchClashImportForm.cs`, `BatchViewpointImportForm.cs`, `IssueDatabase.cs`, `BIMIssueManagerSetup.cs`)**: จำกัดขนาดข้อมูลจริงขณะแตกไฟล์ `.bimsync` และ `.xlsx` พร้อมลบไฟล์ไม่สมบูรณ์ทิ้ง; กรองอักขระควบคุม XML 1.0 ในเซลล์ Excel ตอน Export; ยกเลิก `Application.DoEvents()` และล็อกปิดหน้าต่างระหว่าง Batch Import; เพิ่ม Retry เมื่อไฟล์ `.operation` ของ SQLite ถูกล็อกชั่วคราว; และใส่ธง `--no-revit` + `--install-path` ให้ UninstallString ของ Navisworks เพื่อไม่ให้ลบ Revit Add-in ไปด้วย
 
 ### **v3.11.0.4** (2026-12-08) — Wave 3 Web Frontend, 3D Engine Memory/Context & Draft Isolation
 

@@ -1159,7 +1159,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void SetDocumentControlsEnabled(bool enabled)
         {
-            var canWrite = !enabled || (_database != null && !_database.IsReadOnly);
+            var canWrite = !enabled || IsDatabaseWritableForUser();
 
             // Core toolbar buttons remain enabled unless database is Read-Only locked.
             if (_newButton != null) _newButton.Enabled = canWrite;
@@ -2051,25 +2051,28 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
-                var canMutate = _database != null && !_database.IsReadOnly;
+                var canMutate = IsDatabaseWritableForUser();
                 var isTeamAdmin = IsCurrentUserTeamAdmin();
                 var userTokens = GetCurrentUserIdentityTokens();
-                var canChangeStatus = canMutate && RevitCoordinateMath.CanChangeStatusInNavisworks(isTeamAdmin, currentIssue, userTokens);
+                var teamMembers = LoadKnownTeamDirectoryMembersSafe();
+                var canChangeStatus = canMutate && RevitCoordinateMath.CanChangeStatusInNavisworks(isTeamAdmin, currentIssue, teamMembers, userTokens);
+                var canEditMeta = canMutate && RevitCoordinateMath.CanEditIssueMetadata(isTeamAdmin, currentIssue, teamMembers, userTokens);
+                var canPublishDraft = canMutate && !currentIssue.IsPublished && RevitCoordinateMath.CanChangeIssueVisibility(isTeamAdmin, currentIssue, true, userTokens);
                 var canDeleteIssue = canMutate && RevitCoordinateMath.CanDeleteIssueInNavisworks(isTeamAdmin, currentIssue, userTokens);
-                editItem.Enabled = canMutate;
+                editItem.Enabled = canEditMeta || canChangeStatus || canPublishDraft;
                 historyItem.Enabled = _database != null;
                 imagesItem.Enabled = _database != null && _imageService != null;
                 presentFromHereItem.Enabled = _database != null && _bindingSource.Count > 0;
-                saveViewpointItem.Enabled = canMutate;
+                saveViewpointItem.Enabled = canEditMeta;
                 deleteItem.Enabled = canDeleteIssue;
                 publishItem.Visible = !currentIssue.IsPublished;
-                publishItem.Enabled = canMutate && !currentIssue.IsPublished;
+                publishItem.Enabled = canPublishDraft;
                 goToViewpointItem.Enabled = IssueViewpointNavigation.CanNavigateToIssueViewpoint(currentIssue);
                 locateInClashItem.Enabled = ClashHighlightService.CanHighlightIssue(currentIssue);
                 relinkItem.Visible = currentIssue.SourceType == IssueSourceType.Clash;
-                relinkItem.Enabled = canMutate;
+                relinkItem.Enabled = canEditMeta;
                 setStatusItem.Enabled = canChangeStatus;
-                setPriorityItem.Enabled = canMutate;
+                setPriorityItem.Enabled = canEditMeta;
                 foreach (ToolStripItem item in setStatusItem.DropDownItems)
                 {
                     var menuItem = item as ToolStripMenuItem;
@@ -2576,8 +2579,21 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void QuickPublishIssue(Issue issue)
         {
-            if (issue == null || _database == null || issue.IsPublished)
+            if (issue == null || _database == null || issue.IsPublished || !EnsureDatabaseWritable())
             {
+                return;
+            }
+
+            if (!CanCurrentUserPublishDraft(issue))
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text(
+                        "Only Team Admins or the creator of this Draft issue can publish it.",
+                        "เฉพาะ Team Admin หรือผู้สร้างฉบับร่าง (Draft) นี้เท่านั้นที่สามารถเผยแพร่ได้"),
+                    Loc.Get("Action.Publish"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
                 return;
             }
 
@@ -3610,22 +3626,59 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void IssuesGrid_CellBeginEdit(object sender, DataGridViewCellCancelEventArgs e)
         {
-            if (e.RowIndex < 0
-                || e.ColumnIndex < 0
-                || _issuesGrid.Columns[e.ColumnIndex].Name != "Status")
+            if (e.RowIndex < 0 || e.ColumnIndex < 0)
             {
                 return;
             }
 
+            var columnName = _issuesGrid.Columns[e.ColumnIndex].Name;
+            if (columnName != "Status"
+                && columnName != "Priority"
+                && columnName != "Assignee"
+                && columnName != "Due date"
+                && columnName != "Level"
+                && columnName != "Location")
+            {
+                return;
+            }
+
+            if (!IsDatabaseWritableForUser())
+            {
+                e.Cancel = true;
+                if (_statusInfoLabel != null)
+                {
+                    _statusInfoLabel.Text = IsCloudPullOnlyViewer()
+                        ? Loc.Get("CloudPicker.ViewerBannerTitle")
+                        : Loc.Format("Storage.ReadOnlyBlocked", _database?.ReadOnlyReason ?? string.Empty);
+                }
+                return;
+            }
+
             var issue = _issuesGrid.Rows[e.RowIndex].DataBoundItem as Issue;
-            if (!CanCurrentUserChangeIssueStatus(issue))
+            if (columnName == "Status")
+            {
+                if (!CanCurrentUserChangeIssueStatus(issue))
+                {
+                    e.Cancel = true;
+                    if (_statusInfoLabel != null)
+                    {
+                        _statusInfoLabel.Text = Loc.Text(
+                            "Status locked: only Team Admins, the assigned Assignee, or the Draft creator can change Status.",
+                            "ล็อกการเปลี่ยนสถานะ: เฉพาะ Team Admin, ผู้รับผิดชอบ (Assignee) หรือผู้สร้าง Draft เท่านั้นที่แก้ได้");
+                    }
+                }
+
+                return;
+            }
+
+            if (!CanCurrentUserEditIssueMetadata(issue))
             {
                 e.Cancel = true;
                 if (_statusInfoLabel != null)
                 {
                     _statusInfoLabel.Text = Loc.Text(
-                        "Status locked: only Team Admins or the assigned Assignee can change Status.",
-                        "ล็อกการเปลี่ยนสถานะ: เฉพาะ Team Admin หรือผู้รับผิดชอบ (Assignee) เท่านั้นที่แก้ได้");
+                        "Editing locked: only Team Admins, the assigned Assignee, or the Draft creator can edit issue fields.",
+                        "ล็อกการแก้ไข: เฉพาะ Team Admin, ผู้รับผิดชอบ (Assignee) หรือผู้สร้าง Draft เท่านั้นที่แก้ข้อมูลได้");
                 }
             }
         }
@@ -3662,6 +3715,25 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            void RevertRowCells()
+            {
+                row.Cells["Status"].Value = issue.Status;
+                row.Cells["Priority"].Value = issue.Priority;
+                row.Cells["Assignee"].Value = _availableAssignees.FirstOrDefault(name =>
+                    string.Equals(name, issue.Assignee, StringComparison.OrdinalIgnoreCase)) ?? string.Empty;
+                row.Cells["Due date"].Value = issue.DueDate.HasValue
+                    ? (object)issue.DueDate.Value.Date
+                    : null;
+                row.Cells["Level"].Value = issue.Level;
+                row.Cells["Location"].Value = issue.Location;
+            }
+
+            if (!IsDatabaseWritableForUser())
+            {
+                RevertRowCells();
+                return;
+            }
+
             var status = (IssueStatus)statusValue;
             if (issue.Status != status && !CanCurrentUserChangeIssueStatus(issue))
             {
@@ -3674,12 +3746,17 @@ namespace BIMIssueManager.AddIn.Presentation
             var dueDate = dueDateValue is DateTime
                 ? (DateTime?)((DateTime)dueDateValue).Date
                 : null;
-            if (issue.Status == status
-                && issue.Priority == priority
-                && string.Equals(issue.Assignee, assigneeValue, StringComparison.Ordinal)
-                && issue.DueDate == dueDate
-                && string.Equals(issue.Level, levelValue, StringComparison.Ordinal)
-                && string.Equals(issue.Location, locationValue, StringComparison.Ordinal))
+            var metadataChanged = issue.Priority != priority
+                || !string.Equals(issue.Assignee, assigneeValue, StringComparison.Ordinal)
+                || issue.DueDate != dueDate
+                || !string.Equals(issue.Level, levelValue, StringComparison.Ordinal)
+                || !string.Equals(issue.Location, locationValue, StringComparison.Ordinal);
+            if (metadataChanged && !CanCurrentUserEditIssueMetadata(issue))
+            {
+                RevertRowCells();
+                return;
+            }
+            if (issue.Status == status && !metadataChanged)
             {
                 return;
             }
@@ -3903,8 +3980,21 @@ namespace BIMIssueManager.AddIn.Presentation
                 MessageBox.Show(
                     this,
                     Loc.Text(
-                        "Only Team Admins or the assigned Assignee can change this issue's Status.",
-                        "เฉพาะ Team Admin หรือผู้รับผิดชอบ (Assignee) ของประเด็นนี้เท่านั้นที่สามารถเปลี่ยนสถานะได้"),
+                        "Only Team Admins, the assigned Assignee, or the Draft creator can change this issue's Status.",
+                        "เฉพาะ Team Admin, ผู้รับผิดชอบ (Assignee) หรือผู้สร้าง Draft นี้เท่านั้นที่สามารถเปลี่ยนสถานะได้"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            if (!isStatusPill && !CanCurrentUserEditIssueMetadata(issue))
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text(
+                        "Only Team Admins, the assigned Assignee, or the Draft creator can change this issue's Priority.",
+                        "เฉพาะ Team Admin, ผู้รับผิดชอบ (Assignee) หรือผู้สร้าง Draft นี้เท่านั้นที่สามารถเปลี่ยนความสำคัญได้"),
                     Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
@@ -3972,8 +4062,21 @@ namespace BIMIssueManager.AddIn.Presentation
                 MessageBox.Show(
                     this,
                     Loc.Text(
-                        "Only Team Admins or the assigned Assignee can change this issue's Status.",
-                        "เฉพาะ Team Admin หรือผู้รับผิดชอบ (Assignee) ของประเด็นนี้เท่านั้นที่สามารถเปลี่ยนสถานะได้"),
+                        "Only Team Admins, the assigned Assignee, or the Draft creator can change this issue's Status.",
+                        "เฉพาะ Team Admin, ผู้รับผิดชอบ (Assignee) หรือผู้สร้าง Draft นี้เท่านั้นที่สามารถเปลี่ยนสถานะได้"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (newPriority.HasValue && newPriority.Value != issue.Priority && !CanCurrentUserEditIssueMetadata(issue))
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text(
+                        "Only Team Admins, the assigned Assignee, or the Draft creator can change this issue's Priority.",
+                        "เฉพาะ Team Admin, ผู้รับผิดชอบ (Assignee) หรือผู้สร้าง Draft นี้เท่านั้นที่สามารถเปลี่ยนความสำคัญได้"),
                     Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
@@ -4149,7 +4252,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 getIssues: () => (_bindingSource?.DataSource as IEnumerable<Issue>)?.ToList() ?? SortIssues(GetFilteredIssues()).ToList(),
                 navigateAndIsolate: NavigatePresenterToIssue,
                 isolateOnlyAction: IsolatePresenterIssue,
-                canChangeStatus: issue => issue != null && _database != null && !_database.IsReadOnly && CanCurrentUserChangeIssueStatus(issue),
+                canChangeStatus: issue => issue != null && IsDatabaseWritableForUser() && CanCurrentUserChangeIssueStatus(issue),
                 tryUpdateStatus: (issue, status) =>
                 {
                     if (issue == null || _database == null || !EnsureDatabaseWritable() || !CanCurrentUserChangeIssueStatus(issue))
@@ -4180,7 +4283,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 },
                 getImageCount: issue => (issue == null || _imageService == null) ? 0 : _imageService.GetIssueImages(issue.Id).Count,
                 openImagesOrCompare: OpenPresenterCompareOrImages,
-                isReadOnly: () => _database == null || _database.IsReadOnly,
+                isReadOnly: () => !IsDatabaseWritableForUser(),
                 startIssueId: startIssueId);
 
             _presenterForm.FormClosed += (s, args) => { _presenterForm = null; };
@@ -6233,13 +6336,18 @@ namespace BIMIssueManager.AddIn.Presentation
                 _batchCountBadge.Text = Loc.Format("Batch.SelectedCount", _checkedIssueIds.Count);
             }
 
-            var canWrite = _database != null && !_database.IsReadOnly;
+            var canWrite = IsDatabaseWritableForUser();
             var checkedIssues = _checkedIssueIds.Count > 0 ? GetCheckedIssues() : new List<Issue>();
             var isTeamAdmin = checkedIssues.Count > 0 && IsCurrentUserTeamAdmin();
             var userTokens = checkedIssues.Count > 0 ? GetCurrentUserIdentityTokens() : Array.Empty<string>();
+            var teamMembers = checkedIssues.Count > 0 ? LoadKnownTeamDirectoryMembersSafe() : null;
             if (_batchEditButton != null)
             {
-                _batchEditButton.Enabled = canWrite;
+                _batchEditButton.Enabled = canWrite
+                    && checkedIssues.Any(issue =>
+                        RevitCoordinateMath.CanEditIssueMetadata(isTeamAdmin, issue, teamMembers, userTokens)
+                        || RevitCoordinateMath.CanChangeStatusInNavisworks(isTeamAdmin, issue, teamMembers, userTokens)
+                        || RevitCoordinateMath.CanChangeIssueVisibility(isTeamAdmin, issue, !issue.IsPublished, userTokens));
             }
 
             if (_batchDeleteButton != null)
@@ -6250,8 +6358,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (_batchPublishButton != null)
             {
-                var hasDrafts = checkedIssues.Any(issue => !issue.IsPublished);
-                _batchPublishButton.Enabled = canWrite && hasDrafts;
+                var hasPublishableDrafts = checkedIssues.Any(issue =>
+                    !issue.IsPublished && RevitCoordinateMath.CanChangeIssueVisibility(isTeamAdmin, issue, true, userTokens));
+                _batchPublishButton.Enabled = canWrite && hasPublishableDrafts;
             }
 
             UpdateBatchOverflowLayout(GetCurrentResponsiveWidth());
@@ -6287,11 +6396,14 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var isTeamAdmin = IsCurrentUserTeamAdmin();
             var userTokens = GetCurrentUserIdentityTokens();
+            var teamMembers = LoadKnownTeamDirectoryMembersSafe();
             using (var dialog = new BatchEditForm(
                 targets,
                 GetKnownTeamMembers(),
-                issue => RevitCoordinateMath.CanChangeStatusInNavisworks(isTeamAdmin, issue, userTokens),
-                TeamDirectoryScope))
+                issue => RevitCoordinateMath.CanChangeStatusInNavisworks(isTeamAdmin, issue, teamMembers, userTokens),
+                TeamDirectoryScope,
+                issue => RevitCoordinateMath.CanEditIssueMetadata(isTeamAdmin, issue, teamMembers, userTokens),
+                (issue, targetPublished) => RevitCoordinateMath.CanChangeIssueVisibility(isTeamAdmin, issue, targetPublished, userTokens)))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK || dialog.UpdatedIssues == null)
                 {
@@ -6334,8 +6446,23 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            var publishableDrafts = drafts.Where(CanCurrentUserPublishDraft).ToList();
+            if (publishableDrafts.Count == 0)
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text(
+                        "Only Team Admins or the creator of a Draft issue can publish it.",
+                        "เฉพาะ Team Admin หรือผู้สร้างฉบับร่าง (Draft) เท่านั้นที่สามารถเผยแพร่ได้"),
+                    Loc.Get("Batch.PublishSelected"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            var actor = Loc.ResolveActorName();
             var nowUtc = DateTime.UtcNow;
-            var publishedIssues = drafts.Select(orig => new Issue(
+            var publishedIssues = publishableDrafts.Select(orig => new Issue(
                 orig.Id,
                 orig.Title,
                 orig.Description,
@@ -6366,7 +6493,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 orig.PinMetersY,
                 orig.PinMetersZ,
                 orig.CameraPose,
-                orig.ElementRefs)).ToList();
+                orig.ElementRefs,
+                orig.CreatedBy,
+                actor,
+                orig.ClosedBy,
+                orig.ClosedAtUtc)).ToList();
 
             RunStorageAction(() =>
             {
@@ -6588,6 +6719,8 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             UpdateAccountBadge();
+            SetDocumentControlsEnabled(_database != null);
+            UpdateBatchBarState();
             ShowSelectedIssue();
         }
 
@@ -6638,6 +6771,35 @@ namespace BIMIssueManager.AddIn.Presentation
             return TeamDirectoryService.IsCurrentUserAdmin(null, syncFolder);
         }
 
+        private bool IsCloudPullOnlyViewer()
+        {
+            if (_database == null)
+            {
+                return false;
+            }
+
+            var binding = _cloudSyncCoordinator?.Binding
+                ?? Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            return SyncTransportPolicy.IsCloudBindingPullOnly(binding);
+        }
+
+        private bool IsDatabaseWritableForUser()
+        {
+            return _database != null && !_database.IsReadOnly && !IsCloudPullOnlyViewer();
+        }
+
+        private IList<TeamMemberEntry> LoadKnownTeamDirectoryMembersSafe()
+        {
+            try
+            {
+                return TeamDirectoryService.Load(TeamDirectoryScope)?.Members;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private bool CanCurrentUserChangeIssueStatus(Issue issue)
         {
             if (issue == null)
@@ -6648,7 +6810,41 @@ namespace BIMIssueManager.AddIn.Presentation
             return RevitCoordinateMath.CanChangeStatusInNavisworks(
                 IsCurrentUserTeamAdmin(),
                 issue,
+                LoadKnownTeamDirectoryMembersSafe(),
                 GetCurrentUserIdentityTokens());
+        }
+
+        private bool CanCurrentUserEditIssueMetadata(Issue issue)
+        {
+            if (issue == null)
+            {
+                return false;
+            }
+
+            return RevitCoordinateMath.CanEditIssueMetadata(
+                IsCurrentUserTeamAdmin(),
+                issue,
+                LoadKnownTeamDirectoryMembersSafe(),
+                GetCurrentUserIdentityTokens());
+        }
+
+        private bool CanCurrentUserChangeIssueVisibility(Issue issue, bool targetPublished)
+        {
+            if (issue == null)
+            {
+                return false;
+            }
+
+            return RevitCoordinateMath.CanChangeIssueVisibility(
+                IsCurrentUserTeamAdmin(),
+                issue,
+                targetPublished,
+                GetCurrentUserIdentityTokens());
+        }
+
+        private bool CanCurrentUserPublishDraft(Issue issue)
+        {
+            return issue != null && !issue.IsPublished && CanCurrentUserChangeIssueVisibility(issue, true);
         }
 
         private bool CanCurrentUserDeleteIssue(Issue issue)
@@ -6804,6 +7000,8 @@ namespace BIMIssueManager.AddIn.Presentation
             coordinator.StatusChanged += OnCloudStatusChanged;
             _cloudSyncCoordinator = coordinator;
             UpdateCloudConflictBadge(coordinator.CurrentSnapshot);
+            SetDocumentControlsEnabled(_database != null);
+            ShowSelectedIssue();
         }
 
         private void DisposeCloudAutoSync()
@@ -6818,6 +7016,10 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             UpdateCloudConflictBadge(null);
+            if (!IsControlDisposingOrDisposed() && _database != null)
+            {
+                SetDocumentControlsEnabled(true);
+            }
         }
 
         /// <summary>R4: non-blocking notice when only one auto-sync transport was kept running.</summary>
@@ -7355,6 +7557,17 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (_database == null)
             {
+                return false;
+            }
+
+            if (IsCloudPullOnlyViewer())
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Get("CloudPicker.ViewerBannerDesc"),
+                    Loc.Get("CloudPicker.ViewerBannerTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
                 return false;
             }
 
@@ -7979,7 +8192,8 @@ namespace BIMIssueManager.AddIn.Presentation
             IssuePinOverlayStore.SelectedIssueId = issue?.Id;
             IssuePinOverlayStore.RequestOverlayRedraw(GetActiveDocumentForModel(false));
 
-            var canWrite = _database != null && !_database.IsReadOnly;
+            var canWrite = IsDatabaseWritableForUser();
+            var canEditSelectedMeta = issue != null && canWrite && CanCurrentUserEditIssueMetadata(issue);
             if (_issueAttachmentsButton != null)
             {
                 _issueAttachmentsButton.Enabled = issue != null && _attachmentService != null;
@@ -7987,13 +8201,13 @@ namespace BIMIssueManager.AddIn.Presentation
             }
             if (_setPinButton != null)
             {
-                _setPinButton.Enabled = issue != null && canWrite;
+                _setPinButton.Enabled = canEditSelectedMeta;
                 _setPinButton.Text = issue != null && issue.HasPinPosition
                     ? Loc.Get("Action.UpdatePin")
                     : Loc.Get("Action.SetPin");
                 if (_setPinDropdownButton != null)
                 {
-                    _setPinDropdownButton.Enabled = issue != null && canWrite;
+                    _setPinDropdownButton.Enabled = canEditSelectedMeta;
                     _setPinDropdownButton.Height = Math.Max(26, _setPinButton.PreferredSize.Height);
                 }
             }
@@ -8058,7 +8272,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _statusValue.Text = IssueStatusDisplay.GetDisplayName(issue.Status);
             _priorityValue.Text = Loc.Priority(issue.Priority);
-            var canChangeStatus = CanCurrentUserChangeIssueStatus(issue);
+            var canChangeStatus = canWrite && CanCurrentUserChangeIssueStatus(issue);
             _statusPill.SetPill(
                 _statusValue.Text + (canChangeStatus ? " ▾" : " 🔒"),
                 UiTheme.GetStatusForeColor(issue.Status),
@@ -8071,13 +8285,24 @@ namespace BIMIssueManager.AddIn.Presentation
                     canChangeStatus
                         ? Loc.Get("Tip.StatusPill")
                         : Loc.Text(
-                            "Status locked: only Team Admins or the assigned Assignee can change Status.",
-                            "ล็อกการเปลี่ยนสถานะ: เฉพาะ Team Admin หรือผู้รับผิดชอบ (Assignee) เท่านั้นที่แก้ได้"));
+                            "Status locked: only Team Admins, the assigned Assignee, or the Draft creator can change Status.",
+                            "ล็อกการเปลี่ยนสถานะ: เฉพาะ Team Admin, ผู้รับผิดชอบ (Assignee) หรือผู้สร้าง Draft เท่านั้นที่แก้ได้"));
             }
             _priorityPill.SetPill(
-                _priorityValue.Text + " ▾",
+                _priorityValue.Text + (canEditSelectedMeta ? " ▾" : " 🔒"),
                 UiTheme.GetPriorityForeColor(issue.Priority),
                 UiTheme.GetPriorityBackColor(issue.Priority));
+            _priorityPill.Cursor = canEditSelectedMeta ? System.Windows.Forms.Cursors.Hand : System.Windows.Forms.Cursors.Default;
+            if (!_toolTipDisposed)
+            {
+                _toolTip.SetToolTip(
+                    _priorityPill,
+                    canEditSelectedMeta
+                        ? Loc.Get("Tip.PriorityPill")
+                        : Loc.Text(
+                            "Priority locked: only Team Admins, the assigned Assignee, or the Draft creator can change Priority.",
+                            "ล็อกความสำคัญ: เฉพาะ Team Admin, ผู้รับผิดชอบ (Assignee) หรือผู้สร้าง Draft เท่านั้นที่แก้ได้"));
+            }
             _assigneeValue.Text = string.IsNullOrWhiteSpace(issue.Assignee)
                 ? Loc.Get("Common.Unassigned")
                 : issue.Assignee;
@@ -8191,8 +8416,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 ? Loc.Get("Common.NotSet")
                 : Loc.RootCausePresetLabel(issue.RootCause);
 
-            _commentInputTextBox.Enabled = _database != null && !_database.IsReadOnly;
-            _postCommentButton.Enabled = _database != null && !_database.IsReadOnly;
+            _commentInputTextBox.Enabled = IsDatabaseWritableForUser();
+            _postCommentButton.Enabled = IsDatabaseWritableForUser();
 
             IList<IssueComment> comments = new List<IssueComment>();
             if (_database != null)
@@ -8281,6 +8506,19 @@ namespace BIMIssueManager.AddIn.Presentation
             var issue = _bindingSource.Current as Issue;
             if (issue == null)
             {
+                return;
+            }
+
+            if (!CanCurrentUserEditIssueMetadata(issue))
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text(
+                        "Only Team Admins, the assigned Assignee, or the Draft creator can update viewpoints on this issue.",
+                        "เฉพาะ Team Admin, ผู้รับผิดชอบ (Assignee) หรือผู้สร้าง Draft นี้เท่านั้นที่บันทึกมุมมองใหม่ได้"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
                 return;
             }
 
@@ -8531,7 +8769,19 @@ namespace BIMIssueManager.AddIn.Presentation
         private void ChangeLinkedClash(Issue issue)
         {
             var db = _database;
-            if (issue?.SourceType != IssueSourceType.Clash || db == null || db.IsReadOnly) return;
+            if (issue?.SourceType != IssueSourceType.Clash || db == null || !EnsureDatabaseWritable()) return;
+            if (!CanCurrentUserEditIssueMetadata(issue))
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text(
+                        "Only Team Admins, the assigned Assignee, or the Draft creator can change the linked clash.",
+                        "เฉพาะ Team Admin, ผู้รับผิดชอบ (Assignee) หรือผู้สร้าง Draft นี้เท่านั้นที่เปลี่ยน Clash ที่ผูกไว้ได้"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
             var document = GetActiveDocumentForModel();
             if (document == null) return;
 
@@ -8781,9 +9031,27 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void StartUpdateIssuePinPlacement()
         {
+            if (!EnsureDatabaseWritable())
+            {
+                return;
+            }
+
             var issue = _bindingSource.Current as Issue;
             if (issue == null || _database == null)
             {
+                return;
+            }
+
+            if (!CanCurrentUserEditIssueMetadata(issue))
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text(
+                        "Only Team Admins, the assigned Assignee, or the Draft creator can move this 3D Pin.",
+                        "เฉพาะ Team Admin, ผู้รับผิดชอบ (Assignee) หรือผู้สร้าง Draft นี้เท่านั้นที่ย้ายหมุด 3D ได้"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
                 return;
             }
 
@@ -9678,7 +9946,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            OpenIssueImages(issue, _database == null || _database.IsReadOnly);
+            OpenIssueImages(issue, !IsDatabaseWritableForUser());
         }
 
         private void IssueAttachmentsButton_Click(object sender, EventArgs e)
@@ -9692,7 +9960,7 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 using (var dialog = new IssueAttachmentsForm(issue, _attachmentService,
-                    viewOnly: _database == null || _database.IsReadOnly || !CanCurrentUserChangeIssueStatus(issue)))
+                    viewOnly: !IsDatabaseWritableForUser() || !CanCurrentUserChangeIssueStatus(issue)))
                 {
                     dialog.ShowDialog(this);
                 }
@@ -9810,7 +10078,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             try
             {
-                var canSwitchToManage = _database != null && !_database.IsReadOnly;
+                var canSwitchToManage = IsDatabaseWritableForUser();
                 var canApproveAndClose = canSwitchToManage && CanCurrentUserChangeIssueStatus(issue) && issue.Status != IssueStatus.Closed;
                 var shouldReload = !viewOnly;
                 var approveClose = false;
@@ -10306,6 +10574,21 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            if (!CanCurrentUserEditIssueMetadata(issue)
+                && !CanCurrentUserChangeIssueStatus(issue)
+                && !CanCurrentUserPublishDraft(issue))
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text(
+                        "Editing locked: only Team Admins, the assigned Assignee, or the Draft creator can edit this issue.",
+                        "ล็อกการแก้ไข: เฉพาะ Team Admin, ผู้รับผิดชอบ (Assignee) หรือผู้สร้าง Draft นี้เท่านั้นที่แก้ไขประเด็นนี้ได้"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
             _openModalDialogCount++;
             try
             {
@@ -10320,6 +10603,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     TeamDirectoryScope))
                 {
                     dialog.SetCanChangeStatus(CanCurrentUserChangeIssueStatus(issue));
+                    dialog.SetCanChangeVisibility(CanCurrentUserChangeIssueVisibility(issue, !issue.IsPublished));
                     if (dialog.ShowDialog(this) != DialogResult.OK)
                     {
                         return;
