@@ -26,6 +26,7 @@ import {
   type Vec3,
 } from "@/lib/viewcube-math";
 import {
+  AlertTriangle,
   Box,
   Building2,
   Camera,
@@ -254,6 +255,56 @@ function inferDiscipline(ifcTypeName: string): string {
   return "AR";
 }
 
+function disposeObjectResources(
+  root: THREE.Object3D,
+  sharedMaterials: ReadonlySet<THREE.Material>
+): void {
+  root.traverse((obj) => {
+    const meshLike = obj as {
+      geometry?: { dispose?: () => void };
+      material?: THREE.Material | THREE.Material[];
+      userData?: { origMaterial?: THREE.Material | THREE.Material[] };
+    };
+    if (meshLike.geometry && typeof meshLike.geometry.dispose === "function") {
+      meshLike.geometry.dispose();
+    }
+    const mats = new Set<THREE.Material>();
+    const collect = (m: THREE.Material | THREE.Material[] | undefined) => {
+      if (!m) return;
+      if (Array.isArray(m)) {
+        for (const item of m) {
+          if (item) mats.add(item);
+        }
+      } else {
+        mats.add(m);
+      }
+    };
+    collect(meshLike.material);
+    collect(meshLike.userData?.origMaterial);
+    for (const mat of mats) {
+      if (sharedMaterials.has(mat)) continue;
+      const spriteMat = mat as THREE.SpriteMaterial & { map?: THREE.Texture | null };
+      if (spriteMat.map && typeof spriteMat.map.dispose === "function") {
+        spriteMat.map.dispose();
+      }
+      if (typeof mat.dispose === "function") {
+        mat.dispose();
+      }
+    }
+  });
+}
+
+function clearAndDisposeGroup(
+  group: THREE.Group | null | undefined,
+  sharedMaterials: ReadonlySet<THREE.Material>
+): void {
+  if (!group) return;
+  for (const child of [...group.children]) {
+    disposeObjectResources(child, sharedMaterials);
+  }
+  group.clear();
+}
+
 export default function TrackAViewport({
   lang,
   isReadOnly,
@@ -431,9 +482,28 @@ export default function TrackAViewport({
     return () => window.removeEventListener(PUSHPIN_SETTINGS_EVENT, onSettingsChanged);
   }, []);
   const [sceneReady, setSceneReady] = useState(false);
+  const [webglContextLost, setWebglContextLost] = useState(false);
+  const [sceneReloadNonce, setSceneReloadNonce] = useState(0);
+  const webglContextLostRef = useRef(false);
   const [sceneAnchorVersion, setSceneAnchorVersion] = useState(0);
   const [modelsMountedVersion, setModelsMountedVersion] = useState(0);
   const [ifcError, setIfcError] = useState("");
+
+  const getSharedSceneMaterials = useCallback(
+    (): Set<THREE.Material> => {
+      const set = new Set<THREE.Material>();
+      for (const m of [
+        ghostMatRef.current,
+        highlightMatRef.current,
+        clashSideAMatRef.current,
+        clashSideBMatRef.current,
+      ]) {
+        if (m) set.add(m);
+      }
+      return set;
+    },
+    []
+  );
   const restoredModelIdsRef = useRef<Set<string>>(new Set());
   const failedModelIdsRef = useRef<Set<string>>(new Set());
   const sceneSessionIdRef = useRef(0);
@@ -784,7 +854,7 @@ export default function TrackAViewport({
   }, [resetSectionBoxOffsetsState, selectedIssue?.id]);
 
   const handleResetView = useCallback(() => {
-    if (measureGroupRef.current) measureGroupRef.current.clear();
+    clearAndDisposeGroup(measureGroupRef.current, getSharedSceneMaterials());
     setMeasurePts([]);
     setMeasureDistM(null);
     setMeasureOn(false);
@@ -1183,10 +1253,13 @@ export default function TrackAViewport({
     projectSectionHandlesToScreen();
   }, [projectSectionHandlesToScreen, toScenePoint]);
 
-  // Initialize Three.js WebGL2 Scene cleanly once
+  // Initialize Three.js WebGL2 Scene cleanly once (or after manual WebGL context recovery)
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
+
+    webglContextLostRef.current = false;
+    setWebglContextLost(false);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xdce7f3);
@@ -1231,6 +1304,24 @@ export default function TrackAViewport({
     controls.addEventListener("change", markDirty);
 
     const dom = renderer.domElement;
+
+    const onWebglContextLost = (ev: Event) => {
+      ev.preventDefault();
+      webglContextLostRef.current = true;
+      setWebglContextLost(true);
+      if (animRef.current) {
+        cancelAnimationFrame(animRef.current);
+        animRef.current = 0;
+      }
+    };
+    const onWebglContextRestored = () => {
+      webglContextLostRef.current = false;
+      setWebglContextLost(false);
+      needsRenderRef.current = true;
+      resumeViewportRef.current?.();
+    };
+    dom.addEventListener("webglcontextlost", onWebglContextLost);
+    dom.addEventListener("webglcontextrestored", onWebglContextRestored);
 
     const showPivotAt = (pt: THREE.Vector3, pinned = false) => {
       if (!pivotMarkerRef.current) return;
@@ -1955,6 +2046,9 @@ export default function TrackAViewport({
         syncClashMarkerTransform(clashMarkerRef.current, camera);
       }
 
+      if (webglContextLostRef.current) {
+        return;
+      }
       camera.updateMatrixWorld();
       if (viewCubeTransformRef.current) {
         viewCubeTransformRef.current.style.transform = threeMatrixInverseToCss3d(
@@ -1987,6 +2081,21 @@ export default function TrackAViewport({
       resumeViewportRef.current = null;
       resizeObserver.disconnect();
       controls.removeEventListener("change", markDirty);
+      const sharedMats = new Set<THREE.Material>([
+        ghostMat,
+        highlightMat,
+        clashSideAMat,
+        clashSideBMat,
+      ]);
+      clearAndDisposeGroup(highlightGroup, sharedMats);
+      clearAndDisposeGroup(measureGroup, sharedMats);
+      clearAndDisposeGroup(gridLinesGroup, sharedMats);
+      clearAndDisposeGroup(modelsRoot, sharedMats);
+      if (sectionHelperRef.current) {
+        scene.remove(sectionHelperRef.current);
+        sectionHelperRef.current.dispose();
+        sectionHelperRef.current = null;
+      }
       ghostMat.dispose();
       highlightMat.dispose();
       clashSideAMat.dispose();
@@ -2023,6 +2132,11 @@ export default function TrackAViewport({
       clashSideAMatRef.current = null;
       clashSideBMatRef.current = null;
       highlightGroupRef.current = null;
+      measureGroupRef.current = null;
+      gridLinesGroupRef.current = null;
+      modelsRootRef.current = null;
+      dom.removeEventListener("webglcontextlost", onWebglContextLost);
+      dom.removeEventListener("webglcontextrestored", onWebglContextRestored);
       dom.removeEventListener("pointerdown", onPointerDownCapture, { capture: true });
       dom.removeEventListener("mousedown", onMouseDownBlockMiddle);
       dom.removeEventListener("auxclick", onAuxClick);
@@ -2041,7 +2155,7 @@ export default function TrackAViewport({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [projectPinsToScreen, raycastSurfaceAtClient, estimateSurfaceDepthAtClient, handleZoomExtents, selectHitObject]);
+  }, [sceneReloadNonce, projectPinsToScreen, raycastSurfaceAtClient, estimateSurfaceDepthAtClient, handleZoomExtents, selectHitObject]);
 
   useEffect(() => {
     viewportActiveRef.current = isActive;
@@ -2138,8 +2252,8 @@ export default function TrackAViewport({
         setIsolateMode((m) => (m === "off" ? "dim" : "off"));
       } else if (keyLower === "m") {
         setMeasureOn((v) => {
-          if (v && measureGroupRef.current) {
-            measureGroupRef.current.clear();
+          if (v) {
+            clearAndDisposeGroup(measureGroupRef.current, getSharedSceneMaterials());
             setMeasurePts([]);
             setMeasureDistM(null);
           }
@@ -2626,19 +2740,7 @@ export default function TrackAViewport({
     const grp = gridLinesGroupRef.current;
     if (!grp) return;
 
-    // Dispose old grid geometries/materials/textures cleanly
-    grp.traverse((obj) => {
-      if (obj instanceof THREE.Line) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-        else obj.material.dispose();
-      } else if (obj instanceof THREE.Sprite) {
-        const mat = obj.material as THREE.SpriteMaterial;
-        mat.map?.dispose();
-        mat.dispose();
-      }
-    });
-    grp.clear();
+    clearAndDisposeGroup(grp, getSharedSceneMaterials());
 
     if (!show3dGrids || ifcGridAxes.length === 0) return;
 
@@ -2860,20 +2962,13 @@ export default function TrackAViewport({
   const disposeAndRemoveModelGroup = useCallback((modelsRoot: THREE.Group, targetName: string) => {
     const existing = modelsRoot.getObjectByName(targetName);
     if (!existing) return;
-    existing.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (mesh.geometry && typeof mesh.geometry.dispose === "function") {
-        mesh.geometry.dispose();
-      }
-      const mat = mesh.material;
-      if (Array.isArray(mat)) {
-        mat.forEach((m) => m?.dispose?.());
-      } else if (mat && typeof mat.dispose === "function") {
-        mat.dispose();
-      }
-    });
+    disposeObjectResources(existing, getSharedSceneMaterials());
     modelsRoot.remove(existing);
-  }, []);
+    if (modelsRoot.children.length === 0) {
+      sceneAnchorRef.current = { x: 0, y: 0, z: 0 };
+      setSceneAnchorVersion((v) => v + 1);
+    }
+  }, [getSharedSceneMaterials]);
 
   useEffect(() => {
     if (!modelPillMenuId) return;
@@ -2945,7 +3040,7 @@ export default function TrackAViewport({
     const modelGroup = new THREE.Group();
     modelGroup.name = modelId;
     const extractedIndex: IfcElementIndexEntry[] = [];
-    const seenExpressIds = new Set<number>();
+    const indexByExpressId = new Map<number, IfcElementIndexEntry>();
     let extractedMeta: { gridAxes: IfcGridAxisLine[]; storeys: IfcStoreyInfo[] } | null = null;
 
     try {
@@ -2953,13 +3048,14 @@ export default function TrackAViewport({
         modelHandle,
         (flatMesh) => {
           const expId = flatMesh.expressID;
-          let ifcTypeName = "IfcProduct";
-          let revitTag = "";
-          let globalId = "";
-          let elemName = "";
+          let entry = indexByExpressId.get(expId);
+          let ifcTypeName = entry?.ifcType ?? "IfcProduct";
+          let revitTag = entry?.revitElementId ?? "";
+          let globalId = entry?.globalId ?? "";
+          let elemName = entry?.name ?? "";
+          let discipline = entry?.discipline ?? "OTHER";
 
-          if (!seenExpressIds.has(expId)) {
-            seenExpressIds.add(expId);
+          if (!entry) {
             try {
               const line = ifcApi.GetLine(modelHandle, expId, false) as Record<string, unknown> | undefined;
               if (line) {
@@ -2984,11 +3080,8 @@ export default function TrackAViewport({
             } catch {
               // ignore optional metadata error
             }
-          }
-
-          const discipline = inferDiscipline(ifcTypeName);
-          if (!extractedIndex.some((e) => e.expressId === expId)) {
-            extractedIndex.push({
+            discipline = inferDiscipline(ifcTypeName);
+            entry = {
               expressId: expId,
               revitElementId: revitTag || undefined,
               globalId: globalId || undefined,
@@ -2996,7 +3089,9 @@ export default function TrackAViewport({
               name: elemName || undefined,
               discipline,
               modelId,
-            });
+            };
+            indexByExpressId.set(expId, entry);
+            extractedIndex.push(entry);
           }
 
           const count = flatMesh.geometries.size();
@@ -3116,17 +3211,25 @@ export default function TrackAViewport({
     const medY = ys[mid];
     const medZ = zs[mid];
 
-    const hasExistingRealModel = modelsRoot.children.length > 0;
+    const hasOtherSurvivingModel = modelsRoot.children.some(
+      (child) =>
+        child.name !== modelId &&
+        (!options?.replaceModelId || child.name !== options.replaceModelId)
+    );
     const ancCur = sceneAnchorRef.current;
-    if (
-      !hasExistingRealModel &&
-      ancCur.x === 0 &&
-      ancCur.y === 0 &&
-      ancCur.z === 0 &&
-      Math.hypot(medX, medY, medZ) > 500
-    ) {
-      sceneAnchorRef.current = { x: medX, y: medY, z: medZ };
-      setSceneAnchorVersion((v) => v + 1);
+    if (!hasOtherSurvivingModel) {
+      const nextAnchor =
+        Math.hypot(medX, medY, medZ) > 500
+          ? { x: medX, y: medY, z: medZ }
+          : { x: 0, y: 0, z: 0 };
+      if (
+        nextAnchor.x !== ancCur.x ||
+        nextAnchor.y !== ancCur.y ||
+        nextAnchor.z !== ancCur.z
+      ) {
+        sceneAnchorRef.current = nextAnchor;
+        setSceneAnchorVersion((v) => v + 1);
+      }
     }
 
     const anc = sceneAnchorRef.current;
@@ -3162,15 +3265,7 @@ export default function TrackAViewport({
 
     // Guard against scene unmount while web-ifc WASM was parsing
     if (modelsRootRef.current !== modelsRoot) {
-      modelGroup.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const mesh = obj as THREE.Mesh;
-          mesh.geometry?.dispose();
-          const mat = mesh.material;
-          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-          else mat?.dispose();
-        }
-      });
+      disposeObjectResources(modelGroup, getSharedSceneMaterials());
       return;
     }
 
@@ -3772,7 +3867,7 @@ export default function TrackAViewport({
       const pt = hit.point.clone();
       const nextPts = measurePts.length >= 2 ? [pt] : [...measurePts, pt];
       setMeasurePts(nextPts);
-      measureGroupRef.current.clear();
+      clearAndDisposeGroup(measureGroupRef.current, getSharedSceneMaterials());
 
       for (const p of nextPts) {
         const dot = new THREE.Mesh(
@@ -4146,8 +4241,8 @@ export default function TrackAViewport({
               onClick={() => {
                 const next = !measureOn;
                 setMeasureOn(next);
-                if (!next && measureGroupRef.current) {
-                  measureGroupRef.current.clear();
+                if (!next) {
+                  clearAndDisposeGroup(measureGroupRef.current, getSharedSceneMaterials());
                   setMeasurePts([]);
                   setMeasureDistM(null);
                 }
@@ -4697,6 +4792,44 @@ export default function TrackAViewport({
           className={`h-full w-full ${placing || measureOn ? "cursor-crosshair" : "cursor-default"}`}
         />
 
+        {webglContextLost && (
+          <div
+            role="alert"
+            className="absolute inset-0 z-40 flex items-center justify-center bg-white/90 p-6 backdrop-blur-md"
+          >
+            <div className="w-full max-w-md rounded-xl border border-bim-line bg-bim-surface p-5 text-center shadow-lg">
+              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-bim-warnSoft text-bim-warn">
+                <AlertTriangle className="h-5 w-5" strokeWidth={2} aria-hidden />
+              </div>
+              <h3 className="text-sm font-bold text-bim-ink">
+                {isTH ? "กราฟิก 3D (WebGL) ถูกหยุดชั่วคราว" : "3D WebGL context was interrupted"}
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-bim-ink2">
+                {isTH
+                  ? "เบราว์เซอร์หรือหน่วยความจำการ์ดจอได้รีเซ็ตบริบท WebGL เพื่อลดโหลด กดปุ่มด้านล่างเพื่อสร้างฉาก 3D และโหลดโมเดลกลับเข้าสู่มุมมอง"
+                  : "The browser or GPU reset the WebGL rendering context. Reload the 3D scene below to restore the viewport and loaded models."}
+              </p>
+              <div className="mt-4 flex justify-center">
+                <RichTooltip
+                  layout="contents"
+                  title={isTH ? "โหลดฉาก 3D ใหม่" : "Reload 3D viewport"}
+                  description={isTH ? "สร้าง WebGL context ใหม่และกู้คืนโมเดล 3D ในอาคารนี้" : "Re-initialize WebGL rendering and reload models for this building."}
+                  hint={isTH ? "คลิกเพื่อกู้คืนมุมมอง 3D" : "Click to restore the 3D viewport."}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSceneReloadNonce((n) => n + 1)}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0369A1] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#075985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0369A1]/40 focus-visible:ring-offset-1"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+                    <span>{isTH ? "โหลดฉาก 3D ใหม่" : "Reload 3D Scene"}</span>
+                  </button>
+                </RichTooltip>
+              </div>
+            </div>
+          </div>
+        )}
+
         {placing && hoverPinScreen && (
           <div
             className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full"
@@ -5202,8 +5335,8 @@ export default function TrackAViewport({
                 role="menuitem"
                 onClick={() => {
                   setMeasureOn((v) => {
-                    if (v && measureGroupRef.current) {
-                      measureGroupRef.current.clear();
+                    if (v) {
+                      clearAndDisposeGroup(measureGroupRef.current, getSharedSceneMaterials());
                       setMeasurePts([]);
                       setMeasureDistM(null);
                     }

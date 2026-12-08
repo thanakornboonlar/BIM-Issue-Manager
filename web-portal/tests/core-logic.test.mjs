@@ -164,7 +164,12 @@ function loadTsModule(relPath, extraMocks = {}) {
 }
 
 const {
-  buildCoalescedPushSummary, createDebouncedPushCoalescer, mergeQueuedIssueMetadata, overlayPendingIssueEdits,
+  buildCoalescedPushSummary,
+  createDebouncedPushCoalescer,
+  markPendingEditAccepted,
+  mergeQueuedIssueMetadata,
+  overlayPendingIssueEdits,
+  shouldEvictAcceptedPendingEdit,
 } = loadTsModule("src/lib/debounced-issue-push.ts");
 
 function createIssuePushTestQueue(options = {}) {
@@ -1283,6 +1288,8 @@ test("issue snapshot route limits guest access to the share scope and requires a
   const filters = new Map();
   const route = loadTsModule("src/app/api/issues/route.ts", {
     "next/server": { NextResponse },
+    "@/lib/building-issue-cache": buildingIssueCache,
+    "@/lib/issue-permissions": issuePermissions,
     "@/lib/cloud-issues-store": { ...cloudIssuesStore, getBuildingIssueSnapshot: async (scope, options) => {
       snapshotCalls++;
       assert.deepEqual(scope, projectionScope);
@@ -9232,4 +9239,254 @@ test("Wave 2 #21: verifyDesktopToken & getSnapshotStateForRbac fail closed on ou
     },
   }));
   assert.equal(await unprojectedStore.getSnapshotStateForRbac(projectionScope), null);
+});
+
+test("Wave 3 #13 & #23: pending edit eviction resists future clock skew, updates canonicalDisplayIds, and merges full queued metadata", () => {
+  const baseIssue = {
+    id: "11111111-1111-4111-8111-111111111111",
+    displayId: "ISSUE-999",
+    title: "Old Title",
+    description: "Old desc",
+    status: "Open",
+    priority: "Normal",
+    assignee: "",
+    watchers: [],
+    level: "L01",
+    location: "Grid A",
+    rootCause: "Coordination",
+    updatedAtUtc: "2026-12-08T10:00:00Z",
+    timeline: [{ id: "tl-0", kind: "Created", category: "CREATED", actor: "Admin", occurredAtUtc: "2026-12-08T10:00:00Z" }],
+  };
+  // Client clock is 10 minutes ahead of server, so server clamped projected updatedAtUtc to 10:01:00Z
+  const tlEditId = "22222222-2222-4222-8222-222222222222";
+  const editedIssue = {
+    ...baseIssue,
+    title: "New Title",
+    priority: "High",
+    issueType: "RFI",
+    dueDate: "2026-12-20",
+    customFieldValues: { "cf-1": "Zone B" },
+    updatedAtUtc: "2026-12-08T10:11:00Z",
+    timeline: [
+      { id: tlEditId, kind: "Updated", category: "UPDATE", actor: "Alice", occurredAtUtc: "2026-12-08T10:11:00Z", fieldName: "Title", previousValue: "Old Title", newValue: "New Title" },
+      ...baseIssue.timeline,
+    ],
+  };
+
+  const pendingMap = new Map();
+  const mutation = { issue: editedIssue, previous: baseIssue };
+  pendingMap.set(editedIssue.id, mutation);
+  markPendingEditAccepted(mutation, pendingMap, {
+    baseRevision: 5,
+    packageId: "pkg-w3-1",
+    canonicalDisplayIds: { [editedIssue.id]: "ISSUE-042" },
+  });
+  assert.equal(mutation.issue.displayId, "ISSUE-042", "canonicalDisplayIds updates accepted pending edit");
+
+  // Not yet projected -> stay pending
+  assert.equal(
+    shouldEvictAcceptedPendingEdit(mutation, {
+      deletedIds: new Set(),
+      projected: baseIssue,
+      snapshotRevision: 5,
+      watermarkPackageId: "pkg-prev",
+    }),
+    false
+  );
+
+  // Projected with server-clamped timestamp < client clock -> evicts via timeline inclusion!
+  const serverProjected = {
+    ...editedIssue,
+    displayId: "ISSUE-042",
+    updatedAtUtc: "2026-12-08T10:01:00Z",
+    timeline: [
+      { ...editedIssue.timeline[0], id: tlEditId.toUpperCase(), occurredAtUtc: "2026-12-08T10:01:00Z" },
+      ...baseIssue.timeline,
+    ],
+  };
+  assert.equal(
+    shouldEvictAcceptedPendingEdit(mutation, {
+      deletedIds: new Set(),
+      projected: serverProjected,
+      snapshotRevision: 6,
+      watermarkPackageId: "pkg-other",
+    }),
+    true
+  );
+
+  // #23: mergeQueuedIssueMetadata preserves all editable metadata fields and stays reference-idempotent
+  const immediateComment = {
+    ...baseIssue,
+    timeline: [
+      { id: "tl-cmt", kind: "CommentAdded", category: "COMMENT", actor: "Alice", occurredAtUtc: "2026-12-08T10:12:00Z", commentBody: "Check" },
+      ...baseIssue.timeline,
+    ],
+  };
+  const merged = mergeQueuedIssueMetadata(immediateComment, editedIssue);
+  assert.equal(merged.title, "New Title");
+  assert.equal(merged.priority, "High");
+  assert.equal(merged.issueType, "RFI");
+  assert.equal(merged.dueDate, "2026-12-20");
+  assert.deepEqual(merged.customFieldValues, { "cf-1": "Zone B" });
+  assert.strictEqual(mergeQueuedIssueMetadata(merged, editedIssue), merged);
+
+  const bwpSrc = fs.readFileSync(path.join(rootDir, "src/components/workspace/BuildingWorkspaceProvider.tsx"), "utf8");
+  for (const fnName of ["handleAttachAfter", "handleSetImageRole", "handleDeleteImage", "handlePostComment"]) {
+    const start = bwpSrc.indexOf(`const ${fnName}`);
+    const body = bwpSrc.slice(start, start + 300);
+    assert.ok(body.includes("getIssueForEdit(activeBuilding, issueId)"), `${fnName} must use getIssueForEdit`);
+  }
+});
+
+test("Wave 3 #16: unpublished draft isolation across canViewIssueOnWeb, /api/issues, reports, and notifications", async () => {
+  const { NextRequest, NextResponse } = require("next/server");
+  const aliceDraft = {
+    id: "d1111111-1111-4111-8111-111111111111",
+    displayId: "ISSUE-010",
+    title: "Alice Draft",
+    description: "",
+    status: "Open",
+    priority: "Normal",
+    assignee: "Bob",
+    watchers: ["Carol"],
+    level: "L99-Private",
+    location: "",
+    rootCause: "PrivateCause",
+    isPublished: false,
+    createdBy: "Alice",
+    updatedBy: "Alice",
+    updatedAtUtc: "2026-12-08T09:00:00Z",
+    images: [],
+    elementRefs: [],
+    timeline: [
+      { id: "tl-d1", kind: "CommentAdded", category: "COMMENT", actor: "Alice", occurredAtUtc: "2026-12-08T09:00:00Z", commentBody: "Hi @Bob" },
+    ],
+  };
+  const pubIssue = {
+    ...aliceDraft,
+    id: "p2222222-2222-4222-8222-222222222222",
+    displayId: "ISSUE-011",
+    title: "Public Issue",
+    level: "L01",
+    rootCause: "PublicCause",
+    isPublished: true,
+    timeline: [],
+  };
+
+  assert.equal(issuePermissions.canViewIssueOnWeb({ issue: aliceDraft, isAdmin: false, userTokens: ["Alice"] }), true);
+  assert.equal(issuePermissions.canViewIssueOnWeb({ issue: aliceDraft, isAdmin: false, userTokens: ["Bob"] }), false);
+  assert.equal(issuePermissions.canViewIssueOnWeb({ issue: aliceDraft, isAdmin: true, userTokens: ["Bob"] }), true);
+  assert.equal(issuePermissions.canViewIssueOnWeb({ issue: pubIssue, isAdmin: false, userTokens: ["Bob"] }), true);
+
+  // Team notifications exclude unpublished drafts even on @mention / assignee
+  const notifs = teamNotifications.buildTeamNotifications({
+    projects: [{ id: "prj", buildings: [{ id: "bld", buildingCode: "A", buildingName: "A", issues: [aliceDraft] }] }],
+    userIdentityTokens: ["Bob"],
+    readState: { readIds: [] },
+    isProjectAdmin: true,
+  });
+  assert.equal(notifs.length, 0);
+
+  // Report options, filter, and CSV exclude unpublished drafts by default
+  const opts = reportFilter.extractReportFilterOptions([aliceDraft, pubIssue]);
+  assert.deepEqual(opts.levels, ["L01"]);
+  assert.deepEqual(opts.rootCauses, ["PublicCause"]);
+  assert.deepEqual(reportFilter.filterAndSortReportIssues([aliceDraft, pubIssue], reportFilter.DEFAULT_REPORT_FILTER).map((i) => i.id), [pubIssue.id]);
+  const csv = reportFilter.serializeReportIssuesCsv([aliceDraft, pubIssue]);
+  assert.equal(csv.includes("Alice Draft"), false);
+  assert.equal(csv.includes("Public Issue"), true);
+
+  // /api/issues hides Alice's draft from Bob (non-admin member) and keeps it for Alice / TeamAdmin
+  let role = "Assignee", viewerName = "Bob", viewerEmail = "bob@example.com";
+  const issuesRoute = loadTsModule("src/app/api/issues/route.ts", {
+    "next/server": { NextResponse },
+    "@/lib/building-issue-cache": buildingIssueCache,
+    "@/lib/issue-permissions": issuePermissions,
+    "@/lib/cloud-issues-store": {
+      ...cloudIssuesStore,
+      getBuildingIssueSnapshot: async () => ({
+        ...projectionScope, revision: 1, watermarkPackageId: "p1", watermarkCreatedAtUtc: "2026-12-08T09:00:00Z",
+        issues: [aliceDraft, pubIssue], teamMembers: [], lastSync: null,
+        issueSummary: buildingIssueCache.computeBuildingIssueSummary([aliceDraft, pubIssue]),
+        serverTimeUtc: "2026-12-08T09:00:00Z", mediaExpiresAtUtc: "2026-12-08T10:00:00Z",
+      }),
+    },
+    "@/lib/server-auth": {
+      extractBearerToken: () => "tok",
+      authenticateWebRequest: async () => ({ ok: true, user: { id: "u", displayName: viewerName, email: viewerEmail, isSuperAdmin: false, projectRole: role } }),
+    },
+    "@/lib/supabase": { createServiceSupabase: () => null },
+  });
+  const callApi = async () => (await issuesRoute.GET(new NextRequest(`https://portal.test/api/issues?projectId=${projectionScope.projectId}&buildingId=${projectionScope.buildingId}`, {
+    headers: { Authorization: "Bearer tok" },
+  }))).json();
+
+  const bobView = await callApi();
+  assert.deepEqual(bobView.issues.map((i) => i.id), [pubIssue.id]);
+  assert.equal(bobView.issueSummary.totalIssues, 1);
+
+  viewerName = "Alice"; viewerEmail = "alice@example.com";
+  const aliceView = await callApi();
+  assert.deepEqual(aliceView.issues.map((i) => i.id), [aliceDraft.id, pubIssue.id]);
+
+  role = "TeamAdmin"; viewerName = "Carol"; viewerEmail = "carol@example.com";
+  const adminView = await callApi();
+  assert.deepEqual(adminView.issues.map((i) => i.id), [aliceDraft.id, pubIssue.id]);
+});
+
+test("Wave 3 #24: resolveClosedAuditPatch & mergeProjectedIssues stamp/clear closedBy and closedAtUtc", () => {
+  const issueEdit = loadTsModule("src/lib/issue-edit.ts", {
+    "./bimsync-exporter": bimsyncExporter,
+    "./issue-permissions": issuePermissions,
+    "./types": {},
+  });
+  const closed = issueEdit.resolveClosedAuditPatch({ status: "InReview" }, "Closed", "Somchai", "2026-12-08T10:00:00Z");
+  assert.deepEqual(closed, { closedBy: "Somchai", closedAtUtc: "2026-12-08T10:00:00Z" });
+
+  const reopened = issueEdit.resolveClosedAuditPatch(
+    { status: "Closed", closedBy: "Somchai", closedAtUtc: "2026-12-08T10:00:00Z" },
+    "InProgress",
+    "Alice",
+    "2026-12-08T11:00:00Z"
+  );
+  assert.deepEqual(reopened, { closedBy: "", closedAtUtc: "" });
+
+  // Concurrent merge: reopened status wins cleanly without stale closedBy coming back via CARRIED_DESKTOP_METADATA
+  const baseClosed = round2Issue(projectionIssueId, "ISSUE-001", {
+    status: "Closed",
+    closedBy: "Somchai",
+    closedAtUtc: "2026-12-08T10:00:00Z",
+    updatedAtUtc: "2026-12-08T10:00:00Z",
+    timeline: [{ id: "t1", kind: "StatusChanged", category: "STATUS", actor: "Somchai", occurredAtUtc: "2026-12-08T10:00:00Z", previousValue: "InReview", newValue: "Closed" }],
+  });
+  const incomingReopen = {
+    ...baseClosed,
+    status: "InProgress",
+    closedBy: "",
+    closedAtUtc: "",
+    updatedAtUtc: "2026-12-08T11:00:00Z",
+    timeline: [
+      { id: "t2", kind: "StatusChanged", category: "STATUS", actor: "Alice", occurredAtUtc: "2026-12-08T11:00:00Z", previousValue: "Closed", newValue: "InProgress" },
+      ...baseClosed.timeline,
+    ],
+  };
+  const merged = issueSnapshotMerge.mergeProjectedIssues([baseClosed], [incomingReopen], []);
+  assert.equal(merged[0].status, "InProgress");
+  assert.equal(merged[0].closedBy, "");
+  assert.equal(merged[0].closedAtUtc, "");
+});
+
+test("Wave 3 #14, #15 & #25: BuildingWorkspaceProvider deps and TrackAViewport disposal, WebGL context recovery & O(1) IFC index", () => {
+  const bwpSrc = fs.readFileSync(path.join(rootDir, "src/components/workspace/BuildingWorkspaceProvider.tsx"), "utf8");
+  assert.ok(bwpSrc.includes("[setSelectedIssueId]"), "dispatchViewportCommand must list setSelectedIssueId in useCallback deps");
+
+  const vpSrc = fs.readFileSync(path.join(rootDir, "src/components/TrackAViewport.tsx"), "utf8");
+  assert.ok(vpSrc.includes("disposeObjectResources"), "TrackAViewport must use shared-material-safe disposeObjectResources");
+  assert.ok(vpSrc.includes("clearAndDisposeGroup(measureGroupRef.current"), "measureGroup clears must dispose child geometries/materials");
+  assert.ok(vpSrc.includes("webglcontextlost") && vpSrc.includes("webglcontextrestored"), "TrackAViewport must handle WebGL context loss/restore");
+  assert.ok(vpSrc.indexOf('removeEventListener("webglcontextlost"') < vpSrc.indexOf("renderer.forceContextLoss()"),
+    "webglcontextlost listener must be detached before intentional forceContextLoss on unmount");
+  assert.ok(vpSrc.includes("const indexByExpressId = new Map"), "StreamAllMeshes must use O(1) Map lookup");
+  assert.equal(vpSrc.includes("extractedIndex.some("), false, "StreamAllMeshes must not scan extractedIndex with O(N^2) .some()");
+  assert.ok(vpSrc.includes("if (modelsRoot.children.length === 0)"), "disposeAndRemoveModelGroup must reset sceneAnchorRef when last model is removed");
 });

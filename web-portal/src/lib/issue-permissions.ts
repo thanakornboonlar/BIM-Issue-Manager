@@ -86,6 +86,23 @@ export function canToggleIssuePublishOnWeb(params: IssueLifecyclePermissions): b
   return canDeleteIssueOnWeb(params);
 }
 
+export function canViewIssueOnWeb({
+  issue,
+  isAdmin,
+  userTokens,
+}: {
+  issue: Pick<BimIssueModel, "isPublished" | "createdBy"> | null | undefined;
+  isAdmin: boolean;
+  userTokens: string[];
+}): boolean {
+  if (!issue) return false;
+  if (issue.isPublished !== false) return true;
+  if (isAdmin) return true;
+  if (!issue.createdBy?.trim()) return false;
+  const { personalSet } = partitionIdentityTokens(userTokens);
+  return extractParticipantKeys(issue.createdBy).some((k) => personalSet.has(k));
+}
+
 export function buildUserIdentityTokens(params: {
   displayName?: string | null;
   email?: string | null;

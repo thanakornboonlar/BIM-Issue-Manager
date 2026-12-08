@@ -19,7 +19,12 @@ import {
 } from "@/lib/building-issue-cache";
 import { hydrateIssueMediaDataUrls } from "@/lib/issue-media-client";
 import {
-  createDebouncedPushCoalescer, mergeQueuedIssueMetadata, overlayPendingIssueEdits, type PendingIssueEdit,
+  createDebouncedPushCoalescer,
+  markPendingEditAccepted,
+  mergeQueuedIssueMetadata,
+  overlayPendingIssueEdits,
+  shouldEvictAcceptedPendingEdit,
+  type PendingIssueEdit,
 } from "@/lib/debounced-issue-push";
 import { applyCanonicalDisplayIds, discardFailedIssueEdit, mergeProjectedIssues } from "@/lib/issue-snapshot-merge";
 import { autoMatchIssueToRoom } from "@/lib/spatial-link";
@@ -31,7 +36,7 @@ import {
   Ban, CheckCircle2, Clock, Copy, LogOut,
   RefreshCw, ShieldOff, AlertTriangle, X
 } from "lucide-react";
-import { buildUserIdentityTokens } from "@/lib/issue-permissions";
+import { buildUserIdentityTokens, canViewIssueOnWeb } from "@/lib/issue-permissions";
 import {
   buildTeamNotifications,
   loadNotificationReadState,
@@ -368,7 +373,17 @@ function usePortalState(supabaseReady: boolean) {
   );
 
   const floors = activeBuilding?.floors ?? [];
-  const issues = activeBuilding?.issues ?? [];
+  const issues = useMemo(
+    () =>
+      (activeBuilding?.issues ?? []).filter((issue) =>
+        canViewIssueOnWeb({
+          issue,
+          isAdmin: isProjectAdmin || Boolean(authUser?.isDemo),
+          userTokens: actorIdentityTokens,
+        })
+      ),
+    [activeBuilding?.issues, isProjectAdmin, authUser?.isDemo, actorIdentityTokens]
+  );
   const federatedModels = activeBuilding?.federatedModels ?? [];
   const originOffset = activeBuilding?.originOffset ?? DEFAULT_ORIGIN_OFFSET;
   const lastSync = activeBuilding?.lastSync ?? null;
@@ -1249,6 +1264,7 @@ function usePortalState(supabaseReady: boolean) {
           sourceHostApp: "BIMUnifiedWebPortal",
         });
 
+        const baseRevisionBeforePush = issueRevisionsRef.current.get(b.id)?.revision;
         const recordSuccessfulPush = (finalPkgId?: string, canonicalDisplayIds?: Record<string, string>) => {
           accepted = true;
           // R2: the server owns display ids; adopt any canonical renumber of optimistic Web numbers.
@@ -1273,10 +1289,13 @@ function usePortalState(supabaseReady: boolean) {
               deletedSourceTombstones: [...deletedSourceTombstones.values()],
             };
           };
+          const pendingForBuilding = pendingIssueEditsRef.current.get(b.id);
           for (const mutation of mutations) {
-            mutation.accepted = true;
-            const newer = pendingIssueEditsRef.current.get(b.id)?.get(mutation.issue.id);
-            if (newer && newer !== mutation) newer.previous = mutation.issue;
+            markPendingEditAccepted(mutation, pendingForBuilding, {
+              baseRevision: baseRevisionBeforePush,
+              packageId: finalPkgId,
+              canonicalDisplayIds,
+            });
           }
           const nowPushUtc = new Date().toISOString();
           if (finalPkgId) {
@@ -1690,9 +1709,14 @@ function usePortalState(supabaseReady: boolean) {
           if (pending?.size) {
             const projectedById = new Map(projectedIssues.map((issue) => [issue.id, issue]));
             for (const [id, edit] of pending) {
-              const projected = projectedById.get(id);
-              if (deletedIds.has(id.toLowerCase()) || (edit.accepted && projected &&
-                  Date.parse(projected.updatedAtUtc) >= Date.parse(edit.issue.updatedAtUtc))) {
+              if (
+                shouldEvictAcceptedPendingEdit(edit, {
+                  deletedIds,
+                  projected: projectedById.get(id),
+                  snapshotRevision: snapshot.revision,
+                  watermarkPackageId: snapshot.watermarkPackageId,
+                })
+              ) {
                 pending.delete(id);
               }
             }
@@ -1854,8 +1878,21 @@ function usePortalState(supabaseReady: boolean) {
           }
           legacyIssueTombstonesRef.current.set(b.id, tombstones);
           const pending = pendingIssueEditsRef.current.get(b.id);
-          for (const id of pending?.keys() ?? []) {
-            if (tombstones.has(id.toLowerCase())) pending?.delete(id);
+          if (pending?.size) {
+            const pulledPkgIds = new Set(parsedPackages.map(({ pkg }) => pkg.packageId).filter(Boolean));
+            const mergedById = new Map(computedMergedIssues.map((iss) => [iss.id, iss]));
+            for (const [id, edit] of pending) {
+              if (
+                tombstones.has(id.toLowerCase()) ||
+                (edit.accepted && edit.acceptedPackageId && pulledPkgIds.has(edit.acceptedPackageId)) ||
+                shouldEvictAcceptedPendingEdit(edit, {
+                  deletedIds: tombstones,
+                  projected: mergedById.get(id),
+                })
+              ) {
+                pending.delete(id);
+              }
+            }
           }
 
           const nextSummary = computeBuildingIssueSummary(computedMergedIssues, {

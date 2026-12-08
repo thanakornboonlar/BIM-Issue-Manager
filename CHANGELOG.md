@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.11.0.3`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.11.0.4`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.11.0.4** | **Wave 3 Web Frontend, 3D Engine Memory/Context & Draft Isolation**: แก้ Pending Edit Eviction กัน Clock Skew + อัปเดต `canonicalDisplayIds`, ปกป้อง Shared 3D Materials & คืน VRAM ครบชุด + กู้คืน WebGL Context Loss + O(1) IFC Streaming, แก้ Stale Closure, แยกสิทธิ์ Draft (`isPublished = false`) ครบ API/UI/Report/Notification, รวม Queue Metadata ครบทุกฟิลด์ และจัดการ `closedBy`/`closedAtUtc` เมื่อเปลี่ยนหรือ Merge สถานะ | v21 | `BIMIssueManager-Setup-3.11.0.4.exe` |
 | **v3.11.0.3** | **Wave 2 Sync Integrity, Security & Anti-Freeze**: บังคับ Staging/Receipt/Archive-Only R2 + ห้ามเขียนทับ `packageId`, กัน ZIP Bomb & ขนาดไฟล์ 64 MB, กัน Timeline ID case mismatch/tamper + Fail-Closed Auth/RBAC, คืน R1 Presence ให้ `DueDate`/`IssueType`, เข้ารหัส Token ด้วย DPAPI + บังคับ HTTPS, นับลำดับการแก้ไขระหว่าง Push, ย้อน Watermark ใน Quarantine Retry และยกเลิก HTTP ทันทีใน `Dispose()` + กันซิงก์ข้ามเอกสารใน Revit | v21 | `BIMIssueManager-Setup-3.11.0.3.exe` |
 | **v3.11.0.2** | **Security & RLS Hardening, R7 RBAC Fix, Revit Runtime Guard & Web Portal Edit/Preset Parity**: ปิดช่องโหว่ Supabase RLS (`016_rls_and_suspend_hardening.sql`) + Global Suspend Revocation, แก้ R7 Identity/DisplayName Spoofing บนเว็บ, ตรวจ `verificationUrl` ใน `DesktopSignInForm`, เพิ่ม Dynamic Runtime Path + Installer .NET 8/.NET 10 Guard ให้ Revit, และเพิ่ม Web Edit Issue Modal, 3D Pushpin Settings, Free Orbit และ `PresetComboBox` Type/Subtype | v21 | `BIMIssueManager-Setup-3.11.0.2.exe` |
 | **v3.11.0.1** | **Non-Blocking Async Cloud Sync, Revit Modal Owner Fix & Web 3D/UX Polish**: ย้าย Ping/SyncNow เป็น Async พร้อม `CancellationToken` (กด Cancel/X ได้ทันทีโดยไม่ค้างหน้าจอ) ทั้ง Revit และ Navisworks, ผูก Revit DockablePane Modal Owner กับ `MainWindowHandle`, แก้ `&&` เกินใน Cloud Picker, และแก้ Web 3D Highlight/Isolate สำหรับโมเดล Revit/Async + Whole Building Section Box + Compact Header/Pills/Drawer + Mobile Scroll | v21 | `BIMIssueManager-Setup-3.11.0.1.exe` |
@@ -60,6 +61,20 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.11.0.4** (2026-12-08) — Wave 3 Web Frontend, 3D Engine Memory/Context & Draft Isolation
+
+**English**
+
+- **Clock-Skew-Safe Push Eviction & Metadata Queue Parity (`web-portal`)**: Extended `debounced-issue-push.ts` and `PortalProvider.tsx` with `markPendingEditAccepted` (adopting server `canonicalDisplayIds` and recording base revision/package ID) and `shouldEvictAcceptedPendingEdit` (evicting accepted edits via projected timeline entry inclusion regardless of future client clock skew); expanded `mergeQueuedIssueMetadata` to copy all 18 editable metadata fields while preserving strict idempotence; and updated `BuildingWorkspaceProvider.tsx` media/comment handlers (`handleAttachAfter`, `handleSetImageRole`, `handleDeleteImage`, `handlePostComment`) to read from `getIssueForEdit`.
+- **Unpublished Draft Isolation, Workspace Closure & Close Audit Consistency (`web-portal`)**: Added `canViewIssueOnWeb` in `issue-permissions.ts` and enforced unpublished draft (`isPublished === false`) isolation across `/api/issues`, `PortalProvider.tsx`, `Building3dWorkspace.tsx`, `team-notifications.ts`, `report-filter.ts`, and `ClearanceReportPanel.tsx`; fixed stale `dispatchViewportCommand` / `setSelectedIssueId` closures in `BuildingWorkspaceProvider.tsx`; and synchronized `closedBy`/`closedAtUtc` timestamps via `resolveClosedAuditPatch` in `issue-edit.ts`, `handleChangeIssueStatus`, and `issue-snapshot-merge.ts`.
+- **3D VRAM Disposal, WebGL Context Recovery & O(1) IFC Streaming (`TrackAViewport.tsx`)**: Protected shared scene materials (`ghostMat`, `highlightMat`, `clashSideAMat`, `clashSideBMat`) from accidental disposal while disposing per-mesh `origMaterial`, geometries, measure lines, grids, sprites, and root groups; added `webglcontextlost`/`webglcontextrestored` handling (unbinding cleanly before intentional unmount `forceContextLoss()`) with an English/Thai reload overlay; replaced $O(N^2)$ `extractedIndex.some(...)` scanning with an `indexByExpressId` `Map`; and reset `sceneAnchorRef` when all models are removed or a single model is replaced.
+
+**ภาษาไทย**
+
+- **ป้องกัน Pending Edit ค้างข้าม Poll & รักษาข้อมูลค้างครบทุกฟิลด์ (`web-portal`)**: เพิ่ม `markPendingEditAccepted` (อัปเดต `canonicalDisplayIds` และเก็บ base revision/package ID) และ `shouldEvictAcceptedPendingEdit` (เช็คจาก Timeline ID ที่ขึ้นเซิร์ฟเวอร์แล้วโดยไม่พึ่งพานาฬิกาเครื่องลูก) ใน `debounced-issue-push.ts` และ `PortalProvider.tsx`; ขยาย `mergeQueuedIssueMetadata` ให้รวมฟิลด์ที่แก้ค้างไว้ครบทั้ง 18 ฟิลด์; และปรับคำสั่งแนบรูป/เปลี่ยนบทบาทภาพ/ลบรูป/คอมเมนต์ใน `BuildingWorkspaceProvider.tsx` ให้ดึงสถานะล่าสุดจาก `getIssueForEdit`
+- **แยกสิทธิ์ประเด็นแบบร่าง (`Draft`), แก้ Stale Closure & จัดการผู้ปิดงาน (`web-portal`)**: เพิ่ม `canViewIssueOnWeb` ใน `issue-permissions.ts` เพื่อซ่อนประเด็น `isPublished = false` จากสมาชิกที่ไม่ใช่ผู้สร้างและไม่ใช่ Admin ทั้งใน `/api/issues`, `PortalProvider.tsx`, `Building3dWorkspace.tsx`, รายงาน (`report-filter.ts` / `ClearanceReportPanel.tsx`), และกระดิ่งแจ้งเตือน (`team-notifications.ts`); แก้ stale closure ใน `dispatchViewportCommand`; และซิงก์การบันทึก/ล้าง `closedBy` และ `closedAtUtc` ครบทั้ง quick status bar และ concurrent merge
+- **ป้องกันเมมโมรีรั่วใน 3D, กู้คืน WebGL Context Loss & ดัชนี IFC แบบ O(1) (`TrackAViewport.tsx`)**: แยกวัสดุกลางออกจาก `disposeObjectResources` เพื่อไม่ให้วัสดุกลางพังขณะลบโมเดลระหว่าง Dim/Highlight แต่ยังคงทำลาย `origMaterial`, เรขาคณิต, เส้นวัดระยะ, และกริต 3D ครบทุกชิ้น; รองรับ `webglcontextlost`/`webglcontextrestored` พร้อมปุ่มโหลดฉาก 3D ใหม่แบบ 2 ภาษา (EN/TH); เปลี่ยน `extractedIndex.some` เป็น `Map` แบบ $O(1)$; และรีเซ็ต `sceneAnchorRef` เมื่อลบโมเดลออกทั้งหมด
 
 ### **v3.11.0.3** (2026-12-08) — Wave 2 Sync Integrity, Security & Anti-Freeze
 

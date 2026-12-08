@@ -293,6 +293,28 @@ export function mergeProjectedIssues(
         // Copy only values the chosen side really carries; an absent key stays absent (R1 presence).
         if (Object.prototype.hasOwnProperty.call(source, key)) Object.assign(fieldValues, { [key]: source[key] });
         else if (Object.prototype.hasOwnProperty.call(winner, key)) Object.assign(fieldValues, { [key]: undefined });
+        if (field === "status") {
+          if (source.status === "Closed") {
+            if (source.closedBy?.trim()) fieldValues.closedBy = source.closedBy;
+            if (source.closedAtUtc?.trim()) fieldValues.closedAtUtc = source.closedAtUtc;
+          } else if (
+            source.closedBy === "" ||
+            source.closedAtUtc === "" ||
+            other?.status === "Closed" ||
+            previous.status === "Closed"
+          ) {
+            const hasClosedBy =
+              Object.prototype.hasOwnProperty.call(source, "closedBy") ||
+              Object.prototype.hasOwnProperty.call(winner, "closedBy") ||
+              Boolean(other && Object.prototype.hasOwnProperty.call(other, "closedBy"));
+            const hasClosedAt =
+              Object.prototype.hasOwnProperty.call(source, "closedAtUtc") ||
+              Object.prototype.hasOwnProperty.call(winner, "closedAtUtc") ||
+              Boolean(other && Object.prototype.hasOwnProperty.call(other, "closedAtUtc"));
+            if (hasClosedBy) fieldValues.closedBy = "";
+            if (hasClosedAt) fieldValues.closedAtUtc = "";
+          }
+        }
       }
     }
     const carried: Partial<BimIssueModel> = {};

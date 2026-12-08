@@ -217,6 +217,31 @@ export function getChangedIssueEditFields(
   return changed;
 }
 
+export function resolveClosedAuditPatch(
+  previous: Pick<BimIssueModel, "status" | "closedBy" | "closedAtUtc">,
+  nextStatus: BimIssueModel["status"],
+  actor: string,
+  nowUtc: string,
+): { closedBy?: string; closedAtUtc?: string } {
+  if (nextStatus === "Closed") {
+    if (previous.status !== "Closed" || !previous.closedBy?.trim() || !previous.closedAtUtc?.trim()) {
+      return { closedBy: actor, closedAtUtc: nowUtc };
+    }
+    return { closedBy: previous.closedBy, closedAtUtc: previous.closedAtUtc };
+  }
+  if (
+    previous.status === "Closed" ||
+    Boolean(previous.closedBy?.trim()) ||
+    Boolean(previous.closedAtUtc?.trim())
+  ) {
+    return { closedBy: "", closedAtUtc: "" };
+  }
+  return {
+    ...(previous.closedBy !== undefined ? { closedBy: previous.closedBy } : {}),
+    ...(previous.closedAtUtc !== undefined ? { closedAtUtc: previous.closedAtUtc } : {}),
+  };
+}
+
 export function applyIssueEditDraft(
   existing: BimIssueModel,
   draft: IssueEditDraft,
@@ -409,17 +434,14 @@ export function applyIssueEditDraft(
     ? mergeCustomFieldValues(existing.customFieldValues, patchedDraft.customFieldValues)
     : existing.customFieldValues;
 
-  let nextClosedBy = existing.closedBy;
-  let nextClosedAtUtc = existing.closedAtUtc;
-  if (changedFields.includes("Status")) {
-    if (patchedDraft.status === "Closed") {
-      nextClosedBy = options.actor;
-      nextClosedAtUtc = options.nowUtc;
-    } else if (existing.status === "Closed") {
-      if (existing.closedBy !== undefined) nextClosedBy = "";
-      if (existing.closedAtUtc !== undefined) nextClosedAtUtc = "";
-    }
-  }
+  const closedPatch = changedFields.includes("Status")
+    ? resolveClosedAuditPatch(existing, patchedDraft.status, options.actor, options.nowUtc)
+    : {
+        ...(existing.closedBy !== undefined ? { closedBy: existing.closedBy } : {}),
+        ...(existing.closedAtUtc !== undefined ? { closedAtUtc: existing.closedAtUtc } : {}),
+      };
+  const nextClosedBy = closedPatch.closedBy;
+  const nextClosedAtUtc = closedPatch.closedAtUtc;
 
   const nextPublished =
     changedFields.includes("Visibility") && options.allowPublishToggle

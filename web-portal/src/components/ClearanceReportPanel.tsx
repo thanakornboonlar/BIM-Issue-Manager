@@ -200,8 +200,9 @@ export function ClearanceReportPanel({
   const selectAllRef = useRef<HTMLInputElement>(null);
   const nowUtcIso = new Date().toISOString();
   const todayUtc = nowUtcIso.slice(0, 10);
-  const filterOptions = useMemo(() => extractReportFilterOptions(issues), [issues]);
-  const filteredIssues = useMemo(() => filterAndSortReportIssues(issues, filter, todayUtc), [issues, filter, todayUtc]);
+  const reportEligibleIssues = useMemo(() => issues.filter((issue) => issue.isPublished !== false), [issues]);
+  const filterOptions = useMemo(() => extractReportFilterOptions(reportEligibleIssues), [reportEligibleIssues]);
+  const filteredIssues = useMemo(() => filterAndSortReportIssues(reportEligibleIssues, filter, todayUtc), [reportEligibleIssues, filter, todayUtc]);
   const selectedIssues = useMemo(() => filteredIssues.filter((issue) => selectedIds.has(issue.id)), [filteredIssues, selectedIds]);
   const exportTargetIssues = selectedIssues.length ? selectedIssues : filteredIssues;
   const allSelected = selectedIssues.length > 0 && selectedIssues.length === filteredIssues.length;
@@ -218,9 +219,9 @@ export function ClearanceReportPanel({
   const selectAllLabel = isTH ? "เลือกทุกแถวที่กรอง" : "Select all filtered rows";
   const statusCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const { status } of issues) counts.set(status, (counts.get(status) ?? 0) + 1);
+    for (const { status } of reportEligibleIssues) counts.set(status, (counts.get(status) ?? 0) + 1);
     return counts;
-  }, [issues]);
+  }, [reportEligibleIssues]);
 
   const openActiveCount = kpiIssues.filter((issue) =>
     issue.status === "Open" || issue.status === "InProgress" || issue.status === "Pending").length;

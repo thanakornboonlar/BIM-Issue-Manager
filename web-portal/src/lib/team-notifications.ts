@@ -129,6 +129,7 @@ export function buildTeamNotifications({
     for (const building of project.buildings) {
       const buildingLabel = [building.buildingCode, building.buildingName].filter(Boolean).join(" · ");
       for (const issue of building.issues) {
+        if (issue.isPublished === false) continue;
         const role = resolveIssueParticipantRole(issue, userIdentityTokens);
         const timeline = issue.timeline?.length ? issue.timeline : [fallbackTimelineEntry(issue)];
         for (const entry of timeline) {

@@ -98,6 +98,84 @@ export interface PendingIssueEdit {
   issue: BimIssueModel;
   previous?: BimIssueModel;
   accepted?: boolean;
+  acceptedBaseRevision?: number;
+  acceptedPackageId?: string;
+}
+
+export function markPendingEditAccepted(
+  mutation: PendingIssueEdit,
+  pendingMap: Map<string, PendingIssueEdit> | undefined,
+  options?: {
+    baseRevision?: number;
+    packageId?: string;
+    canonicalDisplayIds?: Record<string, string>;
+  },
+): void {
+  mutation.accepted = true;
+  mutation.acceptedBaseRevision = options?.baseRevision;
+  mutation.acceptedPackageId = options?.packageId;
+
+  const canonicalId = options?.canonicalDisplayIds?.[mutation.issue.id.toLowerCase()]?.trim();
+  if (canonicalId && mutation.issue.displayId !== canonicalId) {
+    mutation.issue = { ...mutation.issue, displayId: canonicalId };
+  }
+
+  const newer = pendingMap?.get(mutation.issue.id);
+  if (newer && newer !== mutation) {
+    newer.previous = mutation.issue;
+    if (canonicalId && newer.issue.displayId !== canonicalId) {
+      newer.issue = { ...newer.issue, displayId: canonicalId };
+    }
+  }
+}
+
+export function shouldEvictAcceptedPendingEdit(
+  edit: PendingIssueEdit,
+  context: {
+    deletedIds: ReadonlySet<string>;
+    projected?: BimIssueModel;
+    snapshotRevision?: number;
+    watermarkPackageId?: string | null;
+  },
+): boolean {
+  if (context.deletedIds.has(edit.issue.id.toLowerCase())) return true;
+  if (!edit.accepted || !context.projected) return false;
+
+  if (
+    edit.acceptedPackageId &&
+    context.watermarkPackageId &&
+    edit.acceptedPackageId === context.watermarkPackageId
+  ) {
+    return true;
+  }
+
+  if (!edit.previous && (edit.issue.timeline ?? []).length === 0) {
+    return true;
+  }
+
+  const prevIds = new Set(
+    (edit.previous?.timeline ?? []).map((entry) => (entry.id ?? "").trim().toLowerCase()).filter(Boolean),
+  );
+  const addedIds = (edit.issue.timeline ?? [])
+    .map((entry) => (entry.id ?? "").trim().toLowerCase())
+    .filter((id) => Boolean(id) && !prevIds.has(id));
+
+  if (addedIds.length > 0) {
+    const projectedTimelineIds = new Set(
+      (context.projected.timeline ?? []).map((entry) => (entry.id ?? "").trim().toLowerCase()).filter(Boolean),
+    );
+    if (addedIds.every((id) => projectedTimelineIds.has(id))) {
+      return true;
+    }
+  } else if (
+    typeof edit.acceptedBaseRevision === "number" &&
+    typeof context.snapshotRevision === "number" &&
+    context.snapshotRevision > edit.acceptedBaseRevision
+  ) {
+    return true;
+  }
+
+  return Date.parse(context.projected.updatedAtUtc) >= Date.parse(edit.issue.updatedAtUtc);
 }
 
 // Keep unsent and in-flight edits visible even if another client has a newer timestamp.
@@ -117,18 +195,80 @@ export function overlayPendingIssueEdits(
   return [...rows.values()];
 }
 
+const QUEUED_METADATA_KEYS = [
+  "title",
+  "description",
+  "status",
+  "priority",
+  "discipline",
+  "assignee",
+  "watchers",
+  "dueDate",
+  "startDate",
+  "level",
+  "location",
+  "rootCause",
+  "issueType",
+  "issueSubtype",
+  "isPublished",
+  "closedBy",
+  "closedAtUtc",
+  "customFieldValues",
+] as const satisfies readonly (keyof BimIssueModel)[];
+
+function sameQueuedMetadataValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((v, i) => v === b[i]);
+  }
+  if (a && b && typeof a === "object" && typeof b === "object" && !Array.isArray(a) && !Array.isArray(b)) {
+    const recA = a as Record<string, unknown>;
+    const recB = b as Record<string, unknown>;
+    const keysA = Object.keys(recA);
+    const keysB = Object.keys(recB);
+    return keysA.length === keysB.length && keysA.every((k) => Object.prototype.hasOwnProperty.call(recB, k) && recA[k] === recB[k]);
+  }
+  return false;
+}
+
 export function mergeQueuedIssueMetadata(issue: BimIssueModel, queued: BimIssueModel): BimIssueModel {
-  const timelineIds = new Set(issue.timeline.map((entry) => entry.id));
-  const missing = queued.timeline.filter((entry) => !timelineIds.has(entry.id));
-  if (!missing.length && issue.status === queued.status && issue.assignee === queued.assignee &&
-      issue.watchers.length === queued.watchers.length && issue.watchers.every((watcher, index) => watcher === queued.watchers[index])) {
+  const timelineIds = new Set(
+    (issue.timeline ?? []).map((entry) => (entry.id ?? "").trim().toLowerCase()).filter(Boolean),
+  );
+  const missing = (queued.timeline ?? []).filter((entry) => {
+    const norm = (entry.id ?? "").trim().toLowerCase();
+    return norm ? !timelineIds.has(norm) : !issue.timeline.some((existing) => existing.id === entry.id);
+  });
+
+  let metadataDiffers = false;
+  for (const key of QUEUED_METADATA_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(queued, key)) continue;
+    if (!Object.prototype.hasOwnProperty.call(issue, key) || !sameQueuedMetadataValue(issue[key], queued[key])) {
+      metadataDiffers = true;
+      break;
+    }
+  }
+
+  if (!missing.length && !metadataDiffers) {
     return issue;
   }
+
+  const patch: Partial<BimIssueModel> = {};
+  for (const key of QUEUED_METADATA_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(queued, key)) {
+      Object.assign(patch, { [key]: queued[key] });
+    }
+  }
+  if (queued.updatedAtUtc && (!issue.updatedAtUtc || Date.parse(queued.updatedAtUtc) > Date.parse(issue.updatedAtUtc))) {
+    patch.updatedAtUtc = queued.updatedAtUtc;
+    if (Object.prototype.hasOwnProperty.call(queued, "updatedBy")) {
+      patch.updatedBy = queued.updatedBy;
+    }
+  }
+
   return {
     ...issue,
-    status: queued.status,
-    assignee: queued.assignee,
-    watchers: queued.watchers,
+    ...patch,
     timeline: [...issue.timeline, ...missing].sort((a, b) => b.occurredAtUtc.localeCompare(a.occurredAtUtc)),
   };
 }

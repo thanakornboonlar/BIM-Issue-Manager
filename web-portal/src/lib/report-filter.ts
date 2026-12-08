@@ -17,6 +17,7 @@ export interface ReportFilterState {
   rootCause: string;
   overdueOnly: boolean;
   photoFilter: ReportPhotoFilter;
+  includeDrafts?: boolean;
   sortBy: IssueSortMode;
   sortDir: ReportSortDir;
 }
@@ -72,7 +73,7 @@ export function reportImageSource(image: IssueImageEntry): string | undefined {
   return issueMediaSource(image)?.trim() || undefined;
 }
 
-export function extractReportFilterOptions(issues: BimIssueModel[]) {
+export function extractReportFilterOptions(issues: BimIssueModel[], options?: { includeDrafts?: boolean }) {
   const levels = new Set<string>();
   const assignees = new Set<string>();
   const clashTests = new Set<string>();
@@ -81,6 +82,7 @@ export function extractReportFilterOptions(issues: BimIssueModel[]) {
   let hasSources = false;
 
   for (const issue of issues) {
+    if (!options?.includeDrafts && issue.isPublished === false) continue;
     const level = issue.level?.trim();
     const assignee = issue.assignee?.trim();
     const clashTest = issue.clashTestName?.trim();
@@ -127,6 +129,7 @@ export function filterAndSortReportIssues(
   const query = filter.search.trim().toLowerCase();
   const statuses = new Set(filter.statuses);
   const filtered = issues.filter((issue) => {
+    if (!filter.includeDrafts && issue.isPublished === false) return false;
     const level = issue.level?.trim() || "(No Level)";
     const assignee = issue.assignee?.trim() || "__unassigned__";
     if (statuses.size && !statuses.has(issue.status)) return false;
@@ -203,17 +206,18 @@ function escapeCsvCell(value: string): string {
 
 export function serializeReportIssuesCsv(
   issues: BimIssueModel[],
-  options?: { includeDescription?: boolean; nowUtcIso?: string },
+  options?: { includeDescription?: boolean; includeDrafts?: boolean; nowUtcIso?: string },
 ): string {
   const includeDescription = options?.includeDescription !== false;
   const nowUtcIso = options?.nowUtcIso ?? new Date().toISOString();
+  const exportRows = options?.includeDrafts ? issues : issues.filter((issue) => issue.isPublished !== false);
   const columns = [
     "DisplayId", "Title", "Status", "Priority", "Level", "Location", "Assignee", "Watchers",
     "DueDate", "Overdue", "IssueType", "SourceType", "ClashTest", "RootCause", "ImageCount", "UpdatedAtUtc",
   ];
   if (includeDescription) columns.push("Description");
 
-  const rows = issues.map((issue) => {
+  const rows = exportRows.map((issue) => {
     const cells = [
       issue.displayId || issue.id, issue.title ?? "", issue.status ?? "", issue.priority ?? "",
       issue.level ?? "", issue.location ?? "", issue.assignee?.trim() || "Unassigned",

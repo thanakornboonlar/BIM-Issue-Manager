@@ -1960,7 +1960,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
         activeProject &&
         activeBuilding &&
         (() => {
-          const ctxIssue = activeBuilding.issues.find((i) => i.id === cardContextMenu.issueId);
+          const ctxIssue = issues.find((i) => i.id === cardContextMenu.issueId);
           if (!ctxIssue) return null;
           const pRole = resolveIssueParticipantRole(ctxIssue, userIdentityTokens);
           const canChangeStatus = canChangeIssueStatusOnWeb({
@@ -2064,7 +2064,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
       {quickGallery &&
         activeBuilding &&
         (() => {
-          const galIssue = activeBuilding.issues.find((i) => i.id === quickGallery.issueId);
+          const galIssue = issues.find((i) => i.id === quickGallery.issueId);
           const imgs = galIssue?.images.filter((img) => Boolean(issueMediaSource(img))) ?? [];
           if (!galIssue || imgs.length === 0) return null;
           const safeIdx = ((quickGallery.index % imgs.length) + imgs.length) % imgs.length;

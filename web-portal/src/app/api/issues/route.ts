@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { computeBuildingIssueSummary } from "@/lib/building-issue-cache";
 import { getBuildingIssueSnapshot, isIssueWorkspaceId } from "@/lib/cloud-issues-store";
+import { buildUserIdentityTokens, canViewIssueOnWeb } from "@/lib/issue-permissions";
 import { authenticateWebRequest, extractBearerToken } from "@/lib/server-auth";
 import { createServiceSupabase } from "@/lib/supabase";
 
@@ -21,6 +23,8 @@ export async function GET(req: NextRequest) {
     const guestToken = (params.get("token") || "").trim();
     const isGuest = Boolean(guestToken && !extractBearerToken(req) && !rebuild);
     let mediaValidUntil: number | undefined;
+    let isAdminViewer = false;
+    let viewerTokens: string[] = [];
     if (isGuest) {
       if (!isIssueWorkspaceId(projectId) || !isIssueWorkspaceId(buildingId) || guestToken.length > 256) return fail("Invalid share link.", 403);
       const svc = createServiceSupabase();
@@ -34,11 +38,27 @@ export async function GET(req: NextRequest) {
     } else {
       const auth = await authenticateWebRequest(req, { projectId, minRole: rebuild ? "admin" : "member" });
       if (!auth.ok) return fail(auth.error, auth.status);
+      isAdminViewer = Boolean(auth.user.isSuperAdmin || auth.user.projectRole === "TeamAdmin");
+      if (!isAdminViewer) {
+        viewerTokens = buildUserIdentityTokens({
+          displayName: auth.user.displayName,
+          email: auth.user.email,
+        });
+      }
     }
     const snapshot = await getBuildingIssueSnapshot({ projectId, buildingId }, { sinceRevision, forceRebuild: rebuild, mediaValidUntil, publishedOnly: isGuest });
     if ("notFound" in snapshot) return fail("Building not found.", 404);
     if (isGuest && "fallbackToLegacyPull" in snapshot) return fail("Guest issue sharing requires the issue snapshot schema.", 503);
     if (isGuest && "teamMembers" in snapshot) snapshot.teamMembers = [];
+    if (!isGuest && !isAdminViewer && "issues" in snapshot) {
+      const visibleIssues = snapshot.issues.filter((issue) =>
+        canViewIssueOnWeb({ issue, isAdmin: false, userTokens: viewerTokens })
+      );
+      if (visibleIssues.length !== snapshot.issues.length) {
+        snapshot.issues = visibleIssues;
+        snapshot.issueSummary = computeBuildingIssueSummary(visibleIssues, snapshot.issueSummary);
+      }
+    }
     return NextResponse.json({ ok: true, ...snapshot }, { headers });
   } catch (error) {
     console.warn("Issue snapshot request failed:", error);

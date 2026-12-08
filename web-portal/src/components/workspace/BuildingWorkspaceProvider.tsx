@@ -18,7 +18,7 @@ import {
   resolveIssueIdFromQuery,
   resolveIssueParticipantRole
 } from "@/lib/issue-permissions";
-import { applyIssueEditDraft, type IssueEditDraft } from "@/lib/issue-edit";
+import { applyIssueEditDraft, resolveClosedAuditPatch, type IssueEditDraft } from "@/lib/issue-edit";
 import {
   DEFAULT_ISSUE_SORT,
   sortIssuesDirectional,
@@ -116,17 +116,20 @@ function useBuildingState() {
     if (queryIssue) rememberIssueId(queryIssue);
   }, [queryIssue]);
 
-  const setSelectedIssueId = (issueId: string) => {
-    rememberIssueId(issueId);
-    if (routeTab !== "3d" || !activeProject || !activeBuilding) return;
-    const issue = issues.find((item) => item.id === issueId);
-    if (issue && queryIssue !== issue.id) {
-      router.replace(buildBuildingTabUrl(activeProject.id, activeBuilding.id, "3d", {
-        ...linkContext,
-        issue: issue.displayId || issue.id,
-      }), { scroll: false });
-    }
-  };
+  const setSelectedIssueId = useCallback(
+    (issueId: string) => {
+      rememberIssueId(issueId);
+      if (routeTab !== "3d" || !activeProject || !activeBuilding) return;
+      const issue = issues.find((item) => item.id === issueId);
+      if (issue && queryIssue !== issue.id) {
+        router.replace(buildBuildingTabUrl(activeProject.id, activeBuilding.id, "3d", {
+          ...linkContext,
+          issue: issue.displayId || issue.id,
+        }), { scroll: false });
+      }
+    },
+    [routeTab, activeProject, activeBuilding, issues, queryIssue, router, linkContext]
+  );
 
   const [searchQuery, setSearchQuery] = useState("");
   // Multi-select status filter: empty array = every status (no filter).
@@ -367,13 +370,14 @@ function useBuildingState() {
         seq: (prev?.seq ?? 0) + 1,
       }));
     },
-    []
+    [setSelectedIssueId]
   );
 
   const handleAttachAfter = (issueId: string, dataUrl?: string) => {
     if (!activeProject || !activeBuilding) return;
-    const target = activeBuilding.issues.find((iss) => iss.id === issueId);
+    const target = getIssueForEdit(activeBuilding, issueId);
     if (
+      !target ||
       !canAttachOrReplyOnWeb({
         issue: target,
         isReadOnly: effectiveReadOnly,
@@ -383,48 +387,46 @@ function useBuildingState() {
     ) {
       return;
     }
-    const actorName = authUser?.displayName || "Modeler";
+    const actorName = authUser?.displayName || authUser?.email || "Modeler";
     const nowUtc = new Date().toISOString();
-    const newImgId = `after-${Date.now()}`;
-    const updatedIssues = activeBuilding.issues.map((iss) => {
-      if (iss.id !== issueId) return iss;
-      const updatedImages = [
+    const newImgId = globalThis.crypto?.randomUUID?.() ?? `after-${Date.now()}`;
+    const updatedImages = [
+      {
+        id: newImgId,
+        imageRole: "After" as const,
+        displayOrder: 0,
+        createdAtUtc: nowUtc,
+        dataUrl,
+        caption: isTH ? "อัปโหลดภาพ After จาก Web Portal / 3D ✓" : "Attached After snapshot ✓",
+      },
+      ...target.images.map((im) => ({ ...im, displayOrder: im.displayOrder + 1 })),
+    ];
+    const editedIssue: BimIssueModel = {
+      ...target,
+      images: updatedImages,
+      updatedAtUtc: nowUtc,
+      updatedBy: actorName,
+      timeline: [
         {
-          id: newImgId,
-          imageRole: "After" as const,
-          displayOrder: 0,
-          createdAtUtc: nowUtc,
-          dataUrl,
-          caption: isTH ? "อัปโหลดภาพ After จาก Web Portal / 3D ✓" : "Attached After snapshot ✓",
+          id: newIssueEditTimelineId(),
+          kind: "Updated" as const,
+          category: "MEDIA" as const,
+          actor: actorName,
+          occurredAtUtc: nowUtc,
+          fieldName: "Images",
         },
-        ...iss.images.map((im) => ({ ...im, displayOrder: im.displayOrder + 1 })),
-      ];
-      return {
-        ...iss,
-        images: updatedImages,
-        updatedAtUtc: nowUtc,
-        updatedBy: actorName,
-        timeline: [
-          {
-            id: `tl-${Date.now()}`,
-            kind: "Updated" as const,
-            category: "MEDIA" as const,
-            actor: actorName,
-            occurredAtUtc: nowUtc,
-            fieldName: "Images",
-          },
-          ...iss.timeline,
-        ],
-      };
-    });
+        ...target.timeline,
+      ],
+    };
+    const nextIssues = activeBuilding.issues.map((iss) => (iss.id === issueId ? editedIssue : iss));
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
-      issues: updatedIssues,
+      issues: b.issues.map((iss) => (iss.id === issueId ? editedIssue : iss)),
     }));
     void pushWebUpdatesToCloud(
       activeProject,
-      { ...activeBuilding, issues: updatedIssues },
-      `${target?.displayId || issueId}: Attached After snapshot (${actorName})`,
+      { ...activeBuilding, issues: nextIssues },
+      `${target.displayId || issueId}: Attached After snapshot (${actorName})`,
       { changedIssueId: issueId, includeExistingImages: true }
     );
   };
@@ -515,11 +517,13 @@ function useBuildingState() {
     ) {
       return;
     }
-    const actorName = authUser?.displayName || "Modeler";
+    const actorName = authUser?.displayName || authUser?.email || "Modeler";
     const nowUtc = new Date().toISOString();
+    const closedPatch = resolveClosedAuditPatch(target, nextStatus, actorName, nowUtc);
     const edited: BimIssueModel = {
       ...target,
       status: nextStatus,
+      ...closedPatch,
       updatedAtUtc: nowUtc,
       updatedBy: actorName,
       timeline: [
@@ -710,8 +714,9 @@ function useBuildingState() {
 
   const handleSetImageRole = (issueId: string, imageId: string, role: ImageRole) => {
     if (!activeProject || !activeBuilding) return;
-    const target = activeBuilding.issues.find((iss) => iss.id === issueId);
+    const target = getIssueForEdit(activeBuilding, issueId);
     if (
+      !target ||
       !canAttachOrReplyOnWeb({
         issue: target,
         isReadOnly: effectiveReadOnly,
@@ -721,50 +726,49 @@ function useBuildingState() {
     ) {
       return;
     }
-    const actorName = authUser?.displayName || "Modeler";
+    const actorName = authUser?.displayName || authUser?.email || "Modeler";
     const nowUtc = new Date().toISOString();
-    const updatedIssues = activeBuilding.issues.map((iss) => {
-      if (iss.id !== issueId) return iss;
-      const updatedImages = iss.images.map((im) => {
-        if (im.id === imageId) return { ...im, imageRole: role };
-        if (role !== "" && im.imageRole === role) return { ...im, imageRole: "" as ImageRole };
-        return im;
-      });
-      return {
-        ...iss,
-        images: updatedImages,
-        updatedAtUtc: nowUtc,
-        updatedBy: actorName,
-        timeline: [
-          {
-            id: `tl-${Date.now()}`,
-            kind: "Updated" as const,
-            category: "MEDIA" as const,
-            actor: actorName,
-            occurredAtUtc: nowUtc,
-            fieldName: "ImageRole",
-            newValue: role || "None",
-          },
-          ...iss.timeline,
-        ],
-      };
+    const updatedImages = target.images.map((im) => {
+      if (im.id === imageId) return { ...im, imageRole: role };
+      if (role !== "" && im.imageRole === role) return { ...im, imageRole: "" as ImageRole };
+      return im;
     });
+    const editedIssue: BimIssueModel = {
+      ...target,
+      images: updatedImages,
+      updatedAtUtc: nowUtc,
+      updatedBy: actorName,
+      timeline: [
+        {
+          id: newIssueEditTimelineId(),
+          kind: "Updated" as const,
+          category: "MEDIA" as const,
+          actor: actorName,
+          occurredAtUtc: nowUtc,
+          fieldName: "ImageRole",
+          newValue: role || "None",
+        },
+        ...target.timeline,
+      ],
+    };
+    const nextIssues = activeBuilding.issues.map((iss) => (iss.id === issueId ? editedIssue : iss));
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
-      issues: updatedIssues,
+      issues: b.issues.map((iss) => (iss.id === issueId ? editedIssue : iss)),
     }));
     void pushWebUpdatesToCloud(
       activeProject,
-      { ...activeBuilding, issues: updatedIssues },
-      `${target?.displayId || issueId}: Set image role ${role || "None"} (${actorName})`,
+      { ...activeBuilding, issues: nextIssues },
+      `${target.displayId || issueId}: Set image role ${role || "None"} (${actorName})`,
       { changedIssueId: issueId, includeExistingImages: true }
     );
   };
 
   const handleDeleteImage = (issueId: string, imageId: string) => {
     if (!activeProject || !activeBuilding) return;
-    const target = activeBuilding.issues.find((iss) => iss.id === issueId);
+    const target = getIssueForEdit(activeBuilding, issueId);
     if (
+      !target ||
       !canAttachOrReplyOnWeb({
         issue: target,
         isReadOnly: effectiveReadOnly,
@@ -774,49 +778,48 @@ function useBuildingState() {
     ) {
       return;
     }
-    const actorName = authUser?.displayName || "Modeler";
+    const actorName = authUser?.displayName || authUser?.email || "Modeler";
     const nowUtc = new Date().toISOString();
-    const updatedIssues = activeBuilding.issues.map((iss) => {
-      if (iss.id !== issueId) return iss;
-      const deletedSet = new Set(iss.deletedImageIds ?? []);
-      deletedSet.add(imageId);
-      return {
-        ...iss,
-        images: iss.images.filter((im) => im.id !== imageId),
-        deletedImageIds: Array.from(deletedSet),
-        updatedAtUtc: nowUtc,
-        updatedBy: actorName,
-        timeline: [
-          {
-            id: `tl-${Date.now()}`,
-            kind: "Updated" as const,
-            category: "MEDIA" as const,
-            actor: actorName,
-            occurredAtUtc: nowUtc,
-            fieldName: "Images",
-            previousValue: "1 photo",
-            newValue: "Removed",
-          },
-          ...iss.timeline,
-        ],
-      };
-    });
+    const deletedSet = new Set(target.deletedImageIds ?? []);
+    deletedSet.add(imageId);
+    const editedIssue: BimIssueModel = {
+      ...target,
+      images: target.images.filter((im) => im.id !== imageId),
+      deletedImageIds: Array.from(deletedSet),
+      updatedAtUtc: nowUtc,
+      updatedBy: actorName,
+      timeline: [
+        {
+          id: newIssueEditTimelineId(),
+          kind: "Updated" as const,
+          category: "MEDIA" as const,
+          actor: actorName,
+          occurredAtUtc: nowUtc,
+          fieldName: "Images",
+          previousValue: "1 photo",
+          newValue: "Removed",
+        },
+        ...target.timeline,
+      ],
+    };
+    const nextIssues = activeBuilding.issues.map((iss) => (iss.id === issueId ? editedIssue : iss));
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
-      issues: updatedIssues,
+      issues: b.issues.map((iss) => (iss.id === issueId ? editedIssue : iss)),
     }));
     void pushWebUpdatesToCloud(
       activeProject,
-      { ...activeBuilding, issues: updatedIssues },
-      `${target?.displayId || issueId}: Removed photo (${actorName})`,
+      { ...activeBuilding, issues: nextIssues },
+      `${target.displayId || issueId}: Removed photo (${actorName})`,
       { changedIssueId: issueId }
     );
   };
 
   const handlePostComment = (issueId: string, body: string) => {
     if (!activeProject || !activeBuilding) return;
-    const target = activeBuilding.issues.find((iss) => iss.id === issueId);
+    const target = getIssueForEdit(activeBuilding, issueId);
     if (
+      !target ||
       !canAttachOrReplyOnWeb({
         issue: target,
         isReadOnly: effectiveReadOnly,
@@ -826,36 +829,33 @@ function useBuildingState() {
     ) {
       return;
     }
-    const actorName = authUser?.displayName || "Modeler";
+    const actorName = authUser?.displayName || authUser?.email || "Modeler";
     const nowUtc = new Date().toISOString();
-    const nextIssues = activeBuilding.issues.map((iss) =>
-      iss.id !== issueId
-        ? iss
-        : {
-          ...iss,
-          updatedAtUtc: nowUtc,
-          updatedBy: actorName,
-          timeline: [
-            {
-              id: `tl-${Date.now()}`,
-              kind: "CommentAdded" as const,
-              category: "COMMENT" as const,
-              actor: actorName,
-              occurredAtUtc: nowUtc,
-              commentBody: body,
-            },
-            ...iss.timeline,
-          ],
-        }
-    );
+    const editedIssue: BimIssueModel = {
+      ...target,
+      updatedAtUtc: nowUtc,
+      updatedBy: actorName,
+      timeline: [
+        {
+          id: newIssueEditTimelineId(),
+          kind: "CommentAdded" as const,
+          category: "COMMENT" as const,
+          actor: actorName,
+          occurredAtUtc: nowUtc,
+          commentBody: body,
+        },
+        ...target.timeline,
+      ],
+    };
+    const nextIssues = activeBuilding.issues.map((iss) => (iss.id === issueId ? editedIssue : iss));
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
-      issues: nextIssues,
+      issues: b.issues.map((iss) => (iss.id === issueId ? editedIssue : iss)),
     }));
     void pushWebUpdatesToCloud(
       activeProject,
       { ...activeBuilding, issues: nextIssues },
-      `${target?.displayId || issueId}: Comment by ${actorName}`,
+      `${target.displayId || issueId}: Comment by ${actorName}`,
       { changedIssueId: issueId }
     );
   };
