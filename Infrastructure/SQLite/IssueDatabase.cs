@@ -13,7 +13,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase : IDisposable
     {
-        internal const int CurrentSchemaVersion = 21;
+        internal const int CurrentSchemaVersion = 22;
+        internal bool CloudOutboxEnabled { get; set; }
         private readonly string _connectionString;
         private readonly string _readOnlyConnectionString;
         private readonly object _gate = new object();
@@ -612,6 +613,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     issue.CreatedBy,
                     issue.CreatedAtUtc,
                     CreateCreationChanges(issue, fieldNames));
+                EnqueueCloudMutationInTransaction(connection, transaction, issue.Id, "Upsert");
                 transaction.Commit();
                 issue.AssignIssueNumber(issueNumber);
             }
@@ -671,6 +673,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     issue.CreatedBy,
                     issue.CreatedAtUtc,
                     creation);
+                EnqueueCloudMutationInTransaction(connection, transaction, issue.Id, "Upsert");
 
                 transaction.Commit();
                 issue.AssignIssueNumber(issueNumber);
@@ -879,6 +882,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         issue.CreatedBy,
                         issue.CreatedAtUtc,
                         CreateCreationChanges(issue, fieldNames));
+                    EnqueueCloudMutationInTransaction(connection, transaction, issue.Id, "Upsert");
                     insertedIssueNumbers.Add(
                         new KeyValuePair<Issue, long>(issue, issueNumber));
                     addedCount++;
@@ -955,6 +959,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             command.ExecuteNonQuery();
             InsertHistory(connection, transaction, current.Id, IssueHistoryAction.Updated, actor, now,
                 new[] { new IssueHistoryChange("SourceReference", current.SourceReference, target) });
+            EnqueueCloudMutationInTransaction(connection, transaction, current.Id, "Patch", new[] { "SourceReference" });
             transaction.Commit();
         }
 
@@ -1015,7 +1020,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             transaction.Commit();
         }
 
-        private static void UpdateIssueInTransaction(
+        private void UpdateIssueInTransaction(
             SQLiteConnection connection,
             SQLiteTransaction transaction,
             Issue issue,
@@ -1084,6 +1089,34 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     actor,
                     issue.UpdatedAtUtc,
                     changes, receipt);
+            }
+
+            var outboxFields = changes.Select(c => c.FieldName).ToList();
+            if (previousIssue.CoordinateMode != issue.CoordinateMode)
+            {
+                outboxFields.Add("CoordinateMode");
+            }
+            if (previousIssue.PinMetersX != issue.PinMetersX || previousIssue.PinMetersY != issue.PinMetersY || previousIssue.PinMetersZ != issue.PinMetersZ)
+            {
+                outboxFields.Add("PinMeters");
+            }
+            if (!SpatialMetadataSerializer.CameraEquals(previousIssue.CameraPose, issue.CameraPose))
+            {
+                outboxFields.Add("CameraPose");
+            }
+            if (!SpatialMetadataSerializer.ElementRefsEqual(previousIssue.ElementRefs, issue.ElementRefs))
+            {
+                outboxFields.Add("ElementRefs");
+            }
+
+            if (outboxFields.Count > 0)
+            {
+                EnqueueCloudMutationInTransaction(
+                    connection,
+                    transaction,
+                    issue.Id,
+                    "Patch",
+                    outboxFields);
             }
         }
 
@@ -1168,7 +1201,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             command.ExecuteNonQuery();
         }
 
-        private static void DeleteIssueInTransaction(
+        private void DeleteIssueInTransaction(
             SQLiteConnection connection,
             SQLiteTransaction transaction,
             Guid issueId,
@@ -1274,6 +1307,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     throw new InvalidOperationException(
                         "The issue could not be deleted because it no longer exists.");
                 }
+            }
+
+            if (incomingTombstone == null)
+            {
+                EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Delete");
             }
         }
 
@@ -1572,6 +1610,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                                 previousReference,
                                 newReference)
                         });
+                    EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Patch", new[] { "ViewpointReference" });
                 }
 
                 transaction.Commit();
@@ -1677,6 +1716,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     }
 
                     command.ExecuteNonQuery();
+                }
+
+                var spatialFields = new List<string>();
+                if (coordinateMode.HasValue) spatialFields.Add("CoordinateMode");
+                if (updatePinMeters) spatialFields.Add("PinMeters");
+                if (updateCameraPose) spatialFields.Add("CameraPose");
+                if (updateElementRefs) spatialFields.Add("ElementRefs");
+                if (spatialFields.Count > 0)
+                {
+                    EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Patch", spatialFields);
                 }
 
                 transaction.Commit();
@@ -1805,6 +1854,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     {
                         new IssueHistoryChange("Images", null, imageId.ToString("D"))
                     });
+                EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Media", payloadJson: imageId.ToString("D"));
                 transaction.Commit();
             }
 
@@ -1896,6 +1946,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             prevRoleStr,
                             imageId.ToString("D") + ":" + newRoleStr)
                     });
+                EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Media", payloadJson: imageId.ToString("D"));
                 transaction.Commit();
                 return true;
             }
@@ -2061,6 +2112,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             FormatImageOrder(currentOrder),
                             FormatImageOrder(requestedOrder))
                     });
+                if (requestedOrder.Count > 0)
+                {
+                    EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Media", payloadJson: requestedOrder[0].ToString("D"));
+                }
                 transaction.Commit();
                 return true;
             }
@@ -2088,6 +2143,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             UpdateIssueImageTimestamp(connection, transaction, issueId, now);
             InsertHistory(connection, transaction, issueId, IssueHistoryAction.Updated, GetActorName(), now,
                 new[] { new IssueHistoryChange("ImageEdited", previousId.ToString("D"), newId.ToString("D")) }, operationId);
+            EnqueueCloudMutationInTransaction(connection, transaction, issueId, "MediaDelete", payloadJson: "image:" + previousId.ToString("D"));
+            EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Media", payloadJson: newId.ToString("D"));
             transaction.Commit();
         }
 
@@ -2138,6 +2195,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             null,
                             imageId.ToString("D"))
                     }, operationId);
+                EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Media", payloadJson: imageId.ToString("D"));
                 transaction.Commit();
             }
         }
@@ -2221,6 +2279,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     {
                         new IssueHistoryChange("Images", imageId.ToString("D"), null)
                     });
+                EnqueueCloudMutationInTransaction(connection, transaction, issueId, "MediaDelete", payloadJson: "image:" + imageId.ToString("D"));
                 transaction.Commit();
                 return image;
             }
@@ -2677,6 +2736,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     {
                         new IssueHistoryChange("Attachments", null, safeName)
                     });
+                EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Media", payloadJson: attachmentId.ToString("D"));
                 transaction.Commit();
             }
 
@@ -2849,6 +2909,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         new IssueHistoryChange("Attachments", attachment.OriginalFileName, null),
                         new IssueHistoryChange("AttachmentRemovedId", attachment.Id.ToString("D"), null)
                     });
+                EnqueueCloudMutationInTransaction(connection, transaction, issueId, "MediaDelete", payloadJson: "attachment:" + attachment.Id.ToString("D"));
                 transaction.Commit();
                 return attachment;
             }
@@ -2926,6 +2987,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     {
                         new IssueHistoryChange("Comment", null, comment.Body)
                     });
+                EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Comment", payloadJson: comment.Id.ToString("D"));
                 transaction.Commit();
             }
 
@@ -5490,6 +5552,418 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
 
             return result;
+        }
+
+        // ---------------- Cloud-Direct Sync State & Outbox (Schema v22) ----------------
+
+        internal void GetCloudSyncState(out string projectId, out string buildingId, out long lastRevision, out DateTime? lastSyncedAtUtc)
+        {
+            projectId = string.Empty;
+            buildingId = string.Empty;
+            lastRevision = 0;
+            lastSyncedAtUtc = null;
+
+            using var connection = OpenConnection();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "SELECT ProjectId, BuildingId, LastRevision, LastSyncedAtUtc FROM CloudSyncState WHERE Id = 1 LIMIT 1;";
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read()) return;
+            projectId = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
+            buildingId = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+            lastRevision = reader.IsDBNull(2) ? 0L : Convert.ToInt64(reader.GetValue(2), CultureInfo.InvariantCulture);
+            if (!reader.IsDBNull(3))
+            {
+                var stamp = reader.GetString(3);
+                if (!string.IsNullOrWhiteSpace(stamp))
+                {
+                    lastSyncedAtUtc = ParseUtc(stamp);
+                }
+            }
+        }
+
+        internal void SetCloudSyncState(string projectId, string buildingId, long lastRevision, DateTime? lastSyncedAtUtc)
+        {
+            if (IsReadOnly) return;
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText =
+                    @"INSERT INTO CloudSyncState (Id, ProjectId, BuildingId, LastRevision, LastSyncedAtUtc)
+                      VALUES (1, @ProjectId, @BuildingId, @LastRevision, @LastSyncedAtUtc)
+                      ON CONFLICT(Id) DO UPDATE SET
+                          ProjectId = excluded.ProjectId,
+                          BuildingId = excluded.BuildingId,
+                          LastRevision = excluded.LastRevision,
+                          LastSyncedAtUtc = excluded.LastSyncedAtUtc;";
+                cmd.Parameters.AddWithValue("@ProjectId", (projectId ?? string.Empty).Trim());
+                cmd.Parameters.AddWithValue("@BuildingId", (buildingId ?? string.Empty).Trim());
+                cmd.Parameters.AddWithValue("@LastRevision", Math.Max(0L, lastRevision));
+                cmd.Parameters.AddWithValue("@LastSyncedAtUtc", lastSyncedAtUtc.HasValue ? (object)FormatUtc(lastSyncedAtUtc.Value) : DBNull.Value);
+                cmd.ExecuteNonQuery();
+                transaction.Commit();
+            }
+        }
+
+        internal int GetPendingCloudMutationCount()
+        {
+            using var connection = OpenConnection();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM PendingCloudMutations;";
+            return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+
+        internal IList<PendingCloudMutation> GetPendingCloudMutations()
+        {
+            var result = new List<PendingCloudMutation>();
+            using var connection = OpenConnection();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText =
+                @"SELECT Seq, MutationId, IssueId, Kind, ChangedFieldsJson, PayloadJson, CreatedAtUtc, AttemptCount, LastError
+                  FROM PendingCloudMutations
+                  ORDER BY Seq ASC;";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                if (!Guid.TryParse(reader.GetString(1), out var mutationId)) continue;
+                if (!Guid.TryParse(reader.GetString(2), out var issueId)) continue;
+                result.Add(new PendingCloudMutation
+                {
+                    Seq = Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture),
+                    MutationId = mutationId,
+                    IssueId = issueId,
+                    Kind = reader.GetString(3),
+                    ChangedFields = DeserializeStringList(reader.IsDBNull(4) ? null : reader.GetString(4)),
+                    PayloadJson = reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
+                    CreatedAtUtc = ParseUtc(reader.GetString(6)),
+                    AttemptCount = reader.IsDBNull(7) ? 0 : Convert.ToInt32(reader.GetValue(7), CultureInfo.InvariantCulture),
+                    LastError = reader.IsDBNull(8) ? string.Empty : reader.GetString(8)
+                });
+            }
+            return result;
+        }
+
+        internal void RemovePendingCloudMutations(IEnumerable<long> seqs)
+        {
+            if (IsReadOnly || seqs == null) return;
+            var targets = seqs.Where(s => s > 0).Distinct().ToList();
+            if (targets.Count == 0) return;
+
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText = "DELETE FROM PendingCloudMutations WHERE Seq = @Seq;";
+                var pSeq = cmd.Parameters.AddWithValue("@Seq", 0L);
+                foreach (var seq in targets)
+                {
+                    pSeq.Value = seq;
+                    cmd.ExecuteNonQuery();
+                }
+                transaction.Commit();
+            }
+        }
+
+        internal void DeletePendingCloudMutationsForIssue(Guid issueId)
+        {
+            if (IsReadOnly || issueId == Guid.Empty) return;
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText = "DELETE FROM PendingCloudMutations WHERE IssueId = @IssueId;";
+                cmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                cmd.ExecuteNonQuery();
+                transaction.Commit();
+            }
+        }
+
+        internal void IncrementPendingMutationAttempts(IEnumerable<long> seqs, string error)
+        {
+            if (IsReadOnly || seqs == null) return;
+            var targets = seqs.Where(s => s > 0).Distinct().ToList();
+            if (targets.Count == 0) return;
+
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText = "UPDATE PendingCloudMutations SET AttemptCount = AttemptCount + 1, LastError = @Err WHERE Seq = @Seq;";
+                cmd.Parameters.AddWithValue("@Err", (error ?? string.Empty).Trim());
+                var pSeq = cmd.Parameters.AddWithValue("@Seq", 0L);
+                foreach (var seq in targets)
+                {
+                    pSeq.Value = seq;
+                    cmd.ExecuteNonQuery();
+                }
+                transaction.Commit();
+            }
+        }
+
+        internal void EnqueueCloudUpsert(Guid issueId)
+        {
+            if (IsReadOnly || issueId == Guid.Empty || !CloudOutboxEnabled) return;
+            using var connection = OpenWriteConnection();
+            using var transaction = connection.BeginTransaction();
+            EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Upsert", forceWhenSuppressed: false);
+            transaction.Commit();
+        }
+
+        internal void UpdateIssueFromCloudSnapshot(Issue issue)
+        {
+            if (issue == null) throw new ArgumentNullException(nameof(issue));
+            if (IsReadOnly) return;
+
+            using var connection = OpenWriteConnection();
+            using var transaction = connection.BeginTransaction();
+            var previous = GetIssue(connection, transaction, issue.Id, required: false);
+            if (previous == null)
+            {
+                transaction.Commit();
+                return;
+            }
+
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"UPDATE Issues
+                      SET Title = @Title,
+                          Description = @Description,
+                          Status = @Status,
+                          Priority = @Priority,
+                          Assignee = @Assignee,
+                          UpdatedAtUtc = @UpdatedAtUtc,
+                          SourceType = @SourceType,
+                          SourceReference = @SourceReference,
+                          ViewpointReference = @ViewpointReference,
+                          DueDate = @DueDate,
+                          Level = @Level,
+                          Location = @Location,
+                          RootCause = @RootCause,
+                          PinX = @PinX,
+                          PinY = @PinY,
+                          PinZ = @PinZ,
+                          IssueType = @IssueType,
+                          IssueSubtype = @IssueSubtype,
+                          StartDate = @StartDate,
+                          IsPublished = @IsPublished,
+                          CoordinateMode = @CoordinateMode,
+                          PinMetersX = @PinMetersX,
+                          PinMetersY = @PinMetersY,
+                          PinMetersZ = @PinMetersZ,
+                          CameraJson = @CameraJson,
+                          ElementRefsJson = @ElementRefsJson,
+                          CreatedBy = @CreatedBy,
+                          UpdatedBy = @UpdatedBy,
+                          ClosedBy = @ClosedBy,
+                          ClosedAtUtc = @ClosedAtUtc
+                      WHERE Id = @Id;";
+                AddIssueParameters(command, issue, false);
+                command.ExecuteNonQuery();
+            }
+
+            ReplaceWatchers(connection, transaction, issue.Id, issue.Watchers);
+            ReplaceCustomFieldValues(connection, transaction, issue.Id, issue.CustomFieldValues);
+            transaction.Commit();
+        }
+
+        private void EnqueueCloudMutationInTransaction(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            Guid issueId,
+            string kind,
+            IEnumerable<string> changedFields = null,
+            string payloadJson = null,
+            bool forceWhenSuppressed = false)
+        {
+            if (!CloudOutboxEnabled || issueId == Guid.Empty) return;
+            if (!forceWhenSuppressed && System.Threading.Volatile.Read(ref _suppressMutationDepth) > 0) return;
+
+            var issueKey = issueId.ToString("D");
+            var nowText = FormatUtc(DateTime.UtcNow);
+            var cleanPayload = payloadJson ?? string.Empty;
+
+            if (kind == "Delete")
+            {
+                using (var del = connection.CreateCommand())
+                {
+                    del.Transaction = transaction;
+                    del.CommandText = "DELETE FROM PendingCloudMutations WHERE IssueId = @IssueId;";
+                    del.Parameters.AddWithValue("@IssueId", issueKey);
+                    del.ExecuteNonQuery();
+                }
+
+                InsertOutboxRow(connection, transaction, issueKey, "Delete", null, cleanPayload, nowText);
+                return;
+            }
+
+            if (kind == "Upsert")
+            {
+                using (var check = connection.CreateCommand())
+                {
+                    check.Transaction = transaction;
+                    check.CommandText = "SELECT 1 FROM PendingCloudMutations WHERE IssueId = @IssueId AND Kind = 'Upsert' LIMIT 1;";
+                    check.Parameters.AddWithValue("@IssueId", issueKey);
+                    if (check.ExecuteScalar() != null) return;
+                }
+
+                using (var delPatch = connection.CreateCommand())
+                {
+                    delPatch.Transaction = transaction;
+                    delPatch.CommandText = "DELETE FROM PendingCloudMutations WHERE IssueId = @IssueId AND Kind = 'Patch';";
+                    delPatch.Parameters.AddWithValue("@IssueId", issueKey);
+                    delPatch.ExecuteNonQuery();
+                }
+
+                InsertOutboxRow(connection, transaction, issueKey, "Upsert", null, cleanPayload, nowText);
+                return;
+            }
+
+            if (kind == "Patch")
+            {
+                var normalizedFields = (changedFields ?? Array.Empty<string>())
+                    .Where(f => !string.IsNullOrWhiteSpace(f))
+                    .Select(f => f.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (normalizedFields.Count == 0) return;
+
+                using (var upsertCheck = connection.CreateCommand())
+                {
+                    upsertCheck.Transaction = transaction;
+                    upsertCheck.CommandText = "SELECT 1 FROM PendingCloudMutations WHERE IssueId = @IssueId AND Kind IN ('Upsert', 'Delete') LIMIT 1;";
+                    upsertCheck.Parameters.AddWithValue("@IssueId", issueKey);
+                    if (upsertCheck.ExecuteScalar() != null) return;
+                }
+
+                long existingSeq = 0;
+                List<string> mergedFields = null;
+                using (var patchCheck = connection.CreateCommand())
+                {
+                    patchCheck.Transaction = transaction;
+                    patchCheck.CommandText = "SELECT Seq, ChangedFieldsJson FROM PendingCloudMutations WHERE IssueId = @IssueId AND Kind = 'Patch' ORDER BY Seq ASC LIMIT 1;";
+                    patchCheck.Parameters.AddWithValue("@IssueId", issueKey);
+                    using var r = patchCheck.ExecuteReader();
+                    if (r.Read())
+                    {
+                        existingSeq = Convert.ToInt64(r.GetValue(0), CultureInfo.InvariantCulture);
+                        mergedFields = DeserializeStringList(r.IsDBNull(1) ? null : r.GetString(1));
+                    }
+                }
+
+                if (existingSeq > 0)
+                {
+                    foreach (var f in normalizedFields)
+                    {
+                        if (!mergedFields.Contains(f, StringComparer.OrdinalIgnoreCase))
+                        {
+                            mergedFields.Add(f);
+                        }
+                    }
+
+                    using var updateCmd = connection.CreateCommand();
+                    updateCmd.Transaction = transaction;
+                    updateCmd.CommandText = "UPDATE PendingCloudMutations SET ChangedFieldsJson = @Fields, CreatedAtUtc = @Utc WHERE Seq = @Seq;";
+                    updateCmd.Parameters.AddWithValue("@Fields", SerializeStringList(mergedFields));
+                    updateCmd.Parameters.AddWithValue("@Utc", nowText);
+                    updateCmd.Parameters.AddWithValue("@Seq", existingSeq);
+                    updateCmd.ExecuteNonQuery();
+                    return;
+                }
+
+                InsertOutboxRow(connection, transaction, issueKey, "Patch", SerializeStringList(normalizedFields), cleanPayload, nowText);
+                return;
+            }
+
+            // Comment, Media, MediaDelete: skip if issue itself is marked Delete.
+            using (var delCheck = connection.CreateCommand())
+            {
+                delCheck.Transaction = transaction;
+                delCheck.CommandText = "SELECT 1 FROM PendingCloudMutations WHERE IssueId = @IssueId AND Kind = 'Delete' LIMIT 1;";
+                delCheck.Parameters.AddWithValue("@IssueId", issueKey);
+                if (delCheck.ExecuteScalar() != null) return;
+            }
+
+            if (kind == "MediaDelete" && cleanPayload.IndexOf(':') > 0)
+            {
+                var rawId = cleanPayload.Substring(cleanPayload.IndexOf(':') + 1);
+                if (!string.IsNullOrEmpty(rawId))
+                {
+                    using var cleanQueuedMedia = connection.CreateCommand();
+                    cleanQueuedMedia.Transaction = transaction;
+                    cleanQueuedMedia.CommandText = "DELETE FROM PendingCloudMutations WHERE IssueId = @IssueId AND Kind = 'Media' AND PayloadJson = @RawId;";
+                    cleanQueuedMedia.Parameters.AddWithValue("@IssueId", issueKey);
+                    cleanQueuedMedia.Parameters.AddWithValue("@RawId", rawId);
+                    cleanQueuedMedia.ExecuteNonQuery();
+                }
+            }
+
+            if (kind == "Media" && !string.IsNullOrEmpty(cleanPayload))
+            {
+                using var dupMedia = connection.CreateCommand();
+                dupMedia.Transaction = transaction;
+                dupMedia.CommandText = "SELECT 1 FROM PendingCloudMutations WHERE IssueId = @IssueId AND Kind = 'Media' AND PayloadJson = @Payload LIMIT 1;";
+                dupMedia.Parameters.AddWithValue("@IssueId", issueKey);
+                dupMedia.Parameters.AddWithValue("@Payload", cleanPayload);
+                if (dupMedia.ExecuteScalar() != null) return;
+            }
+
+            InsertOutboxRow(connection, transaction, issueKey, kind, null, cleanPayload, nowText);
+        }
+
+        private static void InsertOutboxRow(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            string issueId,
+            string kind,
+            string changedFieldsJson,
+            string payloadJson,
+            string createdAtUtc)
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText =
+                @"INSERT INTO PendingCloudMutations (MutationId, IssueId, Kind, ChangedFieldsJson, PayloadJson, CreatedAtUtc, AttemptCount, LastError)
+                  VALUES (@MutationId, @IssueId, @Kind, @ChangedFieldsJson, @PayloadJson, @CreatedAtUtc, 0, NULL);";
+            cmd.Parameters.AddWithValue("@MutationId", Guid.NewGuid().ToString("D"));
+            cmd.Parameters.AddWithValue("@IssueId", issueId);
+            cmd.Parameters.AddWithValue("@Kind", kind);
+            cmd.Parameters.AddWithValue("@ChangedFieldsJson", string.IsNullOrEmpty(changedFieldsJson) ? (object)DBNull.Value : changedFieldsJson);
+            cmd.Parameters.AddWithValue("@PayloadJson", string.IsNullOrEmpty(payloadJson) ? (object)DBNull.Value : payloadJson);
+            cmd.Parameters.AddWithValue("@CreatedAtUtc", createdAtUtc);
+            cmd.ExecuteNonQuery();
+        }
+
+        private static string SerializeStringList(List<string> items)
+        {
+            var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(List<string>));
+            using var ms = new MemoryStream();
+            serializer.WriteObject(ms, items ?? new List<string>());
+            return Encoding.UTF8.GetString(ms.ToArray());
+        }
+
+        private static List<string> DeserializeStringList(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return new List<string>();
+            try
+            {
+                var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(List<string>));
+                using var ms = new MemoryStream(Encoding.UTF8.GetBytes(json));
+                return (serializer.ReadObject(ms) as List<string>) ?? new List<string>();
+            }
+            catch
+            {
+                return new List<string>();
+            }
         }
     }
 }

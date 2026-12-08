@@ -25,11 +25,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             return false;
         }
 
-        private const int PushDebounceMs = 4000;
-        private const int PullPollIntervalMs = 15000;
+        private const int PushDebounceMs = 800;
+        private const int PullPollIntervalMs = 10000;
 
         private readonly IssueDatabase _database;
         private readonly IssueSyncService _syncService;
+        private readonly CloudDirectSyncEngine _directEngine;
         private readonly CloudSyncBinding _binding;
         private readonly string _modelKey;
         private readonly string _modelDisplayName;
@@ -74,6 +75,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         LastSyncedAtUtc = _currentSnapshot.LastSyncedAtUtc,
                         SummaryText = _currentSnapshot.SummaryText,
                         LastError = _currentSnapshot.LastError,
+                        PendingOutboxCount = _currentSnapshot.PendingOutboxCount,
+                        LastSnapshotRevision = _currentSnapshot.LastSnapshotRevision,
                         PendingConflictFiles = _currentSnapshot.PendingConflictFiles.ToList(),
                         QuarantinedPackages = _currentSnapshot.QuarantinedPackages.ToList()
                     };
@@ -106,6 +109,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 #endif
             _coordinateMode = coordinateMode;
             _persistBinding = persistBinding;
+            _directEngine = new CloudDirectSyncEngine(
+                _database,
+                _syncService.ImageService,
+                _syncService.AttachmentService,
+                _modelKey,
+                _modelDisplayName,
+                CloudSyncClient.DefaultClientKind,
+                _sourceHostLabel,
+                _coordinateMode);
+            _database.CloudOutboxEnabled = true;
             _conflictDirectory = ResolveConflictDirectory(conflictRetentionRoot, _database, _binding);
             var scopeId = ContentIdentity.Id("cloud-package-quarantine", (_database.Owner?.DatabaseId ?? Guid.Empty).ToString("D"),
                 _database.ModelKeyHash, _binding.ApiBaseUrl, _binding.ProjectId, _binding.BuildingId);
@@ -232,222 +245,120 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             try
             {
                 var bindingUpdated = false;
-
-                // R3: drop retained conflict packages that were resolved (e.g. by another pane or session).
-                ReconcilePendingConflicts();
-
-                // 1. Pull pending packages from Web Portal / Modeler with contiguous watermark tracking
-                cancellationToken.ThrowIfCancellationRequested();
-                var pullResp = CloudSyncClient.PullPackages(_binding, _binding.LastPullWatermarkUtc, cancellationToken: cancellationToken);
-                var watermarkTracker = new CloudPullWatermarkTracker(_binding.LastPullWatermarkUtc);
-                var strikes = _quarantine.Read().ToDictionary(item => item.PackageId, StringComparer.OrdinalIgnoreCase);
-                var orderedPackages = (pullResp.Packages ?? new List<CloudPullPackageDto>())
-                    .Where(pkg => pkg != null)
-                    .Select((pkg, idx) => new
-                    {
-                        Package = pkg,
-                        Index = idx,
-                        CreatedUtc = TryParseUtc(pkg.CreatedAtUtc)
-                    })
-                    .OrderBy(item => item.CreatedUtc ?? DateTime.MaxValue)
-                    .ThenBy(item => item.Index)
-                    .ToList();
-
-                foreach (var entry in orderedPackages)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var pkg = entry.Package;
-                    var pkgId = string.IsNullOrWhiteSpace(pkg.PackageId) ? "#" + entry.Index : pkg.PackageId;
-
-                    // Pre-download dedup: skip packages already exported or imported by this local database
-                    if (Guid.TryParse(pkg.PackageId, out var parsedPkgId) && _database.HasRecordedSyncPackage(parsedPkgId))
-                    {
-                        if (strikes.ContainsKey(pkgId)) _quarantine.ClearPackage(pkgId);
-                        watermarkTracker.RecordSuccess(entry.CreatedUtc);
-                        continue;
-                    }
-
-                    if (strikes.TryGetValue(pkgId, out var existingFailure) && existingFailure.IsQuarantined)
-                    {
-                        watermarkTracker.RecordQuarantinedSkip(entry.CreatedUtc);
-                        continue;
-                    }
-
-                    var tempPkg = Path.Combine(
-                        Path.GetTempPath(),
-                        "BIMCloudPull_" + Guid.NewGuid().ToString("N") + ".bimsync");
-                    try
-                    {
-                        var bytes = CloudSyncClient.ResolvePackageBytes(pkg, cancellationToken);
-                        if (bytes == null || bytes.Length == 0)
-                            throw new InvalidDataException("Cloud package payload is empty.");
-                        File.WriteAllBytes(tempPkg, bytes);
-                        ProcessPulledPackageFile(tempPkg, runResult);
-                        if (strikes.ContainsKey(pkgId)) _quarantine.ClearPackage(pkgId);
-                        watermarkTracker.RecordSuccess(entry.CreatedUtc);
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        if (!CloudSyncQuarantinePolicy.IsPermanentPackageError(ex))
-                        {
-                            watermarkTracker.RecordFailure(pkgId, ex.Message, entry.CreatedUtc);
-                            break;
-                        }
-                        if (!string.IsNullOrWhiteSpace(pkg.PackageId) &&
-                            _quarantine.RecordPermanentFailure(pkgId, entry.CreatedUtc, ex.Message, DateTime.UtcNow).IsQuarantined)
-                        {
-                            watermarkTracker.RecordQuarantinedSkip(entry.CreatedUtc);
-                        }
-                        else
-                        {
-                            watermarkTracker.RecordFailure(pkgId, ex.Message, entry.CreatedUtc);
-                        }
-                    }
-                    finally
-                    {
-                        TryDeleteFile(tempPkg);
-                    }
-                }
-
-                // R2: adopt server-canonical display ids (no local mutation event, so no re-push loop).
-                runResult.UpdatedCount += ApplyCanonicalDisplayIds(pullResp.CanonicalDisplayIds);
-
-                watermarkTracker.FinalizeWithServerTime(TryParseUtc(pullResp.ServerTimeUtc));
-
-                if (watermarkTracker.CurrentWatermarkUtc.HasValue
-                    && (!_binding.LastPullWatermarkUtc.HasValue || watermarkTracker.CurrentWatermarkUtc.Value > _binding.LastPullWatermarkUtc.Value))
-                {
-                    _binding.LastPullWatermarkUtc = watermarkTracker.CurrentWatermarkUtc;
-                    bindingUpdated = true;
-                }
-
-                // 2. Push local delta (or full initial sync) if writable and needed
+                var nowUtc = DateTime.UtcNow;
                 var isPullOnly = SyncTransportPolicy.IsCloudBindingPullOnly(_binding);
 
+                ReconcilePendingConflicts();
+
+                _database.GetCloudSyncState(out var stateProj, out var stateBld, out var lastRev, out _);
+                if (!string.Equals(stateProj, _binding.ProjectId, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(stateBld, _binding.BuildingId, StringComparison.OrdinalIgnoreCase))
+                {
+                    lastRev = 0;
+                }
+
+                bool forceFullPull = lastRev <= 0;
+
+                if (lastRev <= 0)
+                {
+                    // Initial Cloud-Direct hydration: pull server state first and detect any local-only work to upload.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var initialSnap = CloudSyncClient.FetchSnapshot(_binding, sinceRevision: null, cancellationToken: cancellationToken);
+                    _directEngine.ApplySnapshotToDatabase(
+                        _binding,
+                        initialSnap,
+                        url => CloudSyncClient.DownloadSignedMedia(_binding, url, cancellationToken),
+                        isPullOnly,
+                        previousRevision: 0,
+                        runResult);
+                    if (initialSnap.Revision > 0)
+                    {
+                        lastRev = initialSnap.Revision;
+                    }
+                    forceFullPull = false;
+                }
+
+                // Flush local field-level outbox mutations when writable.
                 if (isPullOnly)
                 {
                     AdvanceSequenceToAtLeast(ref _pushedMutationSeq, Interlocked.Read(ref _localMutationSeq));
                 }
-
-                var useFull = forceFullPush || !_binding.LastPushWatermarkUtc.HasValue;
-                var shouldPush = !_database.IsReadOnly
-                    && !isPullOnly
-                    && !watermarkTracker.HasFailure
-                    && (useFull || HasPendingLocalChanges)
-                    && (_binding.LastPushWatermarkUtc.HasValue || (runResult.ConflictsDeferred == 0 && PendingConflictCount == 0));
-                if (shouldPush)
+                else if (!_database.IsReadOnly)
                 {
                     var pushSeqSnapshot = Interlocked.Read(ref _localMutationSeq);
-                    var since = useFull ? (DateTime?)null : _binding.LastPushWatermarkUtc;
-                    var scope = useFull ? SyncExportScope.AllPublished : SyncExportScope.IncrementalDelta;
-
-                    var tempPush = Path.Combine(
-                        Path.GetTempPath(),
-                        "BIMCloudPush_" + Guid.NewGuid().ToString("N") + ".bimsync");
-                    try
+                    if (forceFullPush)
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        var manifest = _syncService.ExportPackage(
-                            tempPush,
-                            scope,
-                            null,
-                            since,
-                            includeImages: true,
-                            includeAttachments: true,
-                            includeTombstones: true,
-                            modelDisplayName: _modelDisplayName,
-                            modelKey: _modelKey,
-                            channelId: CloudChannelId,
-                            coordinateMode: _coordinateMode,
-                            isCloudChannel: true);
-
-                        var hasPayload = forceFullPush
-                            || !_binding.LastPushWatermarkUtc.HasValue
-                            || manifest.Issues.Count > 0
-                            || manifest.Tombstones.Count > 0;
-
-                        if (hasPayload)
+                        var queuedIds = new HashSet<Guid>(_database.GetPendingCloudMutations().Select(m => m.IssueId));
+                        foreach (var localIssue in _database.GetAll())
                         {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            var afterCount = manifest.Issues.Sum(rec => rec.Images.Count(img =>
-                                string.Equals(img.ImageRole, "After", StringComparison.OrdinalIgnoreCase)));
-                            var actor = Loc.ResolveActorName();
-                            var summary = string.Format(
-                                CultureInfo.InvariantCulture,
-                                "{0} issue(s) synced from {1} ({2})",
-                                manifest.Issues.Count,
-                                _sourceHostLabel,
-                                actor);
-
-                            var pushResp = CloudSyncClient.PushPackage(
-                                _binding,
-                                tempPush,
-                                _modelDisplayName,
-                                actor,
-                                manifest.Issues.Count,
-                                afterCount,
-                                summary,
-                                manifest.PackageId.ToString("D"),
-                                cancellationToken: cancellationToken);
-                            runResult.PushedDelta = true;
-                            // R2: the push itself may have been renumbered by the server projection.
-                            runResult.UpdatedCount += ApplyCanonicalDisplayIds(pushResp?.CanonicalDisplayIds);
-                        }
-
-                        _binding.LastPushWatermarkUtc = manifest.CreatedAtUtc;
-                        AdvanceSequenceToAtLeast(ref _pushedMutationSeq, pushSeqSnapshot);
-                        if (HasPendingLocalChanges && _binding.AutoSyncEnabled && !_disposed && _pushDebounceTimer != null)
-                        {
-                            try
+                            if (!queuedIds.Contains(localIssue.Id))
                             {
-                                _pushDebounceTimer.Change(PushDebounceMs, Timeout.Infinite);
-                            }
-                            catch (ObjectDisposedException)
-                            {
+                                _database.EnqueueCloudUpsert(localIssue.Id);
                             }
                         }
+                    }
+
+                    cancellationToken.ThrowIfCancellationRequested();
+                    _directEngine.FlushOutbox(
+                        _binding,
+                        req => CloudSyncClient.PresignMediaUploads(_binding, req, cancellationToken),
+                        (url, bytes, ct) => CloudSyncClient.UploadMediaBytesToPresignedUrl(url, bytes, ct, cancellationToken),
+                        req => CloudSyncClient.MutateIssues(_binding, req, cancellationToken),
+                        runResult,
+                        out var rbacNeedsRefresh);
+
+                    if (rbacNeedsRefresh)
+                    {
+                        forceFullPull = true;
+                    }
+
+                    if (runResult.PushedDelta)
+                    {
+                        _binding.LastPushWatermarkUtc = nowUtc;
                         bindingUpdated = true;
                     }
-                    finally
+
+                    AdvanceSequenceToAtLeast(ref _pushedMutationSeq, pushSeqSnapshot);
+                    if (HasPendingLocalChanges && _binding.AutoSyncEnabled && !_disposed && _pushDebounceTimer != null)
                     {
-                        TryDeleteFile(tempPush);
+                        try
+                        {
+                            _pushDebounceTimer.Change(PushDebounceMs, Timeout.Infinite);
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                        }
                     }
                 }
+
+                // Pull incremental server snapshot (or full snapshot on initial sync / RBAC rollback).
+                if (forceFullPull || lastRev > 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var nextSnap = CloudSyncClient.FetchSnapshot(
+                        _binding,
+                        sinceRevision: forceFullPull ? (long?)null : lastRev,
+                        cancellationToken: cancellationToken);
+                    if (nextSnap != null && !nextSnap.Unchanged)
+                    {
+                        _directEngine.ApplySnapshotToDatabase(
+                            _binding,
+                            nextSnap,
+                            url => CloudSyncClient.DownloadSignedMedia(_binding, url, cancellationToken),
+                            isPullOnly,
+                            previousRevision: lastRev,
+                            runResult);
+                    }
+                }
+
+                _binding.LastPullWatermarkUtc = nowUtc;
+                bindingUpdated = true;
 
                 if (bindingUpdated)
                 {
                     _persistBinding?.Invoke(_binding.Clone());
                 }
 
-                if (watermarkTracker.HasFailure)
-                {
-                    runResult.ErrorMessage = string.Format(
-                        CultureInfo.InvariantCulture,
-                        "Failed to import {0} cloud package(s); will retry next sync ({1}).",
-                        watermarkTracker.FailedPackageIds.Count,
-                        watermarkTracker.FirstErrorMessage);
-                }
-
-                foreach (var retained in PendingConflictPackagePaths)
-                {
-                    if (!runResult.PendingConflictFiles.Contains(retained, StringComparer.OrdinalIgnoreCase))
-                    {
-                        runResult.PendingConflictFiles.Add(retained);
-                    }
-                }
-
-                var hasPendingConflicts = runResult.ConflictsDeferred > 0 || runResult.PendingConflictFiles.Count > 0;
-                var finalStatus = !_binding.AutoSyncEnabled
-                    ? ChannelAutoSyncStatus.Disabled
-                    : (watermarkTracker.HasFailure
-                        ? ChannelAutoSyncStatus.Error
-                        : (hasPendingConflicts ? ChannelAutoSyncStatus.Conflict : ChannelAutoSyncStatus.Synced));
-                PublishSnapshot(finalStatus, DateTime.UtcNow, runResult.ErrorMessage ?? string.Empty);
-                runResult.QuarantinedPackages = CurrentSnapshot.QuarantinedPackages;
                 if (string.IsNullOrEmpty(runResult.ErrorMessage))
                 {
                     try
@@ -460,9 +371,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         || ex is System.Net.Http.HttpRequestException || ex is OperationCanceledException
                         || ex is InvalidOperationException || ex is FormatException || ex is ArgumentException)
                     {
-                        // Issue sync and its watermark have already succeeded. The last directory cache remains available.
+                        // Issue sync and its revision state have already succeeded. The last directory cache remains available.
                     }
                 }
+
+                var pendingOutbox = _database.GetPendingCloudMutationCount();
+                var hasPendingConflicts = runResult.ConflictsDeferred > 0 || runResult.PendingConflictFiles.Count > 0;
+                var finalStatus = !_binding.AutoSyncEnabled
+                    ? ChannelAutoSyncStatus.Disabled
+                    : (!string.IsNullOrEmpty(runResult.ErrorMessage)
+                        ? ChannelAutoSyncStatus.Error
+                        : (hasPendingConflicts
+                            ? ChannelAutoSyncStatus.Conflict
+                            : (pendingOutbox > 0 ? ChannelAutoSyncStatus.Offline : ChannelAutoSyncStatus.Synced)));
+                PublishSnapshot(finalStatus, DateTime.UtcNow, runResult.ErrorMessage ?? string.Empty);
 
                 if (runResult.AddedCount + runResult.UpdatedCount + runResult.DeletedCount
                     + runResult.CommentsAppended + runResult.ImagesAdded + runResult.AttachmentsAdded > 0)
@@ -519,6 +441,25 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             ChannelSyncSnapshot snapshot;
             var pending = PendingConflictPackagePaths;
             var quarantined = _quarantine.Read().Where(item => item.IsQuarantined).OrderByDescending(item => item.LastFailedAtUtc).ToList();
+            var pendingOutbox = 0;
+            long lastRev = 0;
+            try
+            {
+                pendingOutbox = _database.GetPendingCloudMutationCount();
+                _database.GetCloudSyncState(out _, out _, out lastRev, out _);
+            }
+            catch
+            {
+            }
+
+            var summaryText = pending.Count > 0
+                ? Loc.Format("CloudSync.ConflictPendingSummary", pending.Count)
+                : (pendingOutbox > 0
+                    ? Loc.Format("CloudSync.OfflinePendingSummary", pendingOutbox)
+                    : (status == ChannelAutoSyncStatus.Synced && lastRev > 0
+                        ? Loc.Format("CloudSync.DirectSyncedSummary", lastRev)
+                        : status.ToString()));
+
             lock (_syncGate)
             {
                 _currentSnapshot = new ChannelSyncSnapshot
@@ -526,9 +467,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     Status = status,
                     LastSyncedAtUtc = lastSyncedAtUtc ?? _currentSnapshot.LastSyncedAtUtc,
                     LastError = errorText ?? string.Empty,
-                    SummaryText = pending.Count > 0
-                        ? Loc.Format("CloudSync.ConflictPendingSummary", pending.Count)
-                        : status.ToString(),
+                    SummaryText = summaryText,
+                    PendingOutboxCount = pendingOutbox,
+                    LastSnapshotRevision = lastRev,
                     PendingConflictFiles = pending.ToList(),
                     QuarantinedPackages = quarantined
                 };
@@ -538,6 +479,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     LastSyncedAtUtc = _currentSnapshot.LastSyncedAtUtc,
                     LastError = _currentSnapshot.LastError,
                     SummaryText = _currentSnapshot.SummaryText,
+                    PendingOutboxCount = pendingOutbox,
+                    LastSnapshotRevision = lastRev,
                     PendingConflictFiles = _currentSnapshot.PendingConflictFiles.ToList(),
                     QuarantinedPackages = quarantined
                 };

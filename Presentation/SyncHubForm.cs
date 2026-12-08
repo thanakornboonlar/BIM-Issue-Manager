@@ -1703,6 +1703,17 @@ namespace BIMIssueManager.AddIn.Presentation
                     {
                         line += Environment.NewLine + snap.LastError;
                     }
+                    else if (snap.PendingOutboxCount > 0)
+                    {
+                        line += Environment.NewLine + Loc.Format("CloudSync.OfflinePendingSummary", snap.PendingOutboxCount);
+                    }
+                    else if (snap.LastSnapshotRevision > 0)
+                    {
+                        var stampText = snap.LastSyncedAtUtc.HasValue
+                            ? " · " + Loc.FormatLocalDateTime(snap.LastSyncedAtUtc.Value)
+                            : string.Empty;
+                        line += Environment.NewLine + Loc.Format("CloudSync.DirectSyncedSummary", snap.LastSnapshotRevision) + stampText;
+                    }
                     else if (snap.LastSyncedAtUtc.HasValue)
                     {
                         line += Environment.NewLine + Loc.Format("Channel.StatusSynced", Loc.FormatLocalDateTime(snap.LastSyncedAtUtc.Value));

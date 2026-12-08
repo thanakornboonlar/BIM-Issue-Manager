@@ -34,6 +34,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
     internal sealed class IssueSyncService
     {
         internal IssueDatabase Database => _database;
+        internal IssueImageService ImageService => _imageService;
+        internal IssueAttachmentService AttachmentService => _attachmentService;
         private const string PendingFile = ".pending-sync";
         private const string ManifestFileName = "sync-manifest.xml";
         private const int MaxEntries = 25000;

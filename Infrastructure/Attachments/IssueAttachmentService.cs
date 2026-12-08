@@ -218,6 +218,39 @@ namespace BIMIssueManager.AddIn.Infrastructure.Attachments
             File.Copy(path, destinationPath, true);
         }
 
+        internal bool ImportRemoteAttachmentBytes(IssueAttachment attachment, byte[] rawBytes)
+        {
+            if (attachment == null || rawBytes == null)
+            {
+                return false;
+            }
+
+            if (!IsExtensionAllowed(attachment.OriginalFileName) || rawBytes.LongLength > MaxAttachmentSizeBytes)
+            {
+                return false;
+            }
+
+            using var operation = _database.BeginWrite();
+            var existing = _database.GetIssueAttachments(attachment.IssueId).FirstOrDefault(a => a.Id == attachment.Id);
+            var targetPath = GetAttachmentPath(attachment);
+            if (existing != null && File.Exists(targetPath))
+            {
+                return false;
+            }
+
+            if (existing != null)
+            {
+                MediaJournal.Add(_database, targetPath, stage => File.WriteAllBytes(stage, rawBytes), () => true);
+                return false;
+            }
+
+            return MediaJournal.Add(
+                _database,
+                targetPath,
+                stage => File.WriteAllBytes(stage, rawBytes),
+                () => _database.ImportAttachmentFromSync(attachment));
+        }
+
         public string GetAttachmentPath(IssueAttachment attachment)
         {
             if (attachment == null)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -3057,10 +3058,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                         var stamp = cloudSnap?.LastSyncedAtUtc.HasValue == true
                             ? cloudSnap.LastSyncedAtUtc.Value.ToLocalTime().ToString("HH:mm")
                             : "OK";
+                        var revPart = (cloudSnap?.LastSnapshotRevision ?? 0) > 0
+                            ? "rev #" + cloudSnap.LastSnapshotRevision.ToString(CultureInfo.InvariantCulture) + " · "
+                            : string.Empty;
                         var targetTag = _cloudSyncCoordinator.Binding?.ShortTargetTag;
                         var syncedBadgeArg = !string.IsNullOrWhiteSpace(targetTag)
-                            ? targetTag + " · " + stamp
-                            : stamp;
+                            ? targetTag + " · " + revPart + stamp
+                            : revPart + stamp;
                         _syncBadge.SetPill(Loc.Format("Revit.CloudBadgeSynced", syncedBadgeArg), UiTheme.Success, UiTheme.SuccessSoft);
                         break;
                     case ChannelAutoSyncStatus.Conflict:
@@ -3074,12 +3078,18 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                         _syncBadge.SetPill(Loc.Get("Revit.CloudBadgeError"), UiTheme.Danger, UiTheme.DangerSoft);
                         break;
                     default:
-                        _syncBadge.SetPill(Loc.Get("Revit.CloudBadgeOffline"), UiTheme.Warn, UiTheme.WarnSoft);
+                        var pendingOutbox = cloudSnap?.PendingOutboxCount ?? 0;
+                        _syncBadge.SetPill(
+                            pendingOutbox > 0
+                                ? Loc.Format("CloudSync.OfflinePendingSummary", pendingOutbox)
+                                : Loc.Get("Revit.CloudBadgeOffline"),
+                            UiTheme.Warn,
+                            UiTheme.WarnSoft);
                         break;
                 }
 
                 _toolTip?.SetToolTip(_syncBadge, Loc.Get(
-                    (cloudSnap?.PendingConflictFiles?.Count ?? 0) > 0 ? "Tip.Revit.CloudConflictBadge" : "Tip.Revit.SyncBadge"));
+                    (cloudSnap?.PendingConflictFiles?.Count ?? 0) > 0 ? "Tip.Revit.CloudConflictBadge" : "Tip.CloudDirectStatus"));
                 ArrangeHeaderBadges();
                 return;
             }
@@ -3277,7 +3287,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             SetTip(_accountButton, "Tip.Auth.HeaderButton");
             SetTip(_languageToggleButton, "Header.LangToggleTooltip");
             SetTip(_coordBadge, ShouldShowLegacyOneDriveUi() ? "Tip.Revit.CoordBadge" : "Tip.Revit.CloudSync");
-            SetTip(_syncBadge, "Tip.Revit.SyncBadge");
+            SetTip(_syncBadge, _cloudSyncCoordinator != null ? "Tip.CloudDirectStatus" : "Tip.Revit.SyncBadge");
             SetTip(_newIssueButton, "RevitNew.ButtonTip");
             SetTip(_syncNowButton, "Tip.Revit.SyncNow");
             SetTip(_cloudSyncButton, "Tip.Revit.CloudSync");

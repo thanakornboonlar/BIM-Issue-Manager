@@ -515,6 +515,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                         {
                             "IssueId", "Title", "DisplayId", "DeletedBy", "DeletedAtUtc", "SourceType", "SourceReference", "OriginDatabase", "OriginModel"
                         }
+                    },
+                    {
+                        "CloudSyncState",
+                        new[] { "Id", "ProjectId", "BuildingId", "LastRevision", "LastSyncedAtUtc" }
+                    },
+                    {
+                        "PendingCloudMutations",
+                        new[] { "Seq", "MutationId", "IssueId", "Kind", "ChangedFieldsJson", "PayloadJson", "CreatedAtUtc", "AttemptCount", "LastError" }
                     }
                 };
                 foreach (var table in requiredColumns)

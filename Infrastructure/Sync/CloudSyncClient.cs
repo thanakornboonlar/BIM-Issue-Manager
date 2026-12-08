@@ -76,6 +76,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         [DataMember(Name = "label")]
         public string Label { get; set; } = string.Empty;
 
+        [DataMember(Name = "verifiedUser")]
+        public string VerifiedUser { get; set; } = string.Empty;
+
+        [DataMember(Name = "supportsCloudDirect")]
+        public bool SupportsCloudDirect { get; set; }
+
         [DataMember(Name = "serverTimeUtc")]
         public string ServerTimeUtc { get; set; } = string.Empty;
 
@@ -144,6 +150,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         [DataMember(Name = "projects")]
         public List<CloudCatalogProjectDto> Projects { get; set; } = new List<CloudCatalogProjectDto>();
+
+        [DataMember(Name = "verifiedUser")]
+        public string VerifiedUser { get; set; } = string.Empty;
+
+        [DataMember(Name = "supportsCloudDirect")]
+        public bool SupportsCloudDirect { get; set; }
 
         [DataMember(Name = "serverTimeUtc")]
         public string ServerTimeUtc { get; set; } = string.Empty;
@@ -326,6 +338,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         [DataMember(Name = "mode")]
         public string Mode { get; set; } = string.Empty;
 
+        [DataMember(Name = "verifiedUser")]
+        public string VerifiedUser { get; set; } = string.Empty;
+
+        [DataMember(Name = "supportsCloudDirect")]
+        public bool SupportsCloudDirect { get; set; }
+
         [DataMember(Name = "serverTimeUtc")]
         public string ServerTimeUtc { get; set; } = string.Empty;
 
@@ -356,6 +374,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         private static readonly HttpClient SharedHttp;
         private static readonly HttpClient SharedTransferHttp;
+        private static readonly HttpClient SharedNoRedirectHttp;
 
         static CloudSyncClient()
         {
@@ -369,6 +388,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             SharedTransferHttp = new HttpClient
             {
                 Timeout = TimeSpan.FromMinutes(3)
+            };
+            SharedNoRedirectHttp = new HttpClient(new HttpClientHandler
+            {
+                AllowAutoRedirect = false
+            })
+            {
+                Timeout = TimeSpan.FromSeconds(30)
             };
         }
 
@@ -695,6 +721,197 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     return dto;
                 }
             }
+        }
+
+        // ---------------- Cloud-Direct API Client Methods (v4.0) ----------------
+
+        internal const long MaxDirectMediaDownloadBytes = 50L * 1024 * 1024;
+
+        internal static CloudDirectSnapshotResponseDto FetchSnapshot(
+            CloudSyncBinding binding,
+            long? sinceRevision,
+            string clientKind = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (binding == null) throw new ArgumentNullException(nameof(binding));
+            var resolvedClient = string.IsNullOrWhiteSpace(clientKind) ? DefaultClientKind : clientKind.Trim();
+            var baseUrl = CloudSyncBinding.NormalizeApiBaseUrl(binding.ApiBaseUrl);
+            var url = baseUrl + "/api/cloud-sync/snapshot?projectId=" + Uri.EscapeDataString(binding.ProjectId ?? string.Empty)
+                + "&buildingId=" + Uri.EscapeDataString(binding.BuildingId ?? string.Empty)
+                + "&client=" + Uri.EscapeDataString(resolvedClient);
+            if (sinceRevision.HasValue && sinceRevision.Value > 0)
+            {
+                url += "&sinceRevision=" + sinceRevision.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            ApplyAuth(req, binding.Token);
+            using var resp = SharedHttp.SendAsync(req, cancellationToken).GetAwaiter().GetResult();
+            var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            var dto = TryDeserialize<CloudDirectSnapshotResponseDto>(body) ?? new CloudDirectSnapshotResponseDto();
+            if (!resp.IsSuccessStatusCode || !dto.Ok)
+            {
+                var err = !string.IsNullOrWhiteSpace(dto.Error)
+                    ? dto.Error
+                    : ("HTTP " + (int)resp.StatusCode + " " + resp.ReasonPhrase);
+                throw new InvalidOperationException("Cloud snapshot pull failed: " + err);
+            }
+
+            if (dto.Issues == null) dto.Issues = new List<CloudDirectIssueDto>();
+            if (dto.DeletedIssueIds == null) dto.DeletedIssueIds = new List<string>();
+            if (dto.CustomFields == null) dto.CustomFields = new List<CloudDirectCustomFieldDto>();
+            return dto;
+        }
+
+        internal static CloudDirectMediaPresignResponseDto PresignMediaUploads(
+            CloudSyncBinding binding,
+            CloudDirectMediaPresignRequestDto request,
+            CancellationToken cancellationToken = default)
+        {
+            if (binding == null) throw new ArgumentNullException(nameof(binding));
+            if (request == null) throw new ArgumentNullException(nameof(request));
+
+            var baseUrl = CloudSyncBinding.NormalizeApiBaseUrl(binding.ApiBaseUrl);
+            var url = baseUrl + "/api/cloud-sync/media-presign";
+            var json = Serialize(request);
+
+            using var req = new HttpRequestMessage(HttpMethod.Post, url);
+            ApplyAuth(req, binding.Token);
+            req.Content = new StringContent(json, Encoding.UTF8, "application/json");
+            using var resp = SharedHttp.SendAsync(req, cancellationToken).GetAwaiter().GetResult();
+            var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            var dto = TryDeserialize<CloudDirectMediaPresignResponseDto>(body) ?? new CloudDirectMediaPresignResponseDto();
+            if (!resp.IsSuccessStatusCode || !dto.Ok)
+            {
+                var err = !string.IsNullOrWhiteSpace(dto.Error)
+                    ? dto.Error
+                    : ("HTTP " + (int)resp.StatusCode + " " + resp.ReasonPhrase);
+                throw new InvalidOperationException("Cloud media presign failed: " + err);
+            }
+
+            if (dto.Items == null) dto.Items = new List<CloudDirectMediaPresignItemDto>();
+            return dto;
+        }
+
+        internal static void UploadMediaBytesToPresignedUrl(
+            string uploadUrl,
+            byte[] bytes,
+            string contentType = "application/octet-stream",
+            CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrWhiteSpace(uploadUrl)) throw new ArgumentException("Upload URL is required.", nameof(uploadUrl));
+            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+            EnsureSecureEndpoint(uploadUrl, "Cloud Direct media R2 upload");
+
+            using var putReq = new HttpRequestMessage(HttpMethod.Put, uploadUrl);
+            using var content = new ByteArrayContent(bytes);
+            content.Headers.ContentType = new MediaTypeHeaderValue(string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType);
+            putReq.Content = content;
+            using var resp = SharedTransferHttp.SendAsync(putReq, cancellationToken).GetAwaiter().GetResult();
+            if (!resp.IsSuccessStatusCode)
+            {
+                var errText = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                throw new InvalidOperationException(
+                    "Cloud media upload failed: HTTP " + (int)resp.StatusCode + " " + resp.ReasonPhrase
+                    + (string.IsNullOrWhiteSpace(errText) ? string.Empty : " - " + errText));
+            }
+        }
+
+        internal static CloudDirectMutateResponseDto MutateIssues(
+            CloudSyncBinding binding,
+            CloudDirectMutateRequestDto request,
+            CancellationToken cancellationToken = default)
+        {
+            if (binding == null) throw new ArgumentNullException(nameof(binding));
+            if (request == null) throw new ArgumentNullException(nameof(request));
+
+            var baseUrl = CloudSyncBinding.NormalizeApiBaseUrl(binding.ApiBaseUrl);
+            var url = baseUrl + "/api/cloud-sync/mutate";
+            var json = Serialize(request);
+
+            using var req = new HttpRequestMessage(HttpMethod.Post, url);
+            ApplyAuth(req, binding.Token);
+            req.Content = new StringContent(json, Encoding.UTF8, "application/json");
+            using var resp = SharedHttp.SendAsync(req, cancellationToken).GetAwaiter().GetResult();
+            var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            var dto = TryDeserialize<CloudDirectMutateResponseDto>(body) ?? new CloudDirectMutateResponseDto();
+            dto.StatusCode = resp.StatusCode;
+            if (!resp.IsSuccessStatusCode || !dto.Ok)
+            {
+                if (string.IsNullOrWhiteSpace(dto.Error))
+                {
+                    dto.Error = "HTTP " + (int)resp.StatusCode + " " + resp.ReasonPhrase;
+                }
+                dto.Ok = false;
+            }
+            return dto;
+        }
+
+        internal static byte[] DownloadSignedMedia(
+            CloudSyncBinding binding,
+            string mediaUrl,
+            CancellationToken cancellationToken = default)
+        {
+            if (binding == null || string.IsNullOrWhiteSpace(mediaUrl)) return null;
+            var baseUrl = CloudSyncBinding.NormalizeApiBaseUrl(binding.ApiBaseUrl);
+            var resolvedUrl = mediaUrl.StartsWith("/", StringComparison.Ordinal)
+                ? baseUrl + mediaUrl
+                : mediaUrl;
+            EnsureSecureEndpoint(resolvedUrl, "Cloud Direct media download");
+
+            using var portalReq = new HttpRequestMessage(HttpMethod.Get, resolvedUrl);
+            if (resolvedUrl.StartsWith(baseUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyAuth(portalReq, binding.Token);
+            }
+
+            using var resp = SharedNoRedirectHttp.SendAsync(portalReq, HttpCompletionOption.ResponseHeadersRead, cancellationToken).GetAwaiter().GetResult();
+            if (resp.StatusCode == HttpStatusCode.Found
+                || resp.StatusCode == HttpStatusCode.MovedPermanently
+                || resp.StatusCode == HttpStatusCode.TemporaryRedirect
+                || (int)resp.StatusCode == 307
+                || (int)resp.StatusCode == 308)
+            {
+                var location = resp.Headers.Location;
+                if (location == null) return null;
+                var redirectUrl = location.IsAbsoluteUri ? location.AbsoluteUri : new Uri(new Uri(resolvedUrl), location).AbsoluteUri;
+                EnsureSecureEndpoint(redirectUrl, "Cloud Direct R2 media download");
+
+                // Never forward Portal Bearer/Desktop tokens to redirected Cloudflare R2 presigned URLs.
+                using var r2Req = new HttpRequestMessage(HttpMethod.Get, redirectUrl);
+                using var r2Resp = SharedTransferHttp.SendAsync(r2Req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).GetAwaiter().GetResult();
+                if (!r2Resp.IsSuccessStatusCode) return null;
+                return ReadBoundedResponseBytes(r2Resp, MaxDirectMediaDownloadBytes, cancellationToken);
+            }
+
+            if (!resp.IsSuccessStatusCode) return null;
+            return ReadBoundedResponseBytes(resp, MaxDirectMediaDownloadBytes, cancellationToken);
+        }
+
+        private static byte[] ReadBoundedResponseBytes(HttpResponseMessage resp, long maxBytes, CancellationToken cancellationToken)
+        {
+            if (resp.Content.Headers.ContentLength.HasValue && resp.Content.Headers.ContentLength.Value > maxBytes)
+            {
+                throw new InvalidDataException("Downloaded media file exceeds maximum allowed size.");
+            }
+
+            using var stream = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
+            using var ms = new MemoryStream();
+            var buffer = new byte[81920];
+            long total = 0;
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var read = stream.Read(buffer, 0, buffer.Length);
+                if (read <= 0) break;
+                total += read;
+                if (total > maxBytes)
+                {
+                    throw new InvalidDataException("Downloaded media file exceeds maximum allowed size.");
+                }
+                ms.Write(buffer, 0, read);
+            }
+            return ms.ToArray();
         }
 
         public static TeamDirectoryDocument FetchTeamDirectory(CloudSyncBinding binding, CancellationToken cancellationToken = default)

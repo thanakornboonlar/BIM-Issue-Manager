@@ -17,7 +17,7 @@ import type { BimIssueModel, BuildingIssueSnapshotPayload, BuildingIssueSummary,
 
 type BuildingScope = { projectId: string; buildingId: string };
 export type SnapshotPackageRow = { package_id: string; projection_cursor: number; created_at_utc: string; storage_provider?: string; storage_key?: string | null };
-type SnapshotRow = {
+export type SnapshotRow = {
   project_id: string;
   building_id: string;
   revision: number;
@@ -35,6 +35,7 @@ type SnapshotRow = {
 const PACKAGE_BATCH = 12;
 const SNAPSHOTS = "cloud_building_issue_snapshots";
 const PACKAGES = "cloud_sync_packages";
+export const DIRECT_MEDIA_PACKAGE_ID = "direct";
 
 export function isIssueWorkspaceId(id: string): boolean {
   return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
@@ -42,7 +43,7 @@ export function isIssueWorkspaceId(id: string): boolean {
 
 export { isMissingIssueSnapshotSchema } from "./cloud-issues-relational";
 
-async function syncCommittedProjection(svc: SupabaseClient, scope: BuildingScope, snapshot: SnapshotRow, signal: AbortSignal) {
+export async function syncCommittedProjection(svc: SupabaseClient, scope: BuildingScope, snapshot: SnapshotRow, signal: AbortSignal) {
   try {
     await syncRelationalIssueProjection(svc, scope, snapshot.issues_json, snapshot.tombstones_json,
       AbortSignal.any([signal, AbortSignal.timeout(3000)]), snapshot.revision);
@@ -81,7 +82,7 @@ function contentAddressedKey(ref: IssueMediaTokenScope, hash = ref.sha256): stri
   return buildContentAddressedMediaR2Key(ref.projectId, hash, /\.([a-z0-9]{1,10})$/i.exec(ref.path)?.[1] ?? "bin");
 }
 
-function decorateIssueMedia(issues: BimIssueModel[], scope: BuildingScope, expires: number): BimIssueModel[] {
+export function decorateIssueMedia(issues: BimIssueModel[], scope: BuildingScope, expires: number): BimIssueModel[] {
   const decorate = <T extends IssueMediaReference & { id: string; fileName?: string }>(issueId: string, item: T, kind: IssueMediaTokenScope["kind"]): T => {
     const ref = mediaScope(scope, issueId, item, kind);
     if (!ref) return item;
@@ -267,7 +268,7 @@ export function excludeSuspendedTeamMembers<T extends { displayName?: string; em
   });
 }
 
-async function listSuspendedProjectMembers(svc: SupabaseClient, projectId: string, signal: AbortSignal):
+export async function listSuspendedProjectMembers(svc: SupabaseClient, projectId: string, signal: AbortSignal):
   Promise<{ email?: string | null; display_name?: string | null }[]> {
   try {
     const { data, error } = await svc.from("project_members").select("email,display_name")
@@ -438,7 +439,7 @@ function applyMediaHashes(issues: BimIssueModel[], hashes: MediaHash[]): BimIssu
   });
 }
 
-async function loadSnapshot(svc: SupabaseClient, scope: BuildingScope, signal: AbortSignal): Promise<SnapshotRow | null> {
+export async function loadSnapshot(svc: SupabaseClient, scope: BuildingScope, signal: AbortSignal): Promise<SnapshotRow | null> {
   const { data, error } = await svc.from(SNAPSHOTS).select("*")
     .eq("project_id", scope.projectId).eq("building_id", scope.buildingId).abortSignal(signal).maybeSingle();
   if (error) throw new Error("Could not read the building issue snapshot.");
@@ -548,6 +549,9 @@ export async function resolveIssueMediaBytes(ref: IssueMediaTokenScope): Promise
       const migrated = await addressed({ ...ref, sha256: current.sha256 });
       if (migrated) return migrated;
     }
+  }
+  if (ref.pkgId === DIRECT_MEDIA_PACKAGE_ID) {
+    return null;
   }
   const svc = createServiceSupabase();
   if (!svc) return null;

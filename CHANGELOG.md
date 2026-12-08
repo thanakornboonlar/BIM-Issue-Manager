@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.11.0.5`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `4.0.0.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v4.0.0.0** | **Cloud-Direct API & SQLite Schema v22 Read/Offline Cache + Outbox**: ยกระดับ Cloud Sync (Navisworks & Revit) เป็น Cloud-Direct API (`/api/cloud-sync/snapshot`, `/api/cloud-sync/mutate`, `/api/cloud-sync/media-presign`) ยิงแก้ไขรายฟิลด์ตรงเข้า Supabase + Cloudflare R2 โดยไม่ใช้ `.bimsync` ใน Cloud Sync (ลดการชนกันเมื่อแก้คนละฟิลด์, อัปเกรด SQLite Schema v22 เพิ่ม `CloudSyncState` + `PendingCloudMutations` คิวออฟไลน์, ซิงก์ทันที 800ms/10s, รักษา Draft/`RevitUniqueId`/`.nwf` ViewpointReference, คง Manual `.bimsync` และ OneDrive) | v22 | `BIMIssueManager-Setup-4.0.0.0.exe` |
 | **v3.11.0.5** | **Wave 4 Desktop Navisworks/Revit Parity, Security & Installer Isolation**: ล็อกสิทธิ์ RBAC ครบทั้ง Metadata/Grid/Priority/Batch + โหมด Viewer Pull-Only ทั้ง Navisworks/Revit, ซิงก์ `ActiveCoordinateMode` & เพิ่มป้าย Draft/Publish/Edit/Delete พร้อม Lifecycle/Pushpin Queue ฝั่ง Revit, กัน ZIP Bomb ใน `.bimsync`/`.xlsx` + ล้าง XML Control Chars, กัน Batch Import `DoEvents` Re-entrancy + Retry `.operation` Lock, จัดลำดับ `RevitUniqueId` ก่อน `ElementId` และใส่ `--no-revit` ใน Navisworks UninstallString | v21 | `BIMIssueManager-Setup-3.11.0.5.exe` |
 | **v3.11.0.4** | **Wave 3 Web Frontend, 3D Engine Memory/Context & Draft Isolation**: แก้ Pending Edit Eviction กัน Clock Skew + อัปเดต `canonicalDisplayIds`, ปกป้อง Shared 3D Materials & คืน VRAM ครบชุด + กู้คืน WebGL Context Loss + O(1) IFC Streaming, แก้ Stale Closure, แยกสิทธิ์ Draft (`isPublished = false`) ครบ API/UI/Report/Notification, รวม Queue Metadata ครบทุกฟิลด์ และจัดการ `closedBy`/`closedAtUtc` เมื่อเปลี่ยนหรือ Merge สถานะ | v21 | `BIMIssueManager-Setup-3.11.0.4.exe` |
 | **v3.11.0.3** | **Wave 2 Sync Integrity, Security & Anti-Freeze**: บังคับ Staging/Receipt/Archive-Only R2 + ห้ามเขียนทับ `packageId`, กัน ZIP Bomb & ขนาดไฟล์ 64 MB, กัน Timeline ID case mismatch/tamper + Fail-Closed Auth/RBAC, คืน R1 Presence ให้ `DueDate`/`IssueType`, เข้ารหัส Token ด้วย DPAPI + บังคับ HTTPS, นับลำดับการแก้ไขระหว่าง Push, ย้อน Watermark ใน Quarantine Retry และยกเลิก HTTP ทันทีใน `Dispose()` + กันซิงก์ข้ามเอกสารใน Revit | v21 | `BIMIssueManager-Setup-3.11.0.3.exe` |
@@ -62,6 +63,20 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v4.0.0.0** (2026-12-08) — Cloud-Direct API & SQLite Schema v22 Read/Offline Cache + Outbox
+
+**English**
+
+- **Cloud-Direct REST API & Field-Level Merge (`cloud-direct-mutate.ts`, `cloud-direct-store.ts`, `/api/cloud-sync/snapshot`, `/api/cloud-sync/mutate`, `/api/cloud-sync/media-presign`)**: Replaced Cloud `.bimsync` archive relay with authenticated field-level JSON mutations and incremental snapshot hydration (`?sinceRevision=`) backed atomically by `cloud_building_issue_snapshots`, `fn_commit_building_issue_snapshot`, R7 per-issue RBAC, relational Supabase Realtime projection, and content-addressed Cloudflare R2 media uploads (`issue_media` signed HMAC receipts + redirect-safe signed downloads).
+- **SQLite Schema v22 Read/Offline Cache & Transactional Outbox (`IssueDatabase.cs`, `IssueDatabaseMigrator.cs`, `CloudDirectSyncEngine.cs`, `CloudSyncCoordinator.cs`)**: Added `CloudSyncState` and `PendingCloudMutations` tables (`MigrateVersion21To22`); local issue edits, spatial metadata changes, comments, images, attachments, and deletions coalesce automatically per issue (`800ms` online push debounce / `10s` snapshot poll) and queue offline safely until reconnected, while initial syncs preserve local-only issues, `RevitUniqueId`, and Navisworks `.nwf` `ViewpointReference` links and manual `.bimsync` / OneDrive workflows remain intact.
+- **Navisworks / Revit Status Badges, Bilingual Rich Tooltips & Client Handshake (`IssueManagerControl.cs`, `SyncHubForm.cs`, `RevitIssueManagerControl.cs`, `StringsEn.cs`, `StringsTh.cs`, `cloud-client-handshake.ts`)**: Surfaced `Cloud Direct · rev #N` and `Offline · N pending` indicators with updated EN/TH `Tip.CloudDirectStatus` Rich Hover Tooltips and bumped handshake defaults to `4.0.0.0` / Schema `v22`.
+
+**ภาษาไทย**
+
+- **Cloud-Direct REST API & Field-Level Merge (`cloud-direct-mutate.ts`, `cloud-direct-store.ts`, `/api/cloud-sync/snapshot`, `/api/cloud-sync/mutate`, `/api/cloud-sync/media-presign`)**: เปลี่ยน Cloud Sync จากการส่งแพ็กเกจ `.bimsync` เป็นการอ่าน Snapshot แบบ `?sinceRevision=` และยิงแก้ข้อมูลรายฟิลด์ตรงขึ้นเซิร์ฟเวอร์ (ผ่านสิทธิ์ DPAPI Bearer + ตรวจ R7 RBAC ฝั่งเซิร์ฟเวอร์ + `fn_commit_building_issue_snapshot` CAS + Supabase Realtime) พร้อม Presigned R2 Upload/Download แบบอ้างอิงตาม SHA-256 (ลดโอกาส Conflict แบบแพ็กเกจเมื่อต่างคนแก้คนละฟิลด์)
+- **SQLite Schema v22 Read/Offline Cache & คิว Outbox อัตโนมัติ (`IssueDatabase.cs`, `IssueDatabaseMigrator.cs`, `CloudDirectSyncEngine.cs`, `CloudSyncCoordinator.cs`)**: เพิ่มตาราง `CloudSyncState` และ `PendingCloudMutations` (`MigrateVersion21To22`) ให้แก้ไขในเครื่องได้ตลอดเวลาแม้ตอนออฟไลน์ ระบบรวมการแก้ซ้ำเป็น Patch รายฟิลด์แล้วส่งขึ้น Cloud ทันทีเมื่อต่อเน็ต (`800ms` debounce / ดึงอัปเดตทุก `10s`) โดยยังรักษาข้อมูลเดิมตอนอัปเกรด, `RevitUniqueId` และ `ViewpointReference` ใน `.nwf` รวมถึงคงเมนู Manual `.bimsync` และ OneDrive ไว้เหมือนเดิม
+- **แถบสถานะ, Hover Tooltip สองภาษา & Client Handshake (`IssueManagerControl.cs`, `SyncHubForm.cs`, `RevitIssueManagerControl.cs`, `StringsEn.cs`, `StringsTh.cs`, `cloud-client-handshake.ts`)**: แสดงสถานะ `Cloud Direct · rev #N` และ `ออฟไลน์ · รอส่ง N รายการ` พร้อม Rich Tooltip (`Tip.CloudDirectStatus` EN/TH) และปรับ Handshake เป็น `4.0.0.0` / Schema `v22`
 
 ### **v3.11.0.5** (2026-12-08) — Wave 4 Desktop Navisworks/Revit Parity, Security & Installer Packaging
 

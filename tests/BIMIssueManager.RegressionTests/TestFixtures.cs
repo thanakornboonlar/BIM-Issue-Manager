@@ -17,7 +17,7 @@ namespace BIMIssueManager.RegressionTests
             var path = Path.Combine(scope.Root, Guid.NewGuid().ToString("N") + ".db");
             var scripts = Directory.GetFiles(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Fixtures"), "*.sql")
                 .OrderBy(file => file, StringComparer.Ordinal).ToArray();
-            Equal(21, scripts.Length);
+            Equal(22, scripts.Length);
             for (var schema = 1; schema <= version; schema++)
             {
                 Execute(path, File.ReadAllText(scripts[schema - 1]));
@@ -85,8 +85,8 @@ namespace BIMIssueManager.RegressionTests
 
         private static void AssertCurrent(string path)
         {
-            Equal(21, IssueDatabase.CurrentSchemaVersion);
-            Equal(21L, Scalar(path, "SELECT Version FROM SchemaInfo"));
+            Equal(22, IssueDatabase.CurrentSchemaVersion);
+            Equal(22L, Scalar(path, "SELECT Version FROM SchemaInfo"));
             Equal("ok", Scalar(path, "PRAGMA integrity_check;"));
             Equal(1L, Scalar(path, "SELECT COUNT(*) FROM sqlite_master WHERE name='ClashTestSnapshots'"));
             var columns = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);

@@ -1,0 +1,438 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Text;
+using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Attachments;
+using BIMIssueManager.AddIn.Infrastructure.Images;
+using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
+
+namespace BIMIssueManager.RegressionTests
+{
+    internal static partial class Program
+    {
+        private static void RunCloudDirectSyncTests()
+        {
+            RunPure("CloudDirect: MapHistoryFieldsToCloudFields maps Desktop history fields and custom fields accurately", () =>
+            {
+                var mapped = CloudDirectSyncEngine.MapHistoryFieldsToCloudFields(new[]
+                {
+                    "Status",
+                    "Watchers",
+                    "CF:Discipline",
+                    "PinMeters",
+                    "ViewpointReference",
+                    "CameraPose",
+                    "ElementRefs"
+                });
+
+                True(mapped.Contains("status"), "Expected status");
+                True(mapped.Contains("closedBy"), "Expected closedBy");
+                True(mapped.Contains("closedAtUtc"), "Expected closedAtUtc");
+                True(mapped.Contains("watchers"), "Expected watchers");
+                True(mapped.Contains("customFieldValues"), "Expected customFieldValues");
+                True(mapped.Contains("pinMetersX"), "Expected pinMetersX");
+                True(mapped.Contains("pinMetersY"), "Expected pinMetersY");
+                True(mapped.Contains("pinMetersZ"), "Expected pinMetersZ");
+                True(mapped.Contains("viewpointReference"), "Expected viewpointReference");
+                True(mapped.Contains("cameraPose"), "Expected cameraPose");
+                True(mapped.Contains("elementRefs"), "Expected elementRefs");
+            });
+
+            RunPure("CloudDirect: DataContractJsonSerializer round-trips nullable spatial metadata and dictionaries", () =>
+            {
+                var dto = new CloudDirectSnapshotResponseDto
+                {
+                    Ok = true,
+                    Revision = 42,
+                    ServerTimeUtc = "2026-12-08T06:00:00.000Z",
+                    Issues = new List<CloudDirectIssueDto>
+                    {
+                        new CloudDirectIssueDto
+                        {
+                            Id = Guid.NewGuid().ToString("D"),
+                            DisplayId = "ISSUE-029",
+                            Title = "Siding clash",
+                            Status = "Open",
+                            Priority = "Normal",
+                            IsPublished = true,
+                            PinMetersX = 12.345,
+                            PinMetersY = -6.78,
+                            PinMetersZ = 3.2,
+                            Watchers = new List<string> { "Thanakorn" },
+                            CustomFieldValues = new Dictionary<string, string>
+                            {
+                                { Guid.Empty.ToString("D"), "Zone A" }
+                            }
+                        }
+                    }
+                };
+
+                var json = CloudSyncClient.Serialize(dto);
+                True(json.Contains("\"pinMetersX\":12.345"), "Expected nullable pinMetersX JSON");
+                True(json.Contains("\"isPublished\":true"), "Expected nullable isPublished JSON");
+
+                var roundTrip = CloudSyncClient.TryDeserialize<CloudDirectSnapshotResponseDto>(json);
+                True(roundTrip != null, "Deserialized DTO should not be null");
+                Equal(42L, roundTrip.Revision);
+                Equal(1, roundTrip.Issues.Count);
+                Equal(12.345, roundTrip.Issues[0].PinMetersX.Value);
+                Equal(true, roundTrip.Issues[0].IsPublished.Value);
+                Equal("Zone A", roundTrip.Issues[0].CustomFieldValues[Guid.Empty.ToString("D")]);
+            });
+
+            RunSqlite("CloudDirect: Schema v22 CloudSyncState & PendingCloudMutations coalescing, suppression, and guard", scope =>
+            {
+                var db = scope.Database;
+                db.CloudOutboxEnabled = false;
+
+                var disabledIssue = new Issue("No outbox issue", "desc", IssueStatus.Open, IssuePriority.Normal, "Alice");
+                db.Add(disabledIssue);
+                Equal(0, db.GetPendingCloudMutationCount());
+
+                db.CloudOutboxEnabled = true;
+
+                // Suppressed writes must never enqueue outbox rows.
+                using (db.SuppressLocalMutationNotifications())
+                {
+                    var suppressedIssue = new Issue("Suppressed issue", "desc", IssueStatus.Open, IssuePriority.Normal, "Alice");
+                    db.Add(suppressedIssue);
+                }
+                Equal(0, db.GetPendingCloudMutationCount());
+
+                // Add + Update coalesces into single Upsert.
+                var issueA = new Issue("Issue A", "desc A", IssueStatus.Open, IssuePriority.Normal, "Somchai", watchers: new[] { "Thanakorn" });
+                db.Add(issueA);
+                issueA.Update("Issue A", "desc A", IssueStatus.InProgress, IssuePriority.High, "Somchai");
+                db.Update(issueA);
+
+                var pending = db.GetPendingCloudMutations();
+                Equal(1, pending.Count);
+                Equal("Upsert", pending[0].Kind);
+                Equal(issueA.Id, pending[0].IssueId);
+                db.RemovePendingCloudMutations(new[] { pending[0].Seq });
+                Equal(0, db.GetPendingCloudMutationCount());
+
+                // Sequential Patches union ChangedFields cleanly without overwriting untouched fields.
+                issueA.Update("Issue A", "desc A", IssueStatus.Closed, IssuePriority.High, "Somchai");
+                db.Update(issueA);
+                issueA.Update("Issue A", "desc A", IssueStatus.Closed, IssuePriority.High, "Somchai", level: "L02", location: "Grid B");
+                db.Update(issueA);
+
+                pending = db.GetPendingCloudMutations();
+                Equal(1, pending.Count);
+                Equal("Patch", pending[0].Kind);
+                True(pending[0].ChangedFields.Contains("Status"), "Expected Status field");
+                True(pending[0].ChangedFields.Contains("Location"), "Expected Location field");
+                True(pending[0].ChangedFields.Contains("Level"), "Expected Level field");
+
+                // Delete supersedes prior Patch/Comment/Media rows.
+                db.DeleteIssue(issueA.Id);
+                pending = db.GetPendingCloudMutations();
+                Equal(1, pending.Count);
+                Equal("Delete", pending[0].Kind);
+
+                // CloudSyncState round-trip preserves Project/Building/Revision without dirtying outbox.
+                db.SetCloudSyncState("proj-1", "bld-1", 17, DateTime.UtcNow);
+                db.GetCloudSyncState(out var pId, out var bId, out var rev, out var syncedUtc);
+                Equal("proj-1", pId);
+                Equal("bld-1", bId);
+                Equal(17L, rev);
+                True(syncedUtc.HasValue, "Expected syncedUtc to be set");
+            });
+
+            RunFiles("CloudDirect: BuildMutateRequestFromOutbox & FlushOutbox handle 200 OK, 403 RBAC, and Offline errors", scope =>
+            {
+                var db = scope.Database;
+                var imgSvc = new IssueImageService(db);
+                var attSvc = new IssueAttachmentService(db);
+                db.CloudOutboxEnabled = true;
+
+                var binding = new CloudSyncBinding
+                {
+                    ApiBaseUrl = "https://portal.test",
+                    ProjectId = "11111111-1111-4111-8111-111111111111",
+                    BuildingId = "22222222-2222-4222-8222-222222222222",
+                    EffectiveRole = "Assignee"
+                };
+
+                var issue = new Issue("Patch test", "desc", IssueStatus.Open, IssuePriority.Normal, "Somchai", watchers: new[] { "Thanakorn" });
+                using (db.SuppressLocalMutationNotifications())
+                {
+                    db.Add(issue);
+                }
+                Equal(0, db.GetPendingCloudMutationCount());
+
+                // Edit ONLY Status and attach an image
+                issue.Update("Patch test", "desc", IssueStatus.InProgress, IssuePriority.Normal, "Somchai");
+                db.Update(issue);
+
+                using (var bmp = new Bitmap(4, 4))
+                {
+                    imgSvc.AddSnapshot(issue.Id, bmp);
+                }
+
+                var engine = new CloudDirectSyncEngine(db, imgSvc, attSvc, scope.ModelKey, "model.nwf", "navisworks", "Autodesk Navisworks");
+
+                // 1. Transient failure retains outbox and increments attempt count.
+                CloudDirectMutateRequestDto capturedReq = null;
+                var runErr = new ChannelSyncRunResult();
+                Throws<InvalidOperationException>(() =>
+                {
+                    engine.FlushOutbox(
+                        binding,
+                        req => new CloudDirectMediaPresignResponseDto
+                        {
+                            Ok = true,
+                            Items = req.Files.Select(f => new CloudDirectMediaPresignItemDto
+                            {
+                                MediaId = f.MediaId,
+                                AlreadyExists = true,
+                                R2Key = "media/p/" + f.Sha256 + ".png",
+                                ArchivePackageId = "direct",
+                                ArchivePath = "images/" + f.IssueId + "_" + f.MediaId + ".png",
+                                UploadReceipt = "receipt-1"
+                            }).ToList()
+                        },
+                        (u, b, ct) => { },
+                        req =>
+                        {
+                            capturedReq = req;
+                            return new CloudDirectMutateResponseDto
+                            {
+                                Ok = false,
+                                StatusCode = HttpStatusCode.ServiceUnavailable,
+                                Error = "Server busy"
+                            };
+                        },
+                        runErr,
+                        out _);
+                });
+
+                True(capturedReq != null, "Mutate request should be captured");
+                Equal(1, capturedReq.Mutations.Count);
+                Equal("patch", capturedReq.Mutations[0].Mode);
+                True(capturedReq.Mutations[0].ChangedFields.Contains("status"), "Expected status in changedFields");
+                True(!capturedReq.Mutations[0].ChangedFields.Contains("watchers"), "Untouched watchers must not be in changedFields");
+                Equal(1, capturedReq.Mutations[0].UpsertImages.Count);
+                True(db.GetPendingCloudMutationCount() > 0, "Transient error must retain outbox rows");
+
+                // 2. 200 OK flushes outbox cleanly and adopts canonical display ID.
+                var runOk = new ChannelSyncRunResult();
+                var flushed = engine.FlushOutbox(
+                    binding,
+                    req => new CloudDirectMediaPresignResponseDto
+                    {
+                        Ok = true,
+                        Items = req.Files.Select(f => new CloudDirectMediaPresignItemDto
+                        {
+                            MediaId = f.MediaId,
+                            AlreadyExists = true,
+                            R2Key = "media/p/" + f.Sha256 + ".png",
+                            ArchivePackageId = "direct",
+                            ArchivePath = "images/" + f.IssueId + "_" + f.MediaId + ".png",
+                            UploadReceipt = "receipt-1"
+                        }).ToList()
+                    },
+                    (u, b, ct) => { },
+                    req => new CloudDirectMutateResponseDto
+                    {
+                        Ok = true,
+                        StatusCode = HttpStatusCode.OK,
+                        Revision = 5,
+                        CanonicalDisplayIds = new Dictionary<string, string>
+                        {
+                            { issue.Id.ToString("D").ToLowerInvariant(), "ISSUE-099" }
+                        }
+                    },
+                    runOk,
+                    out var refreshNeeded);
+
+                True(flushed, "Expected outbox flush to succeed");
+                True(!refreshNeeded, "200 OK should not require RBAC rollback pull");
+                True(runOk.PushedDelta, "Expected PushedDelta=true");
+                Equal(0, db.GetPendingCloudMutationCount());
+                Equal("ISSUE-099", db.GetAll().Single(i => i.Id == issue.Id).DisplayId);
+
+                // 3. 403 RBAC clears rejected outbox rows and requests full snapshot refresh.
+                issue.Update("Patch test", "desc", IssueStatus.Closed, IssuePriority.Normal, "Somchai");
+                db.Update(issue);
+                True(db.GetPendingCloudMutationCount() > 0, "Expected patch queued before 403 test");
+
+                var runForbidden = new ChannelSyncRunResult();
+                var ok403 = engine.FlushOutbox(
+                    binding,
+                    null,
+                    null,
+                    req => new CloudDirectMutateResponseDto
+                    {
+                        Ok = false,
+                        StatusCode = HttpStatusCode.Forbidden,
+                        Error = "Watcher cannot change status",
+                        ViolatedIssueIds = new List<string> { issue.Id.ToString("D") }
+                    },
+                    runForbidden,
+                    out var rbacRefresh);
+
+                True(!ok403, "403 should return false");
+                True(rbacRefresh, "403 should request snapshot rollback refresh");
+                Equal(0, db.GetPendingCloudMutationCount());
+                True(runForbidden.ErrorMessage.Contains("Watcher"), "Expected 403 error message on runResult");
+            });
+
+            RunFiles("CloudDirect: ApplySnapshotToDatabase hydrates issues, preserves .nwf ViewpointReference & initial local issues", scope =>
+            {
+                var db = scope.Database;
+                var imgSvc = new IssueImageService(db);
+                var attSvc = new IssueAttachmentService(db);
+                db.CloudOutboxEnabled = true;
+
+                var binding = new CloudSyncBinding
+                {
+                    ApiBaseUrl = "https://portal.test",
+                    ProjectId = "11111111-1111-4111-8111-111111111111",
+                    BuildingId = "22222222-2222-4222-8222-222222222222"
+                };
+
+                var vpId = Guid.NewGuid().ToString("D");
+                var sharedIssue = new Issue(
+                    Guid.NewGuid(),
+                    "Original title",
+                    "Original desc",
+                    IssueStatus.Open,
+                    IssuePriority.Normal,
+                    "Somchai",
+                    DateTime.UtcNow.AddMinutes(-20),
+                    DateTime.UtcNow.AddMinutes(-10),
+                    IssueSourceType.Manual,
+                    null,
+                    vpId);
+                var localOnlyIssue = new Issue("Local before cloud connect", "desc", IssueStatus.Open, IssuePriority.Normal, "Somchai");
+                var deletedOnServer = new Issue("To delete from server", "desc", IssueStatus.Open, IssuePriority.Normal, "Somchai");
+
+                using (db.SuppressLocalMutationNotifications())
+                {
+                    db.Add(sharedIssue);
+                    db.Add(localOnlyIssue);
+                    db.Add(deletedOnServer);
+                }
+                Equal(0, db.GetPendingCloudMutationCount());
+
+                byte[] fakePng;
+                using (var bmp = new Bitmap(4, 4))
+                using (var ms = new MemoryStream())
+                {
+                    bmp.Save(ms, ImageFormat.Png);
+                    fakePng = ms.ToArray();
+                }
+
+                var newRemoteId = Guid.NewGuid();
+                var remoteImgId = Guid.NewGuid();
+                var remoteAttId = Guid.NewGuid();
+                var snap = new CloudDirectSnapshotResponseDto
+                {
+                    Ok = true,
+                    Revision = 12,
+                    DeletedIssueIds = new List<string> { deletedOnServer.Id.ToString("D") },
+                    Issues = new List<CloudDirectIssueDto>
+                    {
+                        new CloudDirectIssueDto
+                        {
+                            Id = sharedIssue.Id.ToString("D"),
+                            DisplayId = "ISSUE-005",
+                            Title = "Updated from Web",
+                            Status = "InReview",
+                            Priority = "High",
+                            Assignee = "Somchai",
+                            Watchers = new List<string> { "Thanakorn" },
+                            ViewpointReference = "",
+                            UpdatedAtUtc = DateTime.UtcNow.ToString("o")
+                        },
+                        new CloudDirectIssueDto
+                        {
+                            Id = newRemoteId.ToString("D"),
+                            DisplayId = "ISSUE-020",
+                            Title = "Created on Web",
+                            Status = "Open",
+                            Priority = "Normal",
+                            Assignee = "Somchai",
+                            CreatedBy = "Web User",
+                            UpdatedBy = "Web User",
+                            UpdatedAtUtc = DateTime.UtcNow.ToString("o"),
+                            Timeline = new List<CloudDirectTimelineEntryDto>
+                            {
+                                new CloudDirectTimelineEntryDto
+                                {
+                                    Id = "c-" + Guid.NewGuid().ToString("D"),
+                                    Kind = "CommentAdded",
+                                    Category = "COMMENT",
+                                    Actor = "Web User",
+                                    OccurredAtUtc = DateTime.UtcNow.ToString("o"),
+                                    CommentBody = "Please check duct clearance"
+                                }
+                            },
+                            Images = new List<CloudDirectMediaRefDto>
+                            {
+                                new CloudDirectMediaRefDto
+                                {
+                                    Id = remoteImgId.ToString("D"),
+                                    ImageRole = "After",
+                                    DisplayOrder = 0,
+                                    MediaUrl = "/api/issues/media?kind=image&id=" + remoteImgId.ToString("D")
+                                }
+                            },
+                            Attachments = new List<CloudDirectMediaRefDto>
+                            {
+                                new CloudDirectMediaRefDto
+                                {
+                                    Id = remoteAttId.ToString("D"),
+                                    FileName = "spec.txt",
+                                    FileSizeBytes = 5,
+                                    MediaUrl = "/api/issues/media?kind=attachment&id=" + remoteAttId.ToString("D")
+                                }
+                            }
+                        }
+                    }
+                };
+
+                var engine = new CloudDirectSyncEngine(db, imgSvc, attSvc, scope.ModelKey, "model.nwf", "navisworks", "Autodesk Navisworks");
+                var run = new ChannelSyncRunResult();
+                engine.ApplySnapshotToDatabase(
+                    binding,
+                    snap,
+                    url => url.Contains("kind=image") ? fakePng : Encoding.UTF8.GetBytes("hello"),
+                    isPullOnly: false,
+                    previousRevision: 0,
+                    runResult: run);
+
+                var all = db.GetAll().ToDictionary(i => i.Id);
+                True(!all.ContainsKey(deletedOnServer.Id), "Deleted server issue must be removed");
+                True(all.ContainsKey(newRemoteId), "New remote issue must be inserted");
+                Equal("ISSUE-020", all[newRemoteId].DisplayId);
+                Equal("ISSUE-005", all[sharedIssue.Id].DisplayId);
+                Equal("Updated from Web", all[sharedIssue.Id].Title);
+                Equal(IssueStatus.InReview, all[sharedIssue.Id].Status);
+                Equal(vpId, all[sharedIssue.Id].ViewpointReference);
+                Equal(1, db.GetComments(newRemoteId).Count);
+                Equal(1, db.GetIssueImages(newRemoteId).Count);
+                Equal(1, db.GetIssueAttachments(newRemoteId).Count);
+
+                // Initial upgrade (previousRevision == 0) must auto-enqueue local-only issue as Upsert.
+                var pending = db.GetPendingCloudMutations();
+                Equal(1, pending.Count);
+                Equal("Upsert", pending[0].Kind);
+                Equal(localOnlyIssue.Id, pending[0].IssueId);
+                Equal(1, run.AddedCount);
+                Equal(1, run.DeletedCount);
+                Equal(1, run.CommentsAppended);
+                Equal(1, run.ImagesAdded);
+                Equal(1, run.AttachmentsAdded);
+            });
+        }
+    }
+}

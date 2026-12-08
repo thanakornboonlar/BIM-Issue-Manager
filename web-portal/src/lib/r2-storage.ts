@@ -135,7 +135,7 @@ export function isValidModelR2Key(
 }
 
 export interface UploadReceiptPayload {
-  scope: "bimsync" | "bimsync_staging" | "model" | "clash_report";
+  scope: "bimsync" | "bimsync_staging" | "model" | "clash_report" | "issue_media";
   projectId: string;
   buildingId: string;
   storageKey: string;

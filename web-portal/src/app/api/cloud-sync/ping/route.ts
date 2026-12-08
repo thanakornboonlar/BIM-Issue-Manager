@@ -48,6 +48,7 @@ export async function GET(req: NextRequest) {
       effectiveRole: authz.effectiveRole,
       canWrite: authz.canWrite,
       verifiedUser: authz.user.email,
+      supportsCloudDirect: true,
       serverTimeUtc: new Date().toISOString(),
     });
   } catch (err) {

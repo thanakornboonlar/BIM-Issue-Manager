@@ -69,9 +69,10 @@ namespace BIMIssueManager.RegressionTests
             RunCrossSystemPhase4Tests();
             RunViewpointParityTests();
             RunWave4ParityAndHardeningTests();
-            RunSqlite("Fresh database initializes at v21", scope =>
-                Equal(21L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
-            for (var version = 1; version <= 21; version++)
+            RunCloudDirectSyncTests();
+            RunSqlite("Fresh database initializes at v22", scope =>
+                Equal(22L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
+            for (var version = 1; version <= 22; version++)
             {
                 var captured = version;
                 RunSqlite("Initialization upgrades v" + captured, scope => TestInitialization(scope, captured));
@@ -93,7 +94,7 @@ namespace BIMIssueManager.RegressionTests
             }
             RunFiles("Reject manifest/schema mismatch", scope => TestRejectedRestore(scope, 16, "", 17));
             RunFiles("Reject future schema", scope => TestRejectedRestore(scope, 17,
-                "UPDATE SchemaInfo SET Version=22;", 22));
+                "UPDATE SchemaInfo SET Version=23;", 23));
             RunFiles("Reject v17 missing snapshots", scope => TestRejectedRestore(scope, 17,
                 "DROP TABLE ClashTestSnapshots;", 17));
             RunFiles("Reject v17 missing comments", scope => TestRejectedRestore(scope, 17,

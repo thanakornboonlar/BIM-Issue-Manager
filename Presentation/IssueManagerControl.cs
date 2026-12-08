@@ -7043,6 +7043,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (!IsControlDisposingOrDisposed() && ReferenceEquals(sender, _cloudSyncCoordinator))
                 {
                     UpdateCloudConflictBadge(snapshot);
+                    UpdateToolsButtonVisualState();
+                    UpdateToolsButtonTooltip();
                 }
             };
 
@@ -7388,9 +7390,10 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             GetSyncIndicatorState(out _, out var statusLine);
+            var baseTip = _cloudSyncCoordinator != null ? Loc.Get("Tip.CloudDirectStatus") : Loc.Get("Tip.ToolbarTools");
             var tip = string.IsNullOrWhiteSpace(statusLine)
-                ? Loc.Get("Tip.ToolbarTools")
-                : Loc.Get("Tip.ToolbarTools") + Environment.NewLine + "💡 " + statusLine;
+                ? baseTip
+                : baseTip + Environment.NewLine + "💡 " + statusLine;
             if (!string.Equals(_lastToolsButtonTooltip, tip, StringComparison.Ordinal))
             {
                 _lastToolsButtonTooltip = tip;
@@ -7400,6 +7403,49 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void GetSyncIndicatorState(out System.Drawing.Color dotColor, out string statusLine)
         {
+            var cloudCoordinator = _cloudSyncCoordinator;
+            var cloudSnapshot = cloudCoordinator?.CurrentSnapshot;
+            if (_database != null && cloudCoordinator != null && cloudSnapshot != null)
+            {
+                var cloudTime = cloudSnapshot.LastSyncedAtUtc.HasValue
+                    ? cloudSnapshot.LastSyncedAtUtc.Value.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture)
+                    : string.Empty;
+                switch (cloudSnapshot.Status)
+                {
+                    case ChannelAutoSyncStatus.Syncing:
+                        dotColor = UiTheme.Brand;
+                        statusLine = Loc.Get("CloudSync.SyncingStatus");
+                        return;
+                    case ChannelAutoSyncStatus.Conflict:
+                        dotColor = UiTheme.Warn;
+                        statusLine = Loc.Format("CloudSync.ConflictPendingSummary", Math.Max(1, cloudSnapshot.PendingConflictFiles.Count));
+                        return;
+                    case ChannelAutoSyncStatus.Error:
+                        dotColor = UiTheme.Danger;
+                        statusLine = string.IsNullOrWhiteSpace(cloudSnapshot.LastError)
+                            ? Loc.Get("Channel.StatusError")
+                            : Loc.Get("Channel.StatusError") + ": " + cloudSnapshot.LastError;
+                        return;
+                    case ChannelAutoSyncStatus.Offline:
+                        dotColor = cloudSnapshot.PendingOutboxCount > 0 ? UiTheme.Warn : UiTheme.Ink3;
+                        statusLine = cloudSnapshot.PendingOutboxCount > 0
+                            ? Loc.Format("CloudSync.OfflinePendingSummary", cloudSnapshot.PendingOutboxCount)
+                            : Loc.Get("Channel.StatusOffline");
+                        return;
+                    case ChannelAutoSyncStatus.Disabled:
+                        dotColor = UiTheme.Ink3;
+                        statusLine = Loc.Text("Cloud Sync: Manual mode", "สถานะ Cloud Sync: โหมดซิงก์ด้วยตนเอง");
+                        return;
+                    default:
+                        dotColor = System.Drawing.Color.FromArgb(0x16, 0xA3, 0x4A);
+                        statusLine = cloudSnapshot.LastSnapshotRevision > 0
+                            ? Loc.Format("CloudSync.DirectSyncedSummary", cloudSnapshot.LastSnapshotRevision)
+                              + (string.IsNullOrEmpty(cloudTime) ? string.Empty : " · " + cloudTime)
+                            : Loc.Format("Channel.StatusSynced", cloudTime).Trim();
+                        return;
+                }
+            }
+
             var coordinator = _oneDriveSyncCoordinator;
             var snapshot = coordinator?.CurrentSnapshot;
             if (_database != null && coordinator != null && snapshot != null)

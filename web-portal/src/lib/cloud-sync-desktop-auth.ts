@@ -424,6 +424,29 @@ async function loadLatestBuildingStats(
   const svc = resolveSupabase(options);
   if (svc) {
     try {
+      const { data: snapRows, error: snapErr } = await svc
+        .from("cloud_building_issue_snapshots")
+        .select("building_id,issue_summary_json,updated_at_utc")
+        .in("project_id", projectIds)
+        .limit(500);
+
+      if (!snapErr && Array.isArray(snapRows)) {
+        for (const row of snapRows) {
+          const bId = String(row.building_id ?? "").trim();
+          if (!bId || stats.has(bId)) continue;
+          const summary = (row.issue_summary_json ?? {}) as {
+            totalIssues?: number;
+            lastSyncUtc?: string | null;
+          };
+          stats.set(bId, {
+            issueCount: Number(summary.totalIssues ?? 0) || 0,
+            lastSyncAtUtc:
+              (summary.lastSyncUtc ? String(summary.lastSyncUtc) : null) ??
+              (row.updated_at_utc ? String(row.updated_at_utc) : null),
+          });
+        }
+      }
+
       const { data, error } = await svc
         .from("cloud_sync_packages")
         .select("building_id,issue_count,created_at_utc")

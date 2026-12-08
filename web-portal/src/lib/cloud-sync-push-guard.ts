@@ -2,7 +2,7 @@ import JSZip from "jszip";
 import { MAX_BIMSYNC_ARCHIVE_BYTES, parseBimsyncArchive } from "./bimsync-parser";
 import { getSnapshotStateForRbac } from "./cloud-issues-store";
 import { validateSyncPackageMutationsRbac } from "./cloud-sync-rbac";
-import { buildUserIdentityTokens } from "./issue-permissions";
+import { buildUserIdentityTokens, resolveVerifiedActorDisplayName } from "./issue-permissions";
 import { createR2PresignedUrl, isR2Configured, putR2ObjectBytes } from "./r2-storage";
 import type { BimIssueModel, TeamMemberModel } from "./types";
 
@@ -82,37 +82,6 @@ async function defaultReadR2Bytes(key: string): Promise<Uint8Array | null> {
     offset += chunk.byteLength;
   }
   return combined;
-}
-
-function resolveVerifiedActorDisplayName(
-  actor: { displayName?: string | null; email?: string | null },
-  teamMembers: TeamMemberModel[]
-): string | undefined {
-  const actorEmail = (actor.email ?? "").trim().toLowerCase();
-  const rawName = (actor.displayName ?? "").trim();
-  if (!actorEmail) return rawName || undefined;
-
-  const collidesWithOtherMember = (candidate: string): boolean => {
-    const clean = candidate.trim().toLowerCase();
-    if (!clean) return false;
-    return teamMembers.some((tm) => {
-      const tmEmail = (tm.email ?? "").trim().toLowerCase();
-      if (!tmEmail || tmEmail === actorEmail) return false;
-      const tmName = (tm.displayName ?? "").trim().toLowerCase();
-      const tmLocal = tmEmail.split("@")[0]?.trim() ?? "";
-      return clean === tmName || clean === tmEmail || (tmLocal.length >= 2 && clean === tmLocal);
-    });
-  };
-
-  if (rawName && !collidesWithOtherMember(rawName)) {
-    return rawName;
-  }
-  const ownEntry = teamMembers.find((tm) => (tm.email ?? "").trim().toLowerCase() === actorEmail);
-  const ownName = (ownEntry?.displayName ?? "").trim();
-  if (ownName && !collidesWithOtherMember(ownName)) {
-    return ownName;
-  }
-  return undefined;
 }
 
 /**

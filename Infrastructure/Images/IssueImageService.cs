@@ -205,6 +205,71 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
                 IssueDatabase.GetRelativeImagePath(issueId, imageId));
         }
 
+        internal bool ImportRemoteImageBytes(
+            Guid issueId,
+            Guid imageId,
+            byte[] rawBytes,
+            DateTime createdAtUtc,
+            int? displayOrder = null,
+            string imageRole = null)
+        {
+            if (issueId == Guid.Empty || imageId == Guid.Empty || rawBytes == null || rawBytes.Length == 0)
+            {
+                return false;
+            }
+
+            using var operation = _database.BeginWrite();
+            var existing = _database.GetIssueImages(issueId).FirstOrDefault(i => i.Id == imageId);
+            var targetPath = GetImagePath(issueId, imageId);
+            if (existing != null && File.Exists(targetPath))
+            {
+                return false;
+            }
+
+            var isPng = rawBytes.Length >= 8
+                && rawBytes[0] == 0x89
+                && rawBytes[1] == 0x50
+                && rawBytes[2] == 0x4E
+                && rawBytes[3] == 0x47
+                && rawBytes[4] == 0x0D
+                && rawBytes[5] == 0x0A
+                && rawBytes[6] == 0x1A
+                && rawBytes[7] == 0x0A;
+
+            byte[] pngBytes = null;
+            if (isPng)
+            {
+                pngBytes = rawBytes;
+            }
+            else
+            {
+                try
+                {
+                    using var ms = new MemoryStream(rawBytes);
+                    using var img = Image.FromStream(ms, useEmbeddedColorManagement: true, validateImageData: true);
+                    using var outStream = new MemoryStream();
+                    img.Save(outStream, ImageFormat.Png);
+                    pngBytes = outStream.ToArray();
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            if (existing != null)
+            {
+                MediaJournal.Add(_database, targetPath, stage => File.WriteAllBytes(stage, pngBytes), () => true);
+                return false;
+            }
+
+            return MediaJournal.Add(
+                _database,
+                targetPath,
+                stage => File.WriteAllBytes(stage, pngBytes),
+                () => _database.ImportImageFromSync(issueId, imageId, createdAtUtc, displayOrder, imageRole));
+        }
+
         private string GetImagePath(Guid issueId, Guid imageId, string relativePath)
         {
             var expectedPath = IssueDatabase.GetRelativeImagePath(issueId, imageId);

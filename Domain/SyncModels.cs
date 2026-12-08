@@ -284,12 +284,27 @@ namespace BIMIssueManager.AddIn.Domain
         }
     }
 
+    public sealed class PendingCloudMutation
+    {
+        public long Seq { get; set; }
+        public Guid MutationId { get; set; } = Guid.NewGuid();
+        public Guid IssueId { get; set; }
+        public string Kind { get; set; } = string.Empty;
+        public List<string> ChangedFields { get; set; } = new List<string>();
+        public string PayloadJson { get; set; } = string.Empty;
+        public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+        public int AttemptCount { get; set; }
+        public string LastError { get; set; } = string.Empty;
+    }
+
     public sealed class ChannelSyncSnapshot
     {
         public ChannelAutoSyncStatus Status { get; set; }
         public DateTime? LastSyncedAtUtc { get; set; }
         public string SummaryText { get; set; } = string.Empty;
         public string LastError { get; set; } = string.Empty;
+        public int PendingOutboxCount { get; set; }
+        public long LastSnapshotRevision { get; set; }
         public IList<string> PendingConflictFiles { get; set; } = new List<string>();
         public IList<CloudSyncQuarantineEntry> QuarantinedPackages { get; set; } = new List<CloudSyncQuarantineEntry>();
         public int QuarantinedPackageCount => QuarantinedPackages.Count;
