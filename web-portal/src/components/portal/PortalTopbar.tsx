@@ -11,7 +11,7 @@ import {
 } from "@/lib/auth-rbac";
 
 import Link from "next/link";
-import { useId, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { RichTooltip } from "@/components/ui/RichTooltip";
 import { buildBuildingTabUrl, buildProjectUrl, buildProjectsUrl } from "@/lib/portal-routes";
 import type { TeamNotificationCategory } from "@/lib/team-notifications";
@@ -37,7 +37,22 @@ function TeamNotificationPopover() {
     setProfileModalOpen, showSelfActivity, setShowSelfActivity, toggleHeaderPopover,
   } = usePortal();
   const panelId = useId();
+  const containerRef = useRef<HTMLDivElement>(null);
   const bellRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!notifMenuOpen) return;
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      const root = containerRef.current;
+      if (root && !root.contains(event.target as Node)) {
+        setNotifMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handleOutsidePointerDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePointerDown, true);
+    };
+  }, [notifMenuOpen, setNotifMenuOpen]);
   const heading = isTH ? "แจ้งเตือนทีม" : "Team notifications";
   const unreadLabel = isTH ? "ยังไม่อ่าน" : "Unread";
   const unread = notifications.filter((item) => item.unread);
@@ -63,9 +78,12 @@ function TeamNotificationPopover() {
   }) : null;
 
   return (
-    <div onKeyDown={(event) => {
-      if (notifMenuOpen && event.key === "Escape") bellRef.current?.focus();
-    }}>
+    <div
+      ref={containerRef}
+      onKeyDown={(event) => {
+        if (notifMenuOpen && event.key === "Escape") bellRef.current?.focus();
+      }}
+    >
       <RichTooltip title={heading} align="right"
         description={isTH ? "ดูกิจกรรมล่าสุดและความคิดเห็นที่กล่าวถึงคุณในโครงการนี้" : "See recent activity and mentions in this project."}
         hint={isTH ? "ตัวเลขบนกระดิ่งแสดงจำนวนรายการที่ยังไม่อ่าน" : "The bell badge shows how many items are unread."}>
