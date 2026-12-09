@@ -1394,6 +1394,7 @@ export default function TrackAViewport({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.localClippingEnabled = true;
+    renderer.domElement.style.display = "block";
     rendererRef.current = renderer;
     container.appendChild(renderer.domElement);
 
@@ -2043,15 +2044,32 @@ export default function TrackAViewport({
     setElementIndex([]);
     needsRenderRef.current = true;
 
+    let lastResizeW = Math.max(1, container.clientWidth);
+    let lastResizeH = Math.max(1, container.clientHeight);
     const resize = () => {
       mountRectRef.current = null;
       if (!viewportActiveRef.current || !container.clientWidth || !container.clientHeight) return;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
+      if (w === lastResizeW && h === lastResizeH) return;
+      lastResizeW = w;
+      lastResizeH = h;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
-      needsRenderRef.current = true;
+      if (!webglContextLostRef.current) {
+        camera.updateMatrixWorld();
+        if (viewCubeTransformRef.current) {
+          viewCubeTransformRef.current.style.transform = threeMatrixInverseToCss3d(
+            camera.matrixWorldInverse.elements
+          );
+        }
+        renderer.render(scene, camera);
+        projectPinsToScreen();
+        needsRenderRef.current = false;
+      } else {
+        needsRenderRef.current = true;
+      }
     };
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(container);
@@ -3848,9 +3866,12 @@ export default function TrackAViewport({
     clearPinnedPivot();
     syncCameraUpUpright(cam,ctrl);
     if(renderer && container && container.clientWidth>0 && container.clientHeight>0){
-      cam.aspect=container.clientWidth/container.clientHeight;
-      cam.updateProjectionMatrix();
-      renderer.setSize(container.clientWidth,container.clientHeight);
+      const size = renderer.getSize(new THREE.Vector2());
+      if (size.x !== container.clientWidth || size.y !== container.clientHeight) {
+        cam.aspect=container.clientWidth/container.clientHeight;
+        cam.updateProjectionMatrix();
+        renderer.setSize(container.clientWidth,container.clientHeight);
+      }
     }
     const target=toScenePoint(p,originOffset);
     cameraAnimRef.current=null;
@@ -4850,7 +4871,7 @@ export default function TrackAViewport({
       )}
 
       {/* WebGL2 Canvas + Synchronized 3D Issue Pushpin Overlay */}
-      <div className="relative min-h-0 flex-1 overflow-hidden lg:min-h-[280px]">
+      <div className="relative min-h-0 flex-1 overflow-hidden bg-[#DCE7F3] lg:min-h-[280px]">
         <div
           ref={mountRef}
           onClick={handleCanvasClick}

@@ -9885,3 +9885,21 @@ test("BuildingWorkspaceProvider & Building3dWorkspace support null selectedIssue
   assert.ok(wsSrc.includes("aria-pressed={isSel}"), "Issue card button must expose aria-pressed selection state");
   assert.ok(wsSrc.includes("คลิกอีกครั้งเพื่อยกเลิกการเลือกประเด็นนี้"), "Selected card must show bilingual deselect hint");
 });
+
+test("TrackAViewport renders synchronously inside ResizeObserver and matches 3D scene backdrop to prevent white flash", () => {
+  const vpSrc = fs.readFileSync(path.join(rootDir, "src/components/TrackAViewport.tsx"), "utf8");
+  assert.ok(vpSrc.includes("bg-[#DCE7F3]"), "Canvas container must use #DCE7F3 matching Three.js scene.background");
+  assert.ok(vpSrc.includes('renderer.domElement.style.display = "block"'), "WebGL canvas should render as block element");
+
+  const resizeStart = vpSrc.indexOf("const resize = () => {");
+  assert.ok(resizeStart >= 0, "Expected resize handler inside ResizeObserver setup");
+  const resizeEnd = vpSrc.indexOf("const resizeObserver = new ResizeObserver(resize);", resizeStart);
+  const resizeBody = vpSrc.slice(resizeStart, resizeEnd);
+  assert.ok(resizeBody.includes("renderer.setSize(w, h);"), "resize() must update renderer size");
+  assert.ok(resizeBody.includes("renderer.render(scene, camera);"), "resize() must re-render synchronously before browser Paint");
+  assert.ok(resizeBody.includes("projectPinsToScreen();"), "resize() must re-project 3D pins in sync with the resized frame");
+  assert.ok(
+    resizeBody.indexOf("renderer.setSize(w, h);") < resizeBody.indexOf("renderer.render(scene, camera);"),
+    "Synchronous render must happen after renderer.setSize(w, h)"
+  );
+});
