@@ -9773,3 +9773,16 @@ test("auth-fetch controller handles single-flight silent refresh, interactive re
   assert.ok(desktopPageSrc.includes("res.status === 401") && desktopPageSrc.includes("noticeMsg={sessionNotice}"),
     "Desktop approval page must refresh/re-prompt on 401 while keeping ?code=");
 });
+
+test("IfcModelUploadModal declares all React hooks unconditionally before early return (prevents React #310)", () => {
+  const modalSrc = fs.readFileSync(path.join(rootDir, "src/components/IfcModelUploadModal.tsx"), "utf8");
+  const earlyReturnMarker = "if (!isOpen) return null;";
+  const splitIdx = modalSrc.indexOf(earlyReturnMarker);
+  assert.ok(splitIdx > 0, "Expected early return guard in IfcModelUploadModal");
+  const afterEarlyReturn = modalSrc.slice(splitIdx + earlyReturnMarker.length);
+  assert.equal(
+    /\buse(State|Memo|Effect|Callback|Ref|LayoutEffect|Id|Context|Reducer)\s*[<(]/.test(afterEarlyReturn),
+    false,
+    "No React hooks may appear after if (!isOpen) return null;"
+  );
+});

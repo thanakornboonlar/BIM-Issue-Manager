@@ -144,6 +144,27 @@ export function IfcModelUploadModal({
     return findSuggestedReplaceTarget(selectedFile.name, realModels);
   }, [selectedFile, mode, realModels]);
 
+  const selectedDisciplines = useMemo(
+    () => parseModelDisciplines(discipline),
+    [discipline]
+  );
+
+  const customTags = useMemo(() => {
+    const presets = new Set<string>([
+      ...MODEL_DISCIPLINE_OPTIONS,
+      ...SPECIALIST_DISCIPLINE_OPTIONS,
+    ]);
+    return selectedDisciplines.filter((d) => !presets.has(d));
+  }, [selectedDisciplines]);
+
+  const specialistSelectedCount = useMemo(
+    () =>
+      selectedDisciplines.filter((d) =>
+        (SPECIALIST_DISCIPLINE_OPTIONS as readonly string[]).includes(d)
+      ).length,
+    [selectedDisciplines]
+  );
+
   if (!isOpen) return null;
 
   const isBusy = busyStep > 0;
@@ -219,27 +240,6 @@ export function IfcModelUploadModal({
     setDiscipline(resolvePreferredModelDiscipline(suggestedMatch.discipline, inferredFromFile));
     setVersionTag(suggestNextVersionTag(suggestedMatch.versionTag));
   };
-
-  const selectedDisciplines = useMemo(
-    () => parseModelDisciplines(discipline),
-    [discipline]
-  );
-
-  const customTags = useMemo(() => {
-    const presets = new Set<string>([
-      ...MODEL_DISCIPLINE_OPTIONS,
-      ...SPECIALIST_DISCIPLINE_OPTIONS,
-    ]);
-    return selectedDisciplines.filter((d) => !presets.has(d));
-  }, [selectedDisciplines]);
-
-  const specialistSelectedCount = useMemo(
-    () =>
-      selectedDisciplines.filter((d) =>
-        (SPECIALIST_DISCIPLINE_OPTIONS as readonly string[]).includes(d)
-      ).length,
-    [selectedDisciplines]
-  );
 
   const toggleDisciplineTag = (code: string) => {
     if (isBusy) return;
