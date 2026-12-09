@@ -34,6 +34,14 @@
      - Blank `Due Date` / `Updated` cells always sink to the bottom in both directions, and descending never reverses equally-ranked rows (tie-break: issue no. → newest `updatedAt` → id).
      - The button carries a bilingual `EN/TH` `<RichTooltip />` (title + description + 💡 hint) and an `aria-label` such as `ทิศทางการเรียง: มาก → น้อย`.
 
+## Right Issue Detail Drawer — Status Switcher (`เปลี่ยนสถานะ Issue`)
+
+- **Placement & Card (`mt-1.5 rounded-md border border-bim-line bg-bim-surfaceAlt p-1.5`):** Positioned directly below the issue title (`selectedIssue.title`), matching the spacing and micro-header (`9.5px` uppercase `tracking-wider`) of the Participants card + participant role pill (`Assignee` / `Admin / Coord` / `Watcher` / `View Only`).
+- **Segmented Status Bar (`h-8` / `32px`, SM tier):** Single-row `role="group"` segmented track (`flex items-center gap-0.5 rounded-md border border-bim-line bg-bim-surface p-0.5`) containing `Open`, `InProgress`, `Pending`, `InReview`, and `Closed`.
+- **Flexible Segment Buttons (`flex-auto`):** `h-8`, `11px` (`text-[11px] font-semibold leading-none whitespace-nowrap`), `aria-pressed`, `transition-colors duration-150`, `focus-visible:ring-2 focus-visible:ring-bim-brand/40`, and bilingual `<RichTooltip />`.
+  - **Inactive:** Transparent fill with a `6px` (`h-1.5 w-1.5`) status color dot (`ISSUE_STATUS_THEME[st].dotClass`) + `text-bim-ink2` label, highlighting on hover via `ISSUE_STATUS_THEME[st].actionHoverClass`.
+  - **Active:** Solid semantic fill (`ISSUE_STATUS_THEME[st].actionActiveClass`) + bold text + `shadow-sm`.
+
 ## Right Issue Detail Drawer — `ElementRefsCard` (`ชิ้นงานที่เกี่ยวข้อง`)
 
 - **Compact single row (`h-8` / `32px`, replaces the old ≈`76px` 2-row block):** `Link2` icon + `ชิ้นงาน / Elements` label + total-count pill (`bg-bim-infoSoft text-bim-info`, `tabular-nums`) + `· N โมเดล / models` meta + model chips + two `h-7 w-7` icon buttons.

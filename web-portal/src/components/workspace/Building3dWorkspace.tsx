@@ -1383,13 +1383,13 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                       userTokens: userIdentityTokens,
                     });
                     return (
-                      <div className="mt-2 rounded-md border border-bim-line bg-bim-surfaceAlt p-2">
+                      <div className="mt-1.5 rounded-md border border-bim-line bg-bim-surfaceAlt p-1.5">
                         <div className="mb-1 flex items-center justify-between gap-1">
-                          <span className="text-[10px] font-bold uppercase tracking-wide text-bim-ink3">
+                          <span className="text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
                             {isTH ? "เปลี่ยนสถานะ Issue (Modeler / Admin)" : "Change Issue Status"}
                           </span>
                           <span
-                            className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${pRole === "Assignee"
+                            className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${pRole === "Assignee"
                                 ? "bg-bim-brandSoft text-bim-brandDark"
                                 : isProjectAdmin
                                   ? "bg-bim-goldSoft text-bim-gold"
@@ -1414,7 +1414,11 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                                     : "View Only"}
                           </span>
                         </div>
-                        <div className="grid grid-cols-5 gap-1">
+                        <div
+                          role="group"
+                          aria-label={isTH ? "เปลี่ยนสถานะ Issue" : "Change Issue Status"}
+                          className="flex items-center gap-0.5 rounded-md border border-bim-line bg-bim-surface p-0.5"
+                        >
                           {ALL_ISSUE_STATUSES.map((st) => {
                             const isCur = selectedIssue.status === st;
                             const stTheme = ISSUE_STATUS_THEME[st];
@@ -1424,16 +1428,20 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                                 hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
                                 <button
                                   type="button"
+                                  aria-pressed={isCur}
                                   disabled={!canChangeStatus}
                                   onClick={() => handleChangeIssueStatus(selectedIssue.id, st)}
-                                  className={`h-9 rounded-md border px-1 text-[10.5px] font-bold transition-colors ${isCur
-                                      ? stTheme.actionActiveClass
+                                  className={`inline-flex h-8 flex-auto items-center justify-center gap-1 rounded border px-1.5 text-[11px] font-semibold leading-none whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${isCur
+                                      ? `${stTheme.actionActiveClass} font-bold shadow-sm`
                                       : canChangeStatus
-                                        ? `cursor-pointer border-bim-lineStrong bg-bim-surface text-bim-ink2 ${stTheme.actionHoverClass}`
-                                        : "cursor-not-allowed border-bim-line bg-bim-surfaceAlt text-bim-ink3 opacity-55"
+                                        ? `cursor-pointer border-transparent bg-transparent text-bim-ink2 ${stTheme.actionHoverClass}`
+                                        : "cursor-not-allowed border-transparent bg-transparent text-bim-ink3 opacity-55"
                                     }`}
                                 >
-                                  {st}
+                                  {!isCur && (
+                                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${stTheme.dotClass}`} aria-hidden />
+                                  )}
+                                  <span>{st}</span>
                                 </button>
                               </RichTooltip>
                             );
