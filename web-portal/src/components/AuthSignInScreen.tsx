@@ -30,6 +30,7 @@ interface AuthSignInScreenProps {
   onLocalSignIn: (session: AuthUserSession) => void;
   postAuthRedirect?: string;
   onAuthSuccess?: () => void;
+  noticeMsg?: string | null;
 }
 
 export function AuthSignInScreen({
@@ -39,6 +40,7 @@ export function AuthSignInScreen({
   onLocalSignIn,
   postAuthRedirect,
   onAuthSuccess,
+  noticeMsg,
 }: AuthSignInScreenProps) {
   const isTH = lang === "th";
   const [busyProvider, setBusyProvider] = useState<"google" | "azure" | "email" | null>(null);
@@ -413,6 +415,15 @@ export function AuthSignInScreen({
                 ? "รับรหัส OTP 6 หลักทางอีเมล หรือเข้าด้วยบัญชี Google / Microsoft"
                 : "Get a 6-digit OTP code via email or continue with Google / Microsoft"}
             </p>
+
+            {noticeMsg && (
+              <div
+                role="status"
+                className="mt-3 rounded-lg border border-amber-200 bg-bim-warnSoft px-3 py-2 text-xs font-semibold text-bim-warn"
+              >
+                {noticeMsg}
+              </div>
+            )}
 
             {errorMsg && (
               <div className="mt-3 rounded-md border border-bim-danger/30 bg-bim-dangerSoft px-3 py-2 text-xs font-semibold text-bim-danger">

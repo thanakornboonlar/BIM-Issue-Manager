@@ -56,6 +56,17 @@ import type {
   WorkspaceTabId
 } from "@/lib/types";
 import { AuthSignInScreen } from "@/components/AuthSignInScreen";
+import {
+  SessionReAuthModal,
+  type ReAuthVerifiedPayload,
+} from "@/components/SessionReAuthModal";
+import {
+  createAuthFetchController,
+  isSameAuthenticatedAccount,
+  registerPortalAuthFetchController,
+  type AuthFetchController,
+  type AuthFetchOptions,
+} from "@/lib/auth-fetch";
 import type { CloudSyncPackageItem } from "@/lib/cloud-sync-shared";
 import {
   ProjectMembersModal,
@@ -154,6 +165,13 @@ function usePortalState(supabaseReady: boolean) {
   const [authAccessToken, setAuthAccessToken] = useState<string | null>(null);
   const authAccessTokenRef = useRef<string | null>(null);
   const [authChecked, setAuthChecked] = useState<boolean>(!supabaseReady);
+  const [reAuthModalState, setReAuthModalState] = useState<{ open: boolean; reason: string } | null>(null);
+  const [signInNotice, setSignInNotice] = useState<string | null>(null);
+  const [reAuthResumeNonce, setReAuthResumeNonce] = useState(0);
+  const reAuthModalOpen = Boolean(reAuthModalState?.open);
+  const reAuthModalOpenRef = useRef(false);
+  reAuthModalOpenRef.current = reAuthModalOpen;
+  const manualSignOutRef = useRef(false);
   const [projectMembers, setProjectMembers] = useState<ProjectMemberRecord[]>([]);
   const [cloudDirectories, setCloudDirectories] = useState<{
     token: string; projects: Record<string, CloudTeamDirectory>;
@@ -406,11 +424,68 @@ function usePortalState(supabaseReady: boolean) {
     projectMembersRef.current = projectMembers;
   }, [projectMembers]);
 
+  const langRef = useRef(lang);
+  langRef.current = lang;
+
+  const authFetchControllerRef = useRef<AuthFetchController | null>(null);
+  if (!authFetchControllerRef.current) {
+    authFetchControllerRef.current = createAuthFetchController({
+      getAccessToken: () => authAccessTokenRef.current,
+      isAuthActive: () => supabaseReady && !isReadOnly && !guestToken,
+      refreshAccessToken: async () => {
+        if (!supabaseReady) return null;
+        const supabase = createBrowserSupabase();
+        if (!supabase) return null;
+        const { data, error } = await supabase.auth
+          .refreshSession()
+          .catch(() => ({ data: { session: null }, error: new Error("refresh failed") }));
+        const nextToken = data.session?.access_token ?? null;
+        if (error || !nextToken) return null;
+        authAccessTokenRef.current = nextToken;
+        setAuthAccessToken(nextToken);
+        return nextToken;
+      },
+      onReAuthRequired: (reason) => {
+        authAccessTokenRef.current = null;
+        setAuthAccessToken(null);
+        if (authUserRef.current) {
+          setReAuthModalState((prev) => (prev?.open ? prev : { open: true, reason }));
+        } else {
+          if (supabaseReady) {
+            void createBrowserSupabase()?.auth.signOut({ scope: "local" }).catch(() => { });
+          }
+          setAuthUser(null);
+          setSignInNotice(
+            langRef.current === "th"
+              ? "เซสชันเดิมหมดอายุแล้ว กรุณาเข้าสู่ระบบใหม่อีกครั้ง"
+              : "Your previous session expired. Please sign in again."
+          );
+          setAuthChecked(true);
+        }
+      },
+    });
+  }
+
+  useEffect(() => {
+    const controller = authFetchControllerRef.current;
+    registerPortalAuthFetchController(controller);
+    return () => {
+      registerPortalAuthFetchController(null);
+    };
+  }, []);
+
+  const authFetch = useCallback(
+    (input: RequestInfo | URL, init?: RequestInit, options?: AuthFetchOptions) =>
+      authFetchControllerRef.current!.authFetch(input, init, options),
+    []
+  );
+
   const loadCloudWorkspaceNow = useCallback(
     async (
       tokenOverride?: string | null,
       options?: { includeProfiles?: boolean }
     ) => {
+      if (reAuthModalOpenRef.current && !tokenOverride) return;
       if (cloudWorkspaceInFlightRef.current && !options?.includeProfiles) return;
       const tok = tokenOverride ?? authAccessTokenRef.current;
       if (supabaseReady && !tok) return;
@@ -421,10 +496,14 @@ function usePortalState(supabaseReady: boolean) {
         const projectsUrl = options?.includeProfiles
           ? "/api/projects?includeProfiles=1"
           : "/api/projects";
-        const res = await fetch(projectsUrl, {
-          cache: "no-store",
-          headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
-        });
+        const res = await authFetch(
+          projectsUrl,
+          {
+            cache: "no-store",
+            headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
+          },
+          { mode: "background" }
+        );
         if (!res.ok) {
           const errBody = (await res.json().catch(() => ({}))) as { error?: string };
           if (errBody.error) setSyncError(errBody.error);
@@ -514,7 +593,7 @@ function usePortalState(supabaseReady: boolean) {
         cloudWorkspaceInFlightRef.current = false;
       }
     },
-    [supabaseReady]
+    [supabaseReady, authFetch]
   );
 
   const handleClear3dCacheOnly = useCallback(async () => {
@@ -581,16 +660,28 @@ function usePortalState(supabaseReady: boolean) {
           cache: "no-store",
           headers: { Authorization: `Bearer ${accessToken}` },
         });
-        if (res.status === 401 && !retriedAfterRefresh) {
-          const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({ data: { session: null } }));
-          if (!cancelled && refreshed.session?.access_token && refreshed.session.access_token !== accessToken) {
-            await syncSession(refreshed.session.access_token, refreshed.session.user ?? null, true);
-            return;
+        if (res.status === 401) {
+          if (!retriedAfterRefresh) {
+            const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({ data: { session: null } }));
+            if (!cancelled && refreshed.session?.access_token && refreshed.session.access_token !== accessToken) {
+              await syncSession(refreshed.session.access_token, refreshed.session.user ?? null, true);
+              return;
+            }
           }
           if (!cancelled) {
             authAccessTokenRef.current = null;
             setAuthAccessToken(null);
-            setAuthUser(null);
+            if (authUserRef.current) {
+              setReAuthModalState({ open: true, reason: "session_expired" });
+            } else {
+              void supabase.auth.signOut({ scope: "local" }).catch(() => { });
+              setAuthUser(null);
+              setSignInNotice(
+                langRef.current === "th"
+                  ? "เซสชันเดิมหมดอายุแล้ว กรุณาเข้าสู่ระบบใหม่อีกครั้ง"
+                  : "Your previous session expired. Please sign in again."
+              );
+            }
             setAuthChecked(true);
           }
           return;
@@ -616,6 +707,8 @@ function usePortalState(supabaseReady: boolean) {
             }>;
           };
           if (!cancelled && data.user) {
+            setSignInNotice(null);
+            setReAuthModalState(null);
             setAuthUser(data.user);
             if (!profileLangAppliedRef.current && (data.user.defaultLang === "th" || data.user.defaultLang === "en")) {
               profileLangAppliedRef.current = true;
@@ -651,7 +744,7 @@ function usePortalState(supabaseReady: boolean) {
           }
         }
       } catch {
-        // fallback below
+        // fallback below on transient 502/503/network errors only
       }
 
       if (!cancelled) {
@@ -695,7 +788,21 @@ function usePortalState(supabaseReady: boolean) {
       }
     });
 
-    const { data: authSub } = supabase.auth.onAuthStateChange((_ev, session) => {
+    const { data: authSub } = supabase.auth.onAuthStateChange((ev, session) => {
+      if (ev === "SIGNED_OUT") {
+        if (!manualSignOutRef.current && authUserRef.current) {
+          authAccessTokenRef.current = null;
+          setAuthAccessToken(null);
+          setReAuthModalState((prev) => (prev?.open ? prev : { open: true, reason: "session_signed_out" }));
+          return;
+        }
+        void syncSession(null, null);
+        return;
+      }
+      if (reAuthModalOpenRef.current) {
+        // SessionReAuthModal handles verifying the refreshed/new session explicitly.
+        return;
+      }
       void syncSession(session?.access_token ?? null, session?.user ?? null);
     });
 
@@ -712,29 +819,27 @@ function usePortalState(supabaseReady: boolean) {
   }, [supabaseReady, authUser, isReadOnly, loadCloudWorkspaceNow]);
 
   useEffect(() => {
-    if (!supabaseReady || isReadOnly || !authAccessToken) return;
+    if (!supabaseReady || isReadOnly || !authAccessToken || reAuthModalOpen) return;
     const ids = [...new Set([activeProjectId, modalDirectoryId].filter(Boolean))];
     if (!ids.length) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    let refreshRequested = false;
     const refresh = async () => {
+      if (reAuthModalOpenRef.current) return;
       const revision = directorySaveRevision.current;
       let authRejected = false;
       await Promise.all(ids.map(async (id) => {
         try {
           const query = new URLSearchParams({ projectId: id });
-          const response = await fetch(`/api/cloud-sync/team-directory?${query}`, {
-            headers: { Authorization: `Bearer ${authAccessToken}` }, signal: controller.signal,
-          });
+          const response = await authFetch(
+            `/api/cloud-sync/team-directory?${query}`,
+            { headers: { Authorization: `Bearer ${authAccessToken}` }, signal: controller.signal },
+            { mode: "background" }
+          );
           if (controller.signal.aborted || revision !== directorySaveRevision.current) return;
           if ([401, 403, 404].includes(response.status)) {
             if (response.status === 401) {
               authRejected = true;
-              if (!refreshRequested) {
-                refreshRequested = true;
-                void createBrowserSupabase()?.auth.refreshSession().catch(() => { });
-              }
             }
             setCloudDirectories((previous) => {
               if (!previous || previous.token !== authAccessToken) return previous;
@@ -746,25 +851,28 @@ function usePortalState(supabaseReady: boolean) {
           }
           if (!response.ok) return;
           const directory = await response.json() as CloudTeamDirectory;
+          const activeTok = authAccessTokenRef.current ?? authAccessToken;
           if (!controller.signal.aborted && revision === directorySaveRevision.current)
             setCloudDirectories((previous) => ({
-              token: authAccessToken,
-              projects: { ...(previous?.token === authAccessToken ? previous.projects : {}), [id]: directory },
+              token: activeTok,
+              projects: { ...(previous?.token === activeTok ? previous.projects : {}), [id]: directory },
             }));
         } catch {
           // Keep the current project directory during a temporary connection failure.
         }
       }));
-      if (!controller.signal.aborted && !authRejected) timer = setTimeout(refresh, 30_000);
+      if (!controller.signal.aborted && !authRejected && !reAuthModalOpenRef.current) {
+        timer = setTimeout(refresh, 30_000);
+      }
     };
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [supabaseReady, isReadOnly, authAccessToken, activeProjectId, modalDirectoryId, projectMembers]);
+  }, [supabaseReady, isReadOnly, authAccessToken, activeProjectId, modalDirectoryId, projectMembers, reAuthModalOpen, reAuthResumeNonce, authFetch]);
 
   const updateDirectoryMember = async (projectId: string, metadata: {
     email: string; directoryRole: string; department: string; disciplineCode: string; rolePresets?: CloudRolePreset[];
   }): Promise<boolean> => {
-    if (!authAccessToken || isReadOnly) return false;
+    if ((!authAccessTokenRef.current && !reAuthModalOpenRef.current) || isReadOnly) return false;
     try {
       const bodyPayload: Record<string, unknown> = {
         projectId,
@@ -778,18 +886,23 @@ function usePortalState(supabaseReady: boolean) {
       if (metadata.rolePresets) {
         bodyPayload.rolePresets = metadata.rolePresets;
       }
-      const response = await fetch("/api/cloud-sync/team-directory", {
-        method: "PUT",
-        headers: { Authorization: `Bearer ${authAccessToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify(bodyPayload),
-      });
-      if (!response.ok || authAccessTokenRef.current !== authAccessToken) return false;
+      const response = await authFetch(
+        "/api/cloud-sync/team-directory",
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(bodyPayload),
+        },
+        { mode: "interactive" }
+      );
+      const latestToken = authAccessTokenRef.current;
+      if (!response.ok || !latestToken) return false;
       const directory = await response.json() as CloudTeamDirectory;
-      if (authAccessTokenRef.current !== authAccessToken) return false;
+      if (authAccessTokenRef.current !== latestToken) return false;
       directorySaveRevision.current++;
       setCloudDirectories((previous) => ({
-        token: authAccessToken,
-        projects: { ...(previous?.token === authAccessToken ? previous.projects : {}), [projectId]: directory },
+        token: latestToken,
+        projects: { ...(previous?.token === latestToken ? previous.projects : {}), [projectId]: directory },
       }));
       return true;
     } catch {
@@ -833,7 +946,7 @@ function usePortalState(supabaseReady: boolean) {
 
   // Send lightweight Web Presence Heartbeat every 90s while tab is visible (for 5-min Online indicator)
   useEffect(() => {
-    if (isReadOnly || !supabaseReady || !authUser || !authAccessToken || authUser.accountSuspended) {
+    if (isReadOnly || !supabaseReady || !authUser || !authAccessToken || authUser.accountSuspended || reAuthModalOpen) {
       return;
     }
 
@@ -846,18 +959,23 @@ function usePortalState(supabaseReady: boolean) {
     };
 
     const sendHeartbeat = () => {
+      if (reAuthModalOpenRef.current) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const tok = authAccessTokenRef.current;
       if (!tok) return;
-      void fetch("/api/auth/heartbeat", {
-        method: "POST",
-        cache: "no-store",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${tok}`,
+      void authFetch(
+        "/api/auth/heartbeat",
+        {
+          method: "POST",
+          cache: "no-store",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${tok}`,
+          },
+          body: JSON.stringify({ client: detectClientLabel() }),
         },
-        body: JSON.stringify({ client: detectClientLabel() }),
-      }).catch(() => { });
+        { mode: "background" }
+      ).catch(() => { });
     };
 
     sendHeartbeat();
@@ -870,7 +988,7 @@ function usePortalState(supabaseReady: boolean) {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [isReadOnly, supabaseReady, authUser, authAccessToken]);
+  }, [isReadOnly, supabaseReady, authUser, authAccessToken, reAuthModalOpen, reAuthResumeNonce, authFetch]);
 
   const isTH = lang === "th";
 
@@ -1391,16 +1509,20 @@ function usePortalState(supabaseReady: boolean) {
         });
 
         try {
-          const preRes = await fetch("/api/cloud-sync/presign", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", ...authHdrs },
-            body: JSON.stringify({
-              projectId: p.id,
-              buildingId: b.id,
-              client: "web",
-              staged: true,
-            }),
-          });
+          const preRes = await authFetch(
+            "/api/cloud-sync/presign",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json", ...authHdrs },
+              body: JSON.stringify({
+                projectId: p.id,
+                buildingId: b.id,
+                client: "web",
+                staged: true,
+              }),
+            },
+            { mode: "interactive" }
+          );
           if (preRes.ok) {
             const preData = (await preRes.json()) as {
               mode?: "r2" | "inline";
@@ -1433,28 +1555,32 @@ function usePortalState(supabaseReady: boolean) {
                   totalBytes: bytes.byteLength,
                   percent: 100,
                 });
-                const commitRes = await fetch("/api/cloud-sync/web-push", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json", ...authHdrs },
-                  body: JSON.stringify({
-                    projectId: p.id,
-                    buildingId: b.id,
-                    packageId: preData.packageId,
-                    sourceModelName: pushedModelName,
-                    actor: authUser?.displayName || "Web Modeler",
-                    issueCount: issuesToExport.length,
-                    afterCount, mediaImageCount,
-                    summary:
-                      summaryOverride ||
-                      `Web Portal update (${b.issues.length} issue(s)) by ${authUser?.displayName || "Web Modeler"}`,
-                    storageProvider: "r2",
-                    storageKey: preData.storageKey,
-                    uploadReceipt: preData.uploadReceipt,
-                    byteSize: bytes.byteLength,
-                    issueSummary: pushedSummary,
-                    isDelta,
-                  }),
-                });
+                const commitRes = await authFetch(
+                  "/api/cloud-sync/web-push",
+                  {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", ...authHdrs },
+                    body: JSON.stringify({
+                      projectId: p.id,
+                      buildingId: b.id,
+                      packageId: preData.packageId,
+                      sourceModelName: pushedModelName,
+                      actor: authUser?.displayName || "Web Modeler",
+                      issueCount: issuesToExport.length,
+                      afterCount, mediaImageCount,
+                      summary:
+                        summaryOverride ||
+                        `Web Portal update (${b.issues.length} issue(s)) by ${authUser?.displayName || "Web Modeler"}`,
+                      storageProvider: "r2",
+                      storageKey: preData.storageKey,
+                      uploadReceipt: preData.uploadReceipt,
+                      byteSize: bytes.byteLength,
+                      issueSummary: pushedSummary,
+                      isDelta,
+                    }),
+                  },
+                  { mode: "interactive" }
+                );
                 if (commitRes.ok) {
                   const commitData = (await commitRes.json().catch(() => ({}))) as {
                     packageId?: string;
@@ -1523,25 +1649,29 @@ function usePortalState(supabaseReady: boolean) {
             totalBytes: bytes.byteLength,
             percent: 100,
           });
-          const res = await fetch("/api/cloud-sync/web-push", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", ...authHdrs },
-            body: JSON.stringify({
-              projectId: p.id,
-              buildingId: b.id,
-              packageId: presignedPackageId,
-              sourceModelName: pushedModelName,
-              actor: authUser?.displayName || "Web Modeler",
-              issueCount: issuesToExport.length,
-              afterCount, mediaImageCount,
-              summary:
-                summaryOverride ||
-                `Web Portal update (${b.issues.length} issue(s)) by ${authUser?.displayName || "Web Modeler"}`,
-              packageBase64: bytesToBase64Browser(bytes),
-              issueSummary: pushedSummary,
-              isDelta,
-            }),
-          });
+          const res = await authFetch(
+            "/api/cloud-sync/web-push",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json", ...authHdrs },
+              body: JSON.stringify({
+                projectId: p.id,
+                buildingId: b.id,
+                packageId: presignedPackageId,
+                sourceModelName: pushedModelName,
+                actor: authUser?.displayName || "Web Modeler",
+                issueCount: issuesToExport.length,
+                afterCount, mediaImageCount,
+                summary:
+                  summaryOverride ||
+                  `Web Portal update (${b.issues.length} issue(s)) by ${authUser?.displayName || "Web Modeler"}`,
+                packageBase64: bytesToBase64Browser(bytes),
+                issueSummary: pushedSummary,
+                isDelta,
+              }),
+            },
+            { mode: "interactive" }
+          );
           if (res.ok) {
             const inlineData = (await res.json().catch(() => ({}))) as {
               packageId?: string;
@@ -1591,7 +1721,7 @@ function usePortalState(supabaseReady: boolean) {
         if (issuePushQueuesRef.current.get(b.id) === queuedPush) issuePushQueuesRef.current.delete(b.id);
       }
     },
-    [activeProject, activeBuilding, isReadOnly, authUser, projectMembers, lang, registerPendingIssueEdit, updateBuilding]
+    [activeProject, activeBuilding, isReadOnly, authUser, projectMembers, lang, registerPendingIssueEdit, updateBuilding, authFetch]
   );
 
   const pushWebUpdatesRef = useRef(pushWebUpdatesToCloud);
@@ -1660,13 +1790,17 @@ function usePortalState(supabaseReady: boolean) {
       { silent = false, forceFull = false }: { silent?: boolean; forceFull?: boolean } = {}
     ) => {
       if (!p || !b || cloudPullInFlightRef.current.has(b.id)) return;
+      if (silent && reAuthModalOpenRef.current) return;
       let completePull!: () => void;
       cloudPullInFlightRef.current.set(b.id, new Promise<void>((resolve) => { completePull = resolve; }));
       const accessToken = authAccessTokenRef.current;
+      const pullUserId = authUserRef.current?.id ?? null;
       const cacheGeneration = issueCacheGenerationRef.current;
       const acceptedPush = acceptedIssuePushesRef.current.get(b.id);
-      const isCurrentPull = () => authAccessTokenRef.current === accessToken &&
-        issueCacheGenerationRef.current === cacheGeneration && acceptedIssuePushesRef.current.get(b.id) === acceptedPush;
+      const isCurrentPull = () =>
+        (authUserRef.current?.id ?? null) === pullUserId &&
+        issueCacheGenerationRef.current === cacheGeneration &&
+        acceptedIssuePushesRef.current.get(b.id) === acceptedPush;
       const authHeaders = accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined;
       let wasEmpty = b.issues.length === 0;
       const markLoad = (state: "loaded" | "error") => {
@@ -1719,7 +1853,11 @@ function usePortalState(supabaseReady: boolean) {
           projectId: p.id, buildingId: b.id,
           ...(sinceRevision !== undefined ? { sinceRevision: String(sinceRevision) } : {})
         });
-        const snapshotRes = await fetch(`/api/issues?${snapshotParams}`, { cache: "no-store", headers: authHeaders });
+        const snapshotRes = await authFetch(
+          `/api/issues?${snapshotParams}`,
+          { cache: "no-store", headers: authHeaders },
+          { mode: silent ? "background" : "interactive" }
+        );
         if (!snapshotRes.ok) throw new Error(isTH ? "โหลดประเด็นไม่สำเร็จ ระบบจะลองอีกครั้ง" : "Could not load issues. Retrying automatically.");
         const snapshot = await snapshotRes.json() as BuildingIssueSnapshotPayload |
         { fallbackToLegacyPull: true } | { unchanged: true; serverTimeUtc: string };
@@ -1817,10 +1955,14 @@ function usePortalState(supabaseReady: boolean) {
           includeSelf: "1",
           ...(canUseIncrementalSince && cachedSince ? { since: cachedSince } : {}),
         });
-        const res = await fetch(`/api/cloud-sync/pull?${sp.toString()}`, {
-          cache: "no-store",
-          headers: authHeaders,
-        });
+        const res = await authFetch(
+          `/api/cloud-sync/pull?${sp.toString()}`,
+          {
+            cache: "no-store",
+            headers: authHeaders,
+          },
+          { mode: silent ? "background" : "interactive" }
+        );
         if (!res.ok) throw new Error(isTH ? "โหลดประเด็นไม่สำเร็จ ระบบจะลองอีกครั้ง" : "Could not load issues. Retrying automatically.");
         const data = (await res.json()) as {
           packages?: CloudSyncPackageItem[];
@@ -2037,18 +2179,22 @@ function usePortalState(supabaseReady: boolean) {
             b.issueSummary.totalIssues !== nextSummary.totalIssues ||
             b.issueSummary.closedIssues !== nextSummary.closedIssues;
           if (canBackfillSummary && summaryNeedsBackfill) {
-            void fetch("/api/buildings", {
-              method: "PATCH",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${authAccessTokenRef.current}`,
+            void authFetch(
+              "/api/buildings",
+              {
+                method: "PATCH",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${authAccessTokenRef.current}`,
+                },
+                body: JSON.stringify({
+                  projectId: p.id,
+                  buildingId: b.id,
+                  issueSummary: nextSummary,
+                }),
               },
-              body: JSON.stringify({
-                projectId: p.id,
-                buildingId: b.id,
-                issueSummary: nextSummary,
-              }),
-            }).catch(() => { });
+              { mode: "background" }
+            ).catch(() => { });
           }
         }
         if (downloadedResults.some((entry) => !entry)) {
@@ -2066,7 +2212,7 @@ function usePortalState(supabaseReady: boolean) {
         }
       }
     },
-    [isTH, isReadOnly]
+    [isTH, isReadOnly, authFetch]
   );
 
   const pullCloudUpdatesNow = useCallback(
@@ -2080,16 +2226,20 @@ function usePortalState(supabaseReady: boolean) {
   const pullCloudModelsNow = useCallback(async () => {
     const p = activeProject;
     const b = activeBuilding;
-    if (!p || !b || cloudModelsInFlightRef.current) return;
+    if (!p || !b || cloudModelsInFlightRef.current || reAuthModalOpenRef.current) return;
     cloudModelsInFlightRef.current = true;
     try {
       const sp = new URLSearchParams({ projectId: p.id, buildingId: b.id });
-      const res = await fetch(`/api/cloud-models?${sp.toString()}`, {
-        cache: "no-store",
-        headers: authAccessTokenRef.current
-          ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
-          : undefined,
-      });
+      const res = await authFetch(
+        `/api/cloud-models?${sp.toString()}`,
+        {
+          cache: "no-store",
+          headers: authAccessTokenRef.current
+            ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
+            : undefined,
+        },
+        { mode: "background" }
+      );
       if (!res.ok) return;
       const data = (await res.json()) as {
         models?: Array<{
@@ -2181,7 +2331,7 @@ function usePortalState(supabaseReady: boolean) {
     } finally {
       cloudModelsInFlightRef.current = false;
     }
-  }, [activeProject, activeBuilding, updateBuilding]);
+  }, [activeProject, activeBuilding, updateBuilding, authFetch]);
 
   const pullCloudUpdatesForBuildingRef = useRef(pullCloudUpdatesForBuilding);
   const realtimeTargetRef = useRef({ project: activeProject, building: activeBuilding });
@@ -2220,7 +2370,7 @@ function usePortalState(supabaseReady: boolean) {
   useEffect(() => {
     if (guestToken) return;
     if (projects.length === 0) return;
-    if (supabaseReady && !authAccessToken) return;
+    if (supabaseReady && (!authAccessToken || reAuthModalOpen)) return;
     const pendingTargets: Array<{ project: ProjectWorkspace; building: BuildingWorkspace }> = [];
     for (const p of projects) {
       for (const b of p.buildings) {
@@ -2246,7 +2396,7 @@ function usePortalState(supabaseReady: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [projects, supabaseReady, authAccessToken, guestToken]);
+  }, [projects, supabaseReady, authAccessToken, guestToken, reAuthModalOpen, reAuthResumeNonce]);
 
   useEffect(() => {
     const projectId = activeProject?.id;
@@ -2313,17 +2463,21 @@ function usePortalState(supabaseReady: boolean) {
         return;
       }
       const tok = authAccessTokenRef.current;
-      if (supabaseReady && !tok) return;
+      if (supabaseReady && !tok && !authUserRef.current) return;
       setCloudWorkspaceStatus("saving");
       try {
-        const res = await fetch("/api/projects", {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        const res = await authFetch(
+          "/api/projects",
+          {
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/json",
+              ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+            },
+            body: JSON.stringify({ projectId: projId, ...patch }),
           },
-          body: JSON.stringify({ projectId: projId, ...patch }),
-        });
+          { mode: "interactive" }
+        );
         if (!res.ok) {
           const errBody = (await res.json().catch(() => ({}))) as { error?: string };
           if (errBody.error) setSyncError(errBody.error);
@@ -2336,7 +2490,7 @@ function usePortalState(supabaseReady: boolean) {
         setCloudWorkspaceStatus("error");
       }
     },
-    [isReadOnly, supabaseReady, authUser, projectMembers]
+    [isReadOnly, supabaseReady, authUser, projectMembers, authFetch]
   );
 
   const persistBuildingToCloud = useCallback(
@@ -2348,17 +2502,21 @@ function usePortalState(supabaseReady: boolean) {
         return;
       }
       const tok = authAccessTokenRef.current;
-      if (supabaseReady && !tok) return;
+      if (supabaseReady && !tok && !authUserRef.current) return;
       setCloudWorkspaceStatus("saving");
       try {
-        const res = await fetch("/api/buildings", {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        const res = await authFetch(
+          "/api/buildings",
+          {
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/json",
+              ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+            },
+            body: JSON.stringify({ projectId: projId, buildingId: bldId, ...patch }),
           },
-          body: JSON.stringify({ projectId: projId, buildingId: bldId, ...patch }),
-        });
+          { mode: "interactive" }
+        );
         if (!res.ok) {
           const errBody = (await res.json().catch(() => ({}))) as { error?: string };
           if (errBody.error) setSyncError(errBody.error);
@@ -2371,7 +2529,7 @@ function usePortalState(supabaseReady: boolean) {
         setCloudWorkspaceStatus("error");
       }
     },
-    [isReadOnly, supabaseReady, authUser, projectMembers]
+    [isReadOnly, supabaseReady, authUser, projectMembers, authFetch]
   );
 
   const handleCreateProject = async (input: {
@@ -2383,23 +2541,27 @@ function usePortalState(supabaseReady: boolean) {
   }) => {
     if (!canCreateProject(authUser) && !authUser?.isDemo) return;
     const tok = authAccessTokenRef.current;
-    if (supabaseReady && !tok) return;
+    if (supabaseReady && !tok && !authUserRef.current) return;
 
     setCloudWorkspaceStatus("saving");
     try {
-      const res = await fetch("/api/projects", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+      const res = await authFetch(
+        "/api/projects",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+          },
+          body: JSON.stringify({
+            projectCode: input.projectCode,
+            projectName: input.projectName,
+            client: input.client,
+            status: input.status,
+          }),
         },
-        body: JSON.stringify({
-          projectCode: input.projectCode,
-          projectName: input.projectName,
-          client: input.client,
-          status: input.status,
-        }),
-      });
+        { mode: "interactive" }
+      );
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
@@ -2440,14 +2602,18 @@ function usePortalState(supabaseReady: boolean) {
   const handleDeleteProject = async (projId: string) => {
     if (!canDeleteProject(authUser) && !authUser?.isDemo) return;
     const tok = authAccessTokenRef.current;
-    if (supabaseReady && !tok) return;
+    if (supabaseReady && !tok && !authUserRef.current) return;
 
     setCloudWorkspaceStatus("saving");
     try {
-      const res = await fetch(`/api/projects?id=${encodeURIComponent(projId)}`, {
-        method: "DELETE",
-        headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
-      });
+      const res = await authFetch(
+        `/api/projects?id=${encodeURIComponent(projId)}`,
+        {
+          method: "DELETE",
+          headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
+        },
+        { mode: "interactive" }
+      );
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
@@ -2481,16 +2647,28 @@ function usePortalState(supabaseReady: boolean) {
   };
 
   const handleSignOut = async () => {
+    manualSignOutRef.current = true;
     setUserMenuOpen(false);
     setLocalDbMenuOpen(false);
-    if (debouncedPushCoalescerRef.current?.hasPending()) {
-      debouncedPushCoalescerRef.current.flushAll();
-      await Promise.all(issuePushQueuesRef.current.values());
+    authFetchControllerRef.current?.cancelReAuth();
+    const canFlushBeforeSignOut =
+      !reAuthModalOpenRef.current && Boolean(authAccessTokenRef.current);
+    setReAuthModalState(null);
+    setSignInNotice(null);
+    try {
+      if (canFlushBeforeSignOut && debouncedPushCoalescerRef.current?.hasPending()) {
+        debouncedPushCoalescerRef.current.flushAll();
+        await Promise.all(issuePushQueuesRef.current.values());
+      }
+      if (supabaseReady) {
+        const supabase = createBrowserSupabase();
+        if (supabase) await supabase.auth.signOut();
+      }
+    } finally {
+      manualSignOutRef.current = false;
     }
-    if (supabaseReady) {
-      const supabase = createBrowserSupabase();
-      if (supabase) await supabase.auth.signOut();
-    }
+    authAccessTokenRef.current = null;
+    setAuthAccessToken(null);
     seenCloudPackageIdsRef.current.clear();
     lastPullUtcByBuildingRef.current.clear();
     issueCacheLoadsRef.current.clear();
@@ -2504,9 +2682,103 @@ function usePortalState(supabaseReady: boolean) {
     void clearAllCachedBuildingIssues();
     setProjects([]);
     setProjectMembers([]);
+    setCloudDirectories(undefined);
     setAuthUser(null);
     openHub();
   };
+
+  const handleReAuthVerified = useCallback(
+    (payload: ReAuthVerifiedPayload) => {
+      const prevUser = authUserRef.current;
+      const isSameAccount = isSameAuthenticatedAccount(prevUser, payload.user);
+
+      const applyContextRoles = () => {
+        if (Array.isArray(payload.superAdmins) && payload.superAdmins.length > 0) {
+          setSuperAdminEmails(payload.superAdmins);
+        }
+        if (Array.isArray(payload.memberships) && payload.memberships.length > 0) {
+          setProjectMembers(
+            payload.memberships.map((m) => ({
+              id: String(m.id),
+              projectId: String(m.project_id),
+              email: String(m.email),
+              displayName: String(m.email).split("@")[0],
+              providerHint: inferEmailProviderHint(String(m.email)),
+              role: m.role,
+              status: m.user_id ? "Active" : "Invited",
+              userId: m.user_id ?? null,
+              isSuspended: Boolean(m.is_suspended),
+              suspendScope: m.is_suspended ? "project" : "none",
+              suspendedAtUtc: m.suspended_at_utc ?? null,
+              suspendedReason: m.suspended_reason ?? "",
+              suspendedBy: m.suspended_by ?? "",
+              lastSeenAtUtc: m.last_seen_at_utc ?? null,
+              lastSeenClient: m.last_seen_client ?? "",
+            }))
+          );
+        }
+      };
+
+      if (isSameAccount) {
+        authAccessTokenRef.current = payload.accessToken;
+        setAuthAccessToken(payload.accessToken);
+        setAuthUser(payload.user);
+        applyContextRoles();
+        setSignInNotice(null);
+        setSyncError("");
+        setReAuthModalState(null);
+        authFetchControllerRef.current?.resolveReAuth(payload.accessToken);
+        setReAuthResumeNonce((n) => n + 1);
+        if (debouncedPushCoalescerRef.current?.hasPending()) {
+          debouncedPushCoalescerRef.current.flushAll();
+        }
+        showActionToast(
+          langRef.current === "th"
+            ? "ยืนยันตัวตนเรียบร้อยแล้ว ทำงานต่อได้ทันที"
+            : "Session restored — you can continue working"
+        );
+        return;
+      }
+
+      // Different account signed in: clear User A workspace state & caches before loading User B
+      authFetchControllerRef.current?.cancelReAuth();
+      seenCloudPackageIdsRef.current.clear();
+      lastPullUtcByBuildingRef.current.clear();
+      issueCacheLoadsRef.current.clear();
+      issueRevisionsRef.current.clear();
+      pendingIssueEditsRef.current.clear();
+      acceptedIssuePushesRef.current.clear();
+      stagedIssueImportsRef.current.clear();
+      legacyIssueTombstonesRef.current.clear();
+      setIssueLoadStates({});
+      hydratedCloudBuildingIdsRef.current.clear();
+      void clearAllCachedBuildingIssues();
+      setProjects([]);
+      setProjectMembers([]);
+      setCloudDirectories(undefined);
+
+      authAccessTokenRef.current = payload.accessToken;
+      setAuthAccessToken(payload.accessToken);
+      setAuthUser(payload.user);
+      if (payload.user.defaultLang === "th" || payload.user.defaultLang === "en") {
+        profileLangAppliedRef.current = true;
+        setLang(payload.user.defaultLang);
+      }
+      applyContextRoles();
+      setSignInNotice(null);
+      setSyncError("");
+      setReAuthModalState(null);
+      setReAuthResumeNonce((n) => n + 1);
+      openHub();
+      void loadCloudWorkspaceNow(payload.accessToken);
+      showActionToast(
+        langRef.current === "th"
+          ? `สลับบัญชีเป็น ${payload.user.email} เรียบร้อยแล้ว`
+          : `Switched account to ${payload.user.email}`
+      );
+    },
+    [loadCloudWorkspaceNow, showActionToast]
+  );
 
   const handleInviteMember = async (input: {
     projectId: string;
@@ -2647,27 +2919,31 @@ function usePortalState(supabaseReady: boolean) {
     let returnedDirectory: CloudTeamDirectory | null = null;
 
     const tok = authAccessTokenRef.current;
-    if (supabaseReady && tok) {
-      const res = await fetch("/api/auth/member-profile", {
-        method: "PATCH",
-        cache: "no-store",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${tok}`,
+    if (supabaseReady && (tok || authUserRef.current)) {
+      const res = await authFetch(
+        "/api/auth/member-profile",
+        {
+          method: "PATCH",
+          cache: "no-store",
+          headers: {
+            "Content-Type": "application/json",
+            ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+          },
+          body: JSON.stringify({
+            projectId: input.projectId,
+            email: cleanEmail,
+            userId: input.userId ?? null,
+            displayName: input.displayName,
+            jobRole: input.jobRole,
+            company: input.company,
+            avatarTone: input.avatarTone,
+            defaultLang: input.defaultLang,
+            notifPrefs: input.notifPrefs,
+            ...(input.projectDirectory ? { projectDirectory: input.projectDirectory } : {}),
+          }),
         },
-        body: JSON.stringify({
-          projectId: input.projectId,
-          email: cleanEmail,
-          userId: input.userId ?? null,
-          displayName: input.displayName,
-          jobRole: input.jobRole,
-          company: input.company,
-          avatarTone: input.avatarTone,
-          defaultLang: input.defaultLang,
-          notifPrefs: input.notifPrefs,
-          ...(input.projectDirectory ? { projectDirectory: input.projectDirectory } : {}),
-        }),
-      });
+        { mode: "interactive" }
+      );
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
@@ -2690,13 +2966,14 @@ function usePortalState(supabaseReady: boolean) {
       if (data.directory) returnedDirectory = data.directory;
     }
 
-    if (returnedDirectory && tok) {
+    const latestDirectoryTok = authAccessTokenRef.current ?? tok;
+    if (returnedDirectory && latestDirectoryTok) {
       directorySaveRevision.current++;
       const nextDirectory = returnedDirectory;
       setCloudDirectories((previous) => ({
-        token: tok,
+        token: latestDirectoryTok,
         projects: {
-          ...(previous?.token === tok ? previous.projects : {}),
+          ...(previous?.token === latestDirectoryTok ? previous.projects : {}),
           [input.projectId]: nextDirectory,
         },
       }));
@@ -2873,16 +3150,20 @@ function usePortalState(supabaseReady: boolean) {
     let nextBy = input.action === "suspend" ? authUser?.email ?? "" : "";
 
     const tok = authAccessTokenRef.current;
-    if (supabaseReady && tok) {
-      const res = await fetch("/api/auth/member-status", {
-        method: "PATCH",
-        cache: "no-store",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${tok}`,
+    if (supabaseReady && (tok || authUserRef.current)) {
+      const res = await authFetch(
+        "/api/auth/member-status",
+        {
+          method: "PATCH",
+          cache: "no-store",
+          headers: {
+            "Content-Type": "application/json",
+            ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+          },
+          body: JSON.stringify(input),
         },
-        body: JSON.stringify(input),
-      });
+        { mode: "interactive" }
+      );
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
@@ -3004,23 +3285,27 @@ function usePortalState(supabaseReady: boolean) {
     input: { buildingCode: string; buildingName: string; floorCodes: string[]; openImmediately: boolean }
   ) => {
     const tok = authAccessTokenRef.current;
-    if (supabaseReady && !tok) return;
+    if (supabaseReady && !tok && !authUserRef.current) return;
 
     setCloudWorkspaceStatus("saving");
     try {
-      const res = await fetch("/api/buildings", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+      const res = await authFetch(
+        "/api/buildings",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+          },
+          body: JSON.stringify({
+            projectId: projId,
+            buildingCode: input.buildingCode,
+            buildingName: input.buildingName,
+            floorCodes: input.floorCodes,
+          }),
         },
-        body: JSON.stringify({
-          projectId: projId,
-          buildingCode: input.buildingCode,
-          buildingName: input.buildingName,
-          floorCodes: input.floorCodes,
-        }),
-      });
+        { mode: "interactive" }
+      );
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
@@ -3054,15 +3339,19 @@ function usePortalState(supabaseReady: boolean) {
 
   const handleDeleteBuilding = async (projId: string, bldId: string) => {
     const tok = authAccessTokenRef.current;
-    if (supabaseReady && !tok) return;
+    if (supabaseReady && !tok && !authUserRef.current) return;
 
     setCloudWorkspaceStatus("saving");
     try {
       const sp = new URLSearchParams({ projectId: projId, buildingId: bldId });
-      const res = await fetch(`/api/buildings?${sp.toString()}`, {
-        method: "DELETE",
-        headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
-      });
+      const res = await authFetch(
+        `/api/buildings?${sp.toString()}`,
+        {
+          method: "DELETE",
+          headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
+        },
+        { mode: "interactive" }
+      );
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
@@ -3179,6 +3468,12 @@ function usePortalState(supabaseReady: boolean) {
     authUser,
     authAccessToken,
     authAccessTokenRef,
+    authFetch,
+    reAuthModalOpen,
+    reAuthModalState,
+    reAuthResumeNonce,
+    signInNotice,
+    handleReAuthVerified,
     setMembersModalOpen,
     setMembersModalProjectId,
     userMenuOpen,
@@ -3318,6 +3613,7 @@ export function PortalProvider({ supabaseReady, children }: { supabaseReady: boo
     isTH,
     switchToBuilding,
     handleSignOut,
+    handleReAuthVerified,
     handleInviteMember,
     handleChangeMemberRole,
     handleRemoveMember,
@@ -3351,6 +3647,7 @@ export function PortalProvider({ supabaseReady, children }: { supabaseReady: boo
       <AuthSignInScreen
         lang={lang}
         supabaseReady={supabaseReady}
+        noticeMsg={portal.signInNotice}
         onToggleLang={() => setLang(isTH ? "en" : "th")}
         onLocalSignIn={(session) => {
           setAuthUser(session);
@@ -3687,6 +3984,18 @@ export function PortalProvider({ supabaseReady, children }: { supabaseReady: boo
                 openProject(projId);
               }
             }}
+            onSignOut={() => void handleSignOut()}
+          />
+        )}
+
+        {authUser && portal.reAuthModalState?.open && (
+          <SessionReAuthModal
+            isOpen={Boolean(portal.reAuthModalState?.open)}
+            lang={lang}
+            authUser={authUser}
+            reason={portal.reAuthModalState.reason}
+            onToggleLang={() => setLang(isTH ? "en" : "th")}
+            onVerified={handleReAuthVerified}
             onSignOut={() => void handleSignOut()}
           />
         )}

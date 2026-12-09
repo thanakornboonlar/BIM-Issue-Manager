@@ -26,6 +26,7 @@ const richTooltip = loadComponent("components/ui/RichTooltip.tsx", {
 });
 const cloudPanel = loadComponent("components/CloudSyncPanel.tsx", {
   "@/components/ui/RichTooltip": richTooltip,
+  "@/lib/auth-fetch": loadComponent("lib/auth-fetch.ts"),
 });
 
 function renderSyncPage({ readOnly = false, lang = "en" } = {}) {

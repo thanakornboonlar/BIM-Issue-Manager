@@ -9627,3 +9627,149 @@ test("Wave 3 #14, #15 & #25: BuildingWorkspaceProvider deps and TrackAViewport d
   assert.equal(vpSrc.includes("extractedIndex.some("), false, "StreamAllMeshes must not scan extractedIndex with O(N^2) .some()");
   assert.ok(vpSrc.includes("if (modelsRoot.children.length === 0)"), "disposeAndRemoveModelGroup must reset sceneAnchorRef when last model is removed");
 });
+
+test("auth-fetch controller handles single-flight silent refresh, interactive re-auth replay/cancel, background 401, and account checks", async () => {
+  const authFetchMod = loadTsModule("src/lib/auth-fetch.ts");
+
+  // 1. Account identity match guard (case-insensitive email + exact id)
+  assert.equal(
+    authFetchMod.isSameAuthenticatedAccount(
+      { id: "u-1", email: "Ball@Example.com" },
+      { id: "u-1", email: "ball@example.com" }
+    ),
+    true
+  );
+  assert.equal(
+    authFetchMod.isSameAuthenticatedAccount(
+      { id: "u-1", email: "ball@example.com" },
+      { id: "u-2", email: "ball@example.com" }
+    ),
+    false
+  );
+  assert.equal(
+    authFetchMod.isSameAuthenticatedAccount(
+      { id: "u-1", email: "ball@example.com" },
+      { id: "u-1", email: "other@example.com" }
+    ),
+    false
+  );
+
+  // 2. Single-flight silent refresh: 3 concurrent 401s trigger refreshAccessToken once and replay all 3 with new Bearer token
+  let activeToken = "tok-expired";
+  let refreshCount = 0;
+  let reAuthTriggered = 0;
+  const seenAuthHeaders = [];
+  const c1 = authFetchMod.createAuthFetchController({
+    getAccessToken: () => activeToken,
+    refreshAccessToken: async () => {
+      refreshCount++;
+      await new Promise((r) => setTimeout(r, 15));
+      activeToken = "tok-refreshed";
+      return activeToken;
+    },
+    onReAuthRequired: () => {
+      reAuthTriggered++;
+    },
+    fetchImpl: async (_input, init) => {
+      const auth = new Headers(init?.headers).get("Authorization");
+      seenAuthHeaders.push(auth);
+      if (auth === "Bearer tok-refreshed") {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "Invalid token" }), { status: 401 });
+    },
+  });
+
+  const batch = await Promise.all([
+    c1.authFetch("/api/projects"),
+    c1.authFetch("/api/issues"),
+    c1.authFetch("/api/cloud-models"),
+  ]);
+  assert.deepEqual(batch.map((r) => r.status), [200, 200, 200]);
+  assert.equal(refreshCount, 1);
+  assert.equal(reAuthTriggered, 0);
+  assert.deepEqual(
+    seenAuthHeaders.filter((h) => h === "Bearer tok-refreshed").length,
+    3
+  );
+
+  // 3. Interactive mode waits for modal re-auth and auto-replays paused write request; background mode returns 401 immediately
+  let modalOpenCount = 0;
+  let c2Token = "tok-dead";
+  const c2 = authFetchMod.createAuthFetchController({
+    getAccessToken: () => c2Token,
+    refreshAccessToken: async () => null,
+    onReAuthRequired: () => {
+      modalOpenCount++;
+    },
+    fetchImpl: async (_input, init) => {
+      const auth = new Headers(init?.headers).get("Authorization");
+      if (auth === "Bearer tok-relogin") {
+        return new Response(JSON.stringify({ saved: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "Expired" }), { status: 401 });
+    },
+  });
+
+  const bgRes = await c2.authFetch("/api/cloud-sync/team-directory", {}, { mode: "background" });
+  assert.equal(bgRes.status, 401);
+  assert.equal(modalOpenCount, 1);
+  assert.equal(c2.hasPendingReAuth(), false);
+
+  const interactivePromise = c2.authFetch("/api/auth/profile", { method: "PATCH" }, { mode: "interactive" });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(c2.hasPendingReAuth(), true);
+  c2Token = "tok-relogin";
+  c2.resolveReAuth("tok-relogin");
+  const interactiveRes = await interactivePromise;
+  assert.equal(interactiveRes.status, 200);
+  assert.equal(c2.hasPendingReAuth(), false);
+
+  // 4. Cancel re-auth (Sign Out) unblocks awaiting interactive callers cleanly with 401
+  c2Token = "tok-dead";
+  const waitingPromise = c2.authFetch("/api/projects", { method: "POST" }, { mode: "interactive" });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(c2.hasPendingReAuth(), true);
+  c2.cancelReAuth();
+  const cancelledRes = await waitingPromise;
+  assert.equal(cancelledRes.status, 401);
+  assert.equal(c2.hasPendingReAuth(), false);
+
+  // 5. Retry still returning 401 triggers re-auth without looping indefinitely
+  let retryCalls = 0;
+  let retryModalCount = 0;
+  const c3 = authFetchMod.createAuthFetchController({
+    getAccessToken: () => "tok-1",
+    refreshAccessToken: async () => "tok-2",
+    onReAuthRequired: () => {
+      retryModalCount++;
+    },
+    fetchImpl: async () => {
+      retryCalls++;
+      return new Response(null, { status: 401 });
+    },
+  });
+  const deadRes = await c3.authFetch("/api/issues", {}, { mode: "background" });
+  assert.equal(deadRes.status, 401);
+  assert.equal(retryCalls, 2);
+  assert.equal(retryModalCount, 1);
+
+  // 6. Source wiring & security guards across PortalProvider, SessionReAuthModal, callback & desktop page
+  const portalSrc = fs.readFileSync(path.join(rootDir, "src/components/portal/PortalProvider.tsx"), "utf8");
+  const modalSrc = fs.readFileSync(path.join(rootDir, "src/components/SessionReAuthModal.tsx"), "utf8");
+  const callbackSrc = fs.readFileSync(path.join(rootDir, "src/app/auth/callback/page.tsx"), "utf8");
+  const desktopPageSrc = fs.readFileSync(path.join(rootDir, "src/app/auth/desktop/page.tsx"), "utf8");
+
+  assert.ok(portalSrc.includes("<SessionReAuthModal"), "PortalProvider must render SessionReAuthModal");
+  assert.ok(portalSrc.includes("isSameAuthenticatedAccount"), "PortalProvider must verify re-authed account identity");
+  assert.ok(portalSrc.includes("registerPortalAuthFetchController"), "PortalProvider must register portalAuthFetch controller");
+  assert.ok(!portalSrc.includes("res.status === 401 && !retriedAfterRefresh"),
+    "PortalProvider must handle 401 on retry without falling through to fallbackUser");
+  assert.ok(portalSrc.includes('scope: "local"'), "PortalProvider must clear local session on cold-boot 401");
+  assert.ok(modalSrc.includes("skipBrowserRedirect: true"), "SessionReAuthModal must use OAuth popup without full-page redirect");
+  assert.ok(modalSrc.includes("REAUTH_BROADCAST_CHANNEL"), "SessionReAuthModal must listen via BroadcastChannel");
+  assert.ok(callbackSrc.includes("REAUTH_BROADCAST_CHANNEL") && callbackSrc.includes('get("popup")'),
+    "OAuth callback must support popup=1 and BroadcastChannel notification");
+  assert.ok(desktopPageSrc.includes("res.status === 401") && desktopPageSrc.includes("noticeMsg={sessionNotice}"),
+    "Desktop approval page must refresh/re-prompt on 401 while keeping ?code=");
+});

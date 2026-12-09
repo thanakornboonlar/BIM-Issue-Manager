@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ImgHTMLAttributes } from "react";
 import { ImageOff } from "lucide-react";
+import { portalAuthFetch } from "@/lib/auth-fetch";
 import { authorizedIssueMediaUrlFromSource, fetchAuthorizedMediaObjectUrl, resolveMediaRetryState } from "@/lib/issue-media-client";
 
 type IssueMediaImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src" | "alt" | "onError"> & {
@@ -48,7 +49,12 @@ function ImageRequest({ src, alt, lang, accessToken, className, onLoad, ...imgPr
     const abort = new AbortController();
     request.current = abort;
     try {
-      const url = await fetchAuthorizedMediaObjectUrl(next.url, accessToken, abort.signal);
+      const url = await fetchAuthorizedMediaObjectUrl(
+        next.url,
+        accessToken,
+        abort.signal,
+        (input, init) => portalAuthFetch(input, init, { mode: "background" })
+      );
       if (abort.signal.aborted) {
         URL.revokeObjectURL(url);
         return;

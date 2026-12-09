@@ -57,6 +57,7 @@ import { BeforeAfterWipe } from "@/components/BeforeAfterWipe";
 import { EditIssueModal } from "@/components/EditIssueModal";
 import { ElementRefsCard } from "@/components/ElementRefsCard";
 
+import { portalAuthFetch } from "@/lib/auth-fetch";
 import { usePortal } from "@/components/portal/PortalProvider";
 import { useBuildingWorkspace } from "./BuildingWorkspaceProvider";
 import TrackAViewport, { type ViewportCommandAction } from "@/components/TrackAViewport";
@@ -270,11 +271,15 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     const query = new URLSearchParams({ includeProfiles: "1", projectId: mentionProjectId });
     void (async () => {
       try {
-        const response = await fetch(`/api/projects?${query}`, {
-          cache: "no-store",
-          headers: { Authorization: `Bearer ${authAccessToken}` },
-          signal: controller.signal,
-        });
+        const response = await portalAuthFetch(
+          `/api/projects?${query}`,
+          {
+            cache: "no-store",
+            headers: { Authorization: `Bearer ${authAccessToken}` },
+            signal: controller.signal,
+          },
+          { mode: "background" }
+        );
         if (!response.ok) return;
         const { projectMembers: members } = (await response.json()) as {
           projectMembers?: ProjectMemberRecord[];
@@ -972,17 +977,21 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
           ifcStoreys={activeBuilding.ifcStoreys ?? []}
           onChangeModelOriginOffset={!effectiveReadOnly && effectiveCanManageBuildings ? async (model, next) => {
             if (model.cloudId) {
-              const response = await fetch("/api/cloud-models", {
-                method: "PATCH",
-                headers: {
-                  "Content-Type": "application/json",
-                  ...(authAccessToken ? { Authorization: `Bearer ${authAccessToken}` } : {}),
+              const response = await portalAuthFetch(
+                "/api/cloud-models",
+                {
+                  method: "PATCH",
+                  headers: {
+                    "Content-Type": "application/json",
+                    ...(authAccessToken ? { Authorization: `Bearer ${authAccessToken}` } : {}),
+                  },
+                  body: JSON.stringify({
+                    projectId: activeProject.id, buildingId: activeBuilding.id,
+                    modelId: model.cloudId, originOffset: next,
+                  }),
                 },
-                body: JSON.stringify({
-                  projectId: activeProject.id, buildingId: activeBuilding.id,
-                  modelId: model.cloudId, originOffset: next,
-                }),
-              });
+                { mode: "interactive" }
+              );
               if (!response.ok) {
                 const body = await response.json().catch(() => null);
                 throw new Error(body?.error || (isTH ? "บันทึกออฟเซ็ตโมเดลไม่สำเร็จ" : "Could not save the model offset."));

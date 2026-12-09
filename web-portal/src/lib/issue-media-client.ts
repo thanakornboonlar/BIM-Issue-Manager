@@ -31,15 +31,25 @@ export function resolveMediaRetryState(params: { attempts: number; authorizedUrl
   return { status: "retry" as const, attempts: params.attempts + 1, url: params.authorizedUrl };
 }
 
-async function fetchAuthorizedMedia(authorizedUrl: string, accessToken: string, signal?: AbortSignal): Promise<Response> {
+async function fetchAuthorizedMedia(
+  authorizedUrl: string,
+  accessToken: string,
+  signal?: AbortSignal,
+  fetcher: typeof fetch = fetch
+): Promise<Response> {
   if (!authorizedUrl.startsWith(mediaEndpoint + "?") || authorizedIssueMediaUrlFromSource(authorizedUrl) !== authorizedUrl) {
     throw new Error("Invalid authorized issue media URL.");
   }
-  return fetch(authorizedUrl, { headers: { Authorization: `Bearer ${accessToken}` }, cache: "no-store", signal });
+  return fetcher(authorizedUrl, { headers: { Authorization: `Bearer ${accessToken}` }, cache: "no-store", signal });
 }
 
-export async function fetchAuthorizedMediaObjectUrl(authorizedUrl: string, accessToken: string, signal?: AbortSignal): Promise<string> {
-  const response = await fetchAuthorizedMedia(authorizedUrl, accessToken, signal);
+export async function fetchAuthorizedMediaObjectUrl(
+  authorizedUrl: string,
+  accessToken: string,
+  signal?: AbortSignal,
+  fetcher: typeof fetch = fetch
+): Promise<string> {
+  const response = await fetchAuthorizedMedia(authorizedUrl, accessToken, signal, fetcher);
   if (!response.ok) throw new Error(`Failed to download issue media (HTTP ${response.status}).`);
   const file = await response.blob();
   signal?.throwIfAborted();
@@ -48,7 +58,7 @@ export async function fetchAuthorizedMediaObjectUrl(authorizedUrl: string, acces
 
 export async function hydrateIssueMediaDataUrls(
   issues: BimIssueModel[],
-  options: { imagesOnly?: boolean; accessToken?: string | null } = {},
+  options: { imagesOnly?: boolean; accessToken?: string | null; fetcher?: typeof fetch } = {},
 ): Promise<BimIssueModel[]> {
   const result = issues.map((issue) => ({
     ...issue,
@@ -61,7 +71,7 @@ export async function hydrateIssueMediaDataUrls(
     let response = await fetch(item.mediaUrl);
     if (!response.ok && options.accessToken && (response.status === 401 || response.status === 403)) {
       const authorizedUrl = authorizedIssueMediaUrlFromSource(item.mediaUrl);
-      if (authorizedUrl) response = await fetchAuthorizedMedia(authorizedUrl, options.accessToken);
+      if (authorizedUrl) response = await fetchAuthorizedMedia(authorizedUrl, options.accessToken, undefined, options.fetcher);
     }
     if (!response.ok) throw new Error(`Failed to download issue media (HTTP ${response.status}).`);
     const blob = await response.blob();

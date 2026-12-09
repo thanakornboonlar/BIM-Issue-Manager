@@ -38,6 +38,7 @@ import { STANDARD_ROLE_PRESETS } from "@/lib/role-presets";
 import { PresetComboBox } from "./ui/PresetComboBox";
 import type { DesktopDeviceSummary } from "@/lib/desktop-auth-store";
 import { isIssueOverdue } from "@/lib/issue-permissions";
+import { portalAuthFetch } from "@/lib/auth-fetch";
 import { createBrowserSupabase } from "@/lib/supabase";
 import type { ProjectWorkspace } from "@/lib/types";
 
@@ -171,19 +172,16 @@ export function UserProfileModal({
   }, [isOpen, onClose]);
 
   const loadDesktopDevices = useCallback(async () => {
-    if (!authAccessToken && supabaseReady) {
-      setDevices([]);
-      setDevicesError(
-        isTH ? "ไม่พบโทเค็นยืนยันตัวตน กรุณาเข้าสู่ระบบใหม่อีกครั้ง" : "Missing auth session token."
-      );
-      return;
-    }
     setDevicesLoading(true);
     setDevicesError("");
     try {
       const headers: Record<string, string> = {};
       if (authAccessToken) headers.Authorization = `Bearer ${authAccessToken}`;
-      const res = await fetch("/api/auth/desktop/devices", { headers });
+      const res = await portalAuthFetch(
+        "/api/auth/desktop/devices",
+        { headers },
+        { mode: "interactive" }
+      );
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         devices?: DesktopDeviceSummary[];
@@ -239,16 +237,20 @@ export function UserProfileModal({
     };
 
     try {
-      if (supabaseReady && authAccessToken) {
-        const res = await fetch("/api/auth/profile", {
-          method: "PATCH",
-          cache: "no-store",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${authAccessToken}`,
+      if (supabaseReady) {
+        const res = await portalAuthFetch(
+          "/api/auth/profile",
+          {
+            method: "PATCH",
+            cache: "no-store",
+            headers: {
+              "Content-Type": "application/json",
+              ...(authAccessToken ? { Authorization: `Bearer ${authAccessToken}` } : {}),
+            },
+            body: JSON.stringify(payload),
           },
-          body: JSON.stringify(payload),
-        });
+          { mode: "interactive" }
+        );
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           error?: string;
@@ -323,12 +325,13 @@ export function UserProfileModal({
     try {
       const headers: Record<string, string> = {};
       if (authAccessToken) headers.Authorization = `Bearer ${authAccessToken}`;
-      const res = await fetch(
+      const res = await portalAuthFetch(
         `/api/auth/desktop/devices?id=${encodeURIComponent(tokenId)}`,
         {
           method: "DELETE",
           headers,
-        }
+        },
+        { mode: "interactive" }
       );
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) {
@@ -356,10 +359,14 @@ export function UserProfileModal({
     try {
       const headers: Record<string, string> = {};
       if (authAccessToken) headers.Authorization = `Bearer ${authAccessToken}`;
-      const res = await fetch("/api/auth/desktop/devices?all=true", {
-        method: "DELETE",
-        headers,
-      });
+      const res = await portalAuthFetch(
+        "/api/auth/desktop/devices?all=true",
+        {
+          method: "DELETE",
+          headers,
+        },
+        { mode: "interactive" }
+      );
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) {
         throw new Error(

@@ -48,6 +48,7 @@ function DesktopApproveInner() {
   const [previewSession, setPreviewSession] = useState<DesktopSessionPreviewDto | null>(null);
   const [verifiedUser, setVerifiedUser] = useState<PreviewApiUserDto | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [busyDecision, setBusyDecision] = useState<"approve" | "deny" | null>(null);
   const [finalOutcome, setFinalOutcome] = useState<"approved" | "denied" | null>(null);
   const lastFetchedKeyRef = useRef<string | null>(null);
@@ -64,7 +65,16 @@ function DesktopApproveInner() {
             const supabase = createBrowserSupabase();
             if (supabase) {
               const { data } = await supabase.auth.getSession();
-              token = data.session?.access_token ?? null;
+              let session = data.session ?? null;
+              const expiresAtMs =
+                typeof session?.expires_at === "number" ? session.expires_at * 1000 : null;
+              if (session?.access_token && expiresAtMs !== null && expiresAtMs <= Date.now() + 30_000) {
+                const refreshed = await supabase.auth
+                  .refreshSession()
+                  .catch(() => ({ data: { session: null } }));
+                session = refreshed.data.session ?? null;
+              }
+              token = session?.access_token ?? null;
             }
           } else if (localSession) {
             token = "local-dev-token";
@@ -99,12 +109,46 @@ function DesktopApproveInner() {
           return;
         }
 
-        const res = await fetch(
-          `/api/auth/desktop/approve?code=${encodeURIComponent(codeParam)}`,
-          {
-            headers: { Authorization: `Bearer ${token}` },
+        const approvalUrl = `/api/auth/desktop/approve?code=${encodeURIComponent(codeParam)}`;
+        let activeTok = token;
+        let res = await fetch(approvalUrl, {
+          cache: "no-store",
+          headers: { Authorization: `Bearer ${activeTok}` },
+        });
+        if (res.status === 401 && supabaseReady) {
+          const supabase = createBrowserSupabase();
+          if (supabase) {
+            const refreshed = await supabase.auth
+              .refreshSession()
+              .catch(() => ({ data: { session: null } }));
+            const nextTok = refreshed.data.session?.access_token ?? null;
+            if (nextTok && nextTok !== activeTok) {
+              activeTok = nextTok;
+              setAccessToken(nextTok);
+              res = await fetch(approvalUrl, {
+                cache: "no-store",
+                headers: { Authorization: `Bearer ${nextTok}` },
+              });
+            }
           }
-        );
+        }
+
+        if (res.status === 401) {
+          if (supabaseReady) {
+            void createBrowserSupabase()?.auth.signOut({ scope: "local" }).catch(() => { });
+          }
+          lastFetchedKeyRef.current = null;
+          setAccessToken(null);
+          setPreviewSession(null);
+          setVerifiedUser(null);
+          setSessionNotice(
+            isTH
+              ? "เซสชันเดิมหมดอายุแล้ว กรุณาเข้าสู่ระบบใหม่อีกครั้งเพื่ออนุมัติรหัส Desktop นี้"
+              : "Your session expired. Sign in again below to authorize this Desktop code."
+          );
+          return;
+        }
+
         const data = (await res.json()) as {
           ok?: boolean;
           error?: string;
@@ -112,7 +156,7 @@ function DesktopApproveInner() {
           user?: PreviewApiUserDto;
         };
 
-        lastFetchedKeyRef.current = fetchKey;
+        lastFetchedKeyRef.current = `${activeTok || "anon"}::${codeParam}`;
 
         if (!res.ok || !data.ok || !data.session) {
           setErrorMsg(data.error || "Desktop code not found or expired.");
@@ -121,6 +165,7 @@ function DesktopApproveInner() {
           return;
         }
 
+        setSessionNotice(null);
         setPreviewSession(data.session);
         setVerifiedUser(data.user ?? null);
       } catch (err) {
@@ -130,7 +175,7 @@ function DesktopApproveInner() {
         setLoading(false);
       }
     },
-    [codeParam, localSession, supabaseReady]
+    [codeParam, isTH, localSession, supabaseReady]
   );
 
   useEffect(() => {
@@ -164,14 +209,46 @@ function DesktopApproveInner() {
     setBusyDecision(decision);
     setErrorMsg(null);
     try {
-      const res = await fetch("/api/auth/desktop/approve", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({ code: codeParam, decision }),
-      });
+      const postApprove = (tok: string) =>
+        fetch("/api/auth/desktop/approve", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${tok}`,
+          },
+          body: JSON.stringify({ code: codeParam, decision }),
+        });
+
+      let res = await postApprove(accessToken);
+      if (res.status === 401 && supabaseReady) {
+        const supabase = createBrowserSupabase();
+        if (supabase) {
+          const refreshed = await supabase.auth
+            .refreshSession()
+            .catch(() => ({ data: { session: null } }));
+          const nextTok = refreshed.data.session?.access_token ?? null;
+          if (nextTok && nextTok !== accessToken) {
+            setAccessToken(nextTok);
+            res = await postApprove(nextTok);
+          }
+        }
+      }
+      if (res.status === 401) {
+        if (supabaseReady) {
+          void createBrowserSupabase()?.auth.signOut({ scope: "local" }).catch(() => { });
+        }
+        lastFetchedKeyRef.current = null;
+        setAccessToken(null);
+        setPreviewSession(null);
+        setVerifiedUser(null);
+        setSessionNotice(
+          isTH
+            ? "เซสชันหมดอายุระหว่างทำรายการ กรุณาเข้าสู่ระบบใหม่อีกครั้งเพื่ออนุมัติ Desktop"
+            : "Your session expired. Sign in again below to complete Desktop authorization."
+        );
+        setBusyDecision(null);
+        return;
+      }
       const data = (await res.json()) as {
         ok?: boolean;
         status?: "approved" | "denied";
@@ -204,6 +281,7 @@ function DesktopApproveInner() {
         <AuthSignInScreen
           lang={lang}
           supabaseReady={supabaseReady}
+          noticeMsg={sessionNotice}
           onToggleLang={() => setLang((l) => (l === "th" ? "en" : "th"))}
           onLocalSignIn={(s) => setLocalSession(s)}
           postAuthRedirect={returnUrl}

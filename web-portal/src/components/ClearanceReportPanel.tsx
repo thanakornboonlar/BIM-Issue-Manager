@@ -7,6 +7,7 @@ import {
   Image, Printer, RotateCcw, Search, X,
 } from "lucide-react";
 import { ALL_ISSUE_STATUSES, isIssueOverdue, type IssueSortMode } from "@/lib/issue-permissions";
+import { portalAuthFetch } from "@/lib/auth-fetch";
 import { hydrateIssueMediaDataUrls } from "@/lib/issue-media-client";
 import {
   DEFAULT_REPORT_FILTER, REPORT_PHOTO_LABELS, buildReportExportFilename, buildReportFilterSummary,
@@ -326,7 +327,11 @@ export function ClearanceReportPanel({
     setLightbox(null);
     try {
       const printRows = exportOptions.includeThumbnails
-        ? await hydrateIssueMediaDataUrls(exportTargetIssues, { imagesOnly: true, accessToken })
+        ? await hydrateIssueMediaDataUrls(exportTargetIssues, {
+            imagesOnly: true,
+            accessToken,
+            fetcher: (input, init) => portalAuthFetch(input, init, { mode: "interactive" }),
+          })
         : exportTargetIssues;
       if (!reportRef.current) return;
       flushSync(() => setPrintSnapshot({

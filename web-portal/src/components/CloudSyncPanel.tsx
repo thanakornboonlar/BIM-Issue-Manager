@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AlertCircle, Check, ChevronDown, Clock, Cloud, Copy, KeyRound, Lock, Plus, Radio, RefreshCw, Trash2 } from "lucide-react";
 import { RichTooltip } from "@/components/ui/RichTooltip";
+import { portalAuthFetch } from "@/lib/auth-fetch";
 import type { CloudSyncActivityLog, CloudSyncTokenPublic } from "@/lib/cloud-sync-shared";
 
 interface CloudSyncPanelProps {
@@ -44,10 +45,14 @@ export function CloudSyncPanel({
     const requestId = ++requestIdRef.current;
     try {
       const query = new URLSearchParams({ projectId, buildingId });
-      const res = await fetch(`/api/cloud-sync/tokens?${query}`, {
-        cache: "no-store",
-        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
-      });
+      const res = await portalAuthFetch(
+        `/api/cloud-sync/tokens?${query}`,
+        {
+          cache: "no-store",
+          headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+        },
+        { mode: "background" }
+      );
       if (!res.ok) return false;
       const data = (await res.json()) as {
         mode?: "supabase" | "local_dev";
@@ -96,14 +101,18 @@ export function CloudSyncPanel({
     setTokenAction("generate");
     setTokenError(null);
     try {
-      const res = await fetch("/api/cloud-sync/tokens", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      const res = await portalAuthFetch(
+        "/api/cloud-sync/tokens",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          },
+          body: JSON.stringify({ projectId, buildingId, label: label.trim() || defaultDeviceName, originUrl: window.location.origin }),
         },
-        body: JSON.stringify({ projectId, buildingId, label: label.trim() || defaultDeviceName, originUrl: window.location.origin }),
-      });
+        { mode: "interactive" }
+      );
       const data = (await res.json()) as { connectionCode?: string; token?: CloudSyncTokenPublic };
       if (!res.ok || !data.connectionCode || !data.token) {
         setTokenError("generate");
@@ -128,10 +137,14 @@ export function CloudSyncPanel({
     setTokenAction("revoke");
     setTokenError(null);
     try {
-      const res = await fetch(`/api/cloud-sync/tokens?tokenId=${encodeURIComponent(tokenId)}`, {
-        method: "DELETE",
-        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
-      });
+      const res = await portalAuthFetch(
+        `/api/cloud-sync/tokens?tokenId=${encodeURIComponent(tokenId)}`,
+        {
+          method: "DELETE",
+          headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+        },
+        { mode: "interactive" }
+      );
       if (!res.ok) {
         setTokenError("revoke");
         return;

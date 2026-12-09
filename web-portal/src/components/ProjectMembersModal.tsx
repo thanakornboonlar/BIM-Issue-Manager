@@ -3,6 +3,7 @@
 import { buildBuildingTabUrl, buildProjectUrl } from "@/lib/portal-routes";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { portalAuthFetch } from "@/lib/auth-fetch";
 import type { CloudRolePreset, CloudTeamDirectory } from "@/lib/cloud-team-directory";
 import {
   appendCustomRolePreset,
@@ -331,7 +332,9 @@ export function ProjectMembersModal({
     setSaveAsProjectPreset(true);
     setDrawerError("");
 
-    if (!access.allowed || !supabaseReady || !authAccessToken) return;
+    if (!access.allowed || !supabaseReady || (!authAccessToken && !loadingMemberProfile)) {
+      if (!access.allowed || !supabaseReady) return;
+    }
 
     setLoadingMemberProfile(true);
     try {
@@ -340,10 +343,14 @@ export function ProjectMembersModal({
         email: member.email,
       });
       if (member.userId) params.set("userId", member.userId);
-      const res = await fetch(`/api/auth/member-profile?${params.toString()}`, {
-        cache: "no-store",
-        headers: { Authorization: `Bearer ${authAccessToken}` },
-      });
+      const res = await portalAuthFetch(
+        `/api/auth/member-profile?${params.toString()}`,
+        {
+          cache: "no-store",
+          headers: authAccessToken ? { Authorization: `Bearer ${authAccessToken}` } : undefined,
+        },
+        { mode: "interactive" }
+      );
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         status?: "Active" | "Invited";

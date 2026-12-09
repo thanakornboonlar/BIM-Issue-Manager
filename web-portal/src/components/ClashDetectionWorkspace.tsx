@@ -22,6 +22,7 @@ import {
   sideRefs,
   type BatchClashIssueOverrides,
 } from "@/lib/clash-dedup";
+import { portalAuthFetch } from "@/lib/auth-fetch";
 import { uploadFileToPresignedUrl } from "@/lib/r2-client-upload";
 import { newSpatialIssue, type ClashViewportApi, type ClashHighlight, type MemberPickerOption } from "@/lib/clash-workspace";
 import { ClashMasterTable } from "./ClashMasterTable";
@@ -165,9 +166,10 @@ export function ClashDetectionWorkspace({
     setCloudState("loading");
     setCloudError("");
     try {
-      const res = await fetch(
+      const res = await portalAuthFetch(
         `/api/cloud-clash-reports?projectId=${encodeURIComponent(projectId)}&buildingId=${encodeURIComponent(buildingId)}`,
         { cache: "no-store", headers: authHeaders() },
+        { mode: "background" }
       );
       const json = (await res.json()) as {
         ok: boolean;
@@ -187,10 +189,9 @@ export function ClashDetectionWorkspace({
         return;
       }
       const isInternalDownload = json.downloadUrl.startsWith("/api/");
-      const dl = await fetch(json.downloadUrl, {
-        cache: "no-store",
-        ...(isInternalDownload ? { headers: authHeaders() } : {}),
-      });
+      const dl = await (isInternalDownload
+        ? portalAuthFetch(json.downloadUrl, { cache: "no-store", headers: authHeaders() }, { mode: "background" })
+        : fetch(json.downloadUrl, { cache: "no-store" }));
       if (!dl.ok) {
         setCloudState("error");
         setCloudError(`Download failed (HTTP ${dl.status})`);
@@ -231,16 +232,20 @@ export function ClashDetectionWorkspace({
         groupCount: parsed.reportGroups.length,
         imageCount: imgTotal,
       };
-      const preRes = await fetch("/api/cloud-clash-reports", {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          action: "presign",
-          projectId,
-          buildingId,
-          fileName: pkg.fileName,
-        }),
-      });
+      const preRes = await portalAuthFetch(
+        "/api/cloud-clash-reports",
+        {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            action: "presign",
+            projectId,
+            buildingId,
+            fileName: pkg.fileName,
+          }),
+        },
+        { mode: "interactive" }
+      );
       const preJson = (await preRes.json()) as {
         ok: boolean;
         r2Configured?: boolean;
@@ -256,18 +261,22 @@ export function ClashDetectionWorkspace({
       if (preRes.status === 503 && preJson.r2Configured === false && preJson.localDevAllowed) {
         setCloudProgress(40);
         const archiveBase64 = await blobToBase64(pkg.blob);
-        const locRes = await fetch("/api/cloud-clash-reports", {
-          method: "POST",
-          headers: authHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({
-            action: "upload_local",
-            projectId,
-            buildingId,
-            fileName: pkg.fileName,
-            archiveBase64,
-            ...metaFields,
-          }),
-        });
+        const locRes = await portalAuthFetch(
+          "/api/cloud-clash-reports",
+          {
+            method: "POST",
+            headers: authHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({
+              action: "upload_local",
+              projectId,
+              buildingId,
+              fileName: pkg.fileName,
+              archiveBase64,
+              ...metaFields,
+            }),
+          },
+          { mode: "interactive" }
+        );
         commitJson = (await locRes.json()) as typeof commitJson;
         if (!locRes.ok || !commitJson.ok) {
           throw new Error(commitJson.error || `HTTP ${locRes.status}`);
@@ -282,21 +291,25 @@ export function ClashDetectionWorkspace({
         if (!putRes.ok) {
           throw new Error(`R2 upload failed (HTTP ${putRes.status})`);
         }
-        const commitRes = await fetch("/api/cloud-clash-reports", {
-          method: "POST",
-          headers: authHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({
-            action: "commit",
-            projectId,
-            buildingId,
-            reportId: preJson.reportId,
-            fileName: pkg.fileName,
-            storageKey: preJson.storageKey,
-            uploadReceipt: preJson.uploadReceipt,
-            sizeBytes: pkg.blob.size,
-            ...metaFields,
-          }),
-        });
+        const commitRes = await portalAuthFetch(
+          "/api/cloud-clash-reports",
+          {
+            method: "POST",
+            headers: authHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({
+              action: "commit",
+              projectId,
+              buildingId,
+              reportId: preJson.reportId,
+              fileName: pkg.fileName,
+              storageKey: preJson.storageKey,
+              uploadReceipt: preJson.uploadReceipt,
+              sizeBytes: pkg.blob.size,
+              ...metaFields,
+            }),
+          },
+          { mode: "interactive" }
+        );
         commitJson = (await commitRes.json()) as typeof commitJson;
         if (!commitRes.ok || !commitJson.ok) {
           throw new Error(commitJson.error || `Commit failed (HTTP ${commitRes.status})`);
@@ -322,9 +335,10 @@ export function ClashDetectionWorkspace({
     setCloudState("loading");
     setCloudError("");
     try {
-      const res = await fetch(
+      const res = await portalAuthFetch(
         `/api/cloud-clash-reports?projectId=${encodeURIComponent(projectId)}&buildingId=${encodeURIComponent(buildingId)}`,
         { method: "DELETE", headers: authHeaders() },
+        { mode: "interactive" }
       );
       const json = (await res.json()) as { ok: boolean; error?: string };
       if (!res.ok || !json.ok) throw new Error(json.error || `HTTP ${res.status}`);

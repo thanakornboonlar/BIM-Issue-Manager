@@ -53,6 +53,9 @@ function useBuildingState() {
     openBuildingTab,
     authUser,
     authAccessTokenRef,
+    authFetch,
+    reAuthModalOpen,
+    reAuthResumeNonce,
     issueLoadStates,
     showActionToast,
     activeProject,
@@ -92,7 +95,7 @@ function useBuildingState() {
   }, [pullCloudUpdatesNow, pullCloudModelsNow]);
 
   useEffect(() => {
-    if (guestToken || !activeProject?.id || !activeBuilding?.id) return;
+    if (guestToken || !activeProject?.id || !activeBuilding?.id || reAuthModalOpen) return;
     const pull = () => {
       void pullRef.current({ silent: true });
       void pullModelsRef.current();
@@ -102,7 +105,7 @@ function useBuildingState() {
       if (document.visibilityState === "visible") pull();
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [activeProject?.id, activeBuilding?.id, guestToken]);
+  }, [activeProject?.id, activeBuilding?.id, guestToken, reAuthModalOpen, reAuthResumeNonce]);
 
   const [floorId, setFloorId] = useState<string>("__all__");
   const [publicationFilter, setPublicationFilter] = useState<"all" | "published" | "draft">("all");
@@ -1095,10 +1098,14 @@ function useBuildingState() {
           const sp = m.cloudId
             ? new URLSearchParams({ id: m.cloudId })
             : new URLSearchParams({ projectId: pId, buildingId: bId, fileName: m.name });
-          await fetch(`/api/cloud-models?${sp.toString()}`, {
-            method: "DELETE",
-            headers: authHdrs,
-          });
+          await authFetch(
+            `/api/cloud-models?${sp.toString()}`,
+            {
+              method: "DELETE",
+              headers: authHdrs,
+            },
+            { mode: "interactive" }
+          );
         } catch {
           // ignore individual network failure
         }
@@ -1273,10 +1280,14 @@ function useBuildingState() {
             buildingId: b.id,
             fileName: model.name,
           });
-        await fetch(`/api/cloud-models?${sp.toString()}`, {
-          method: "DELETE",
-          headers: authHdrs,
-        });
+        await authFetch(
+          `/api/cloud-models?${sp.toString()}`,
+          {
+            method: "DELETE",
+            headers: authHdrs,
+          },
+          { mode: "interactive" }
+        );
       } catch {
         // local removal already applied
       }
@@ -1311,7 +1322,7 @@ function useBuildingState() {
       if (!targetProjId || !targetBldId || effectiveReadOnly || !effectiveCanManageBuildings) {
         return null;
       }
-      if (!supabaseReady && !authAccessTokenRef.current) return null;
+      if (!supabaseReady && !authAccessTokenRef.current && !authUser) return null;
       const authHdrs: Record<string, string> = authAccessTokenRef.current
         ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
         : {};
@@ -1323,16 +1334,20 @@ function useBuildingState() {
         percent: 0,
       });
 
-      const preRes = await fetch("/api/cloud-models", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHdrs },
-        body: JSON.stringify({
-          action: "presign",
-          projectId: targetProjId,
-          buildingId: targetBldId,
-          fileName: meta.fileName,
-        }),
-      });
+      const preRes = await authFetch(
+        "/api/cloud-models",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHdrs },
+          body: JSON.stringify({
+            action: "presign",
+            projectId: targetProjId,
+            buildingId: targetBldId,
+            fileName: meta.fileName,
+          }),
+        },
+        { mode: "interactive" }
+      );
       if (!preRes.ok) {
         if (preRes.status === 503) {
           // R2 storage not configured on server; skip R2 presign cleanly
@@ -1374,27 +1389,31 @@ function useBuildingState() {
         percent: 100,
       });
 
-      const commitRes = await fetch("/api/cloud-models", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHdrs },
-        body: JSON.stringify({
-          action: "commit",
-          id: meta.modelId,
-          projectId: targetProjId,
-          buildingId: targetBldId,
-          fileName: meta.fileName,
-          discipline: meta.discipline,
-          sourceKind: meta.sourceKind,
-          storageKey: preData.storageKey,
-          uploadReceipt: preData.uploadReceipt,
-          fileHash: meta.fileHash,
-          sizeBytes: file.size,
-          versionTag: meta.versionTag || new Date().toISOString().slice(0, 10),
-          uploadedBy: authUser?.displayName || "Coordinator",
-          replaceModelId: meta.replaceModelId,
-          replaceFileName: meta.replaceFileName,
-        }),
-      });
+      const commitRes = await authFetch(
+        "/api/cloud-models",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHdrs },
+          body: JSON.stringify({
+            action: "commit",
+            id: meta.modelId,
+            projectId: targetProjId,
+            buildingId: targetBldId,
+            fileName: meta.fileName,
+            discipline: meta.discipline,
+            sourceKind: meta.sourceKind,
+            storageKey: preData.storageKey,
+            uploadReceipt: preData.uploadReceipt,
+            fileHash: meta.fileHash,
+            sizeBytes: file.size,
+            versionTag: meta.versionTag || new Date().toISOString().slice(0, 10),
+            uploadedBy: authUser?.displayName || "Coordinator",
+            replaceModelId: meta.replaceModelId,
+            replaceFileName: meta.replaceFileName,
+          }),
+        },
+        { mode: "interactive" }
+      );
       if (!commitRes.ok) {
         const commitErr = (await commitRes.json().catch(() => ({}))) as { error?: string };
         throw new Error(commitErr.error || `Failed to save cloud model metadata (HTTP ${commitRes.status})`);
