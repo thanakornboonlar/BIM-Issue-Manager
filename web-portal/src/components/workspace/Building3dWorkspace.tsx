@@ -1901,6 +1901,14 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                             canAttachAfter={canAttachReply}
                             isDemo={!isImported}
                             onAttachAfter={(url) => canAttachReply && handleAttachAfter(selectedIssue.id, url)}
+                            onCaptureAfter={
+                              canAttachReply
+                                ? () =>
+                                    isDesktop
+                                      ? dispatchViewportCommand(selectedIssue.id, "captureAfter")
+                                      : showIssueInViewport(selectedIssue.id, "captureAfter")
+                                : undefined
+                            }
                             onSetImageRole={(imgId, role) => canAttachReply && handleSetImageRole(selectedIssue.id, imgId, role)}
                             onDeleteImage={(imgId) => canAttachReply && handleDeleteImage(selectedIssue.id, imgId)}
                             onApproveClose={() => canChangeStatus && handleApproveClose(selectedIssue.id)}

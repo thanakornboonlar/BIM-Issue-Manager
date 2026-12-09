@@ -9903,3 +9903,24 @@ test("TrackAViewport renders synchronously inside ResizeObserver and matches 3D 
     "Synchronous render must happen after renderer.setSize(w, h)"
   );
 });
+
+test("Option 1 After photo Split-Button & Icon Zoom live inside BeforeAfterWipe and 3D top toolbar Capture After is removed", () => {
+  const wipeSrc = fs.readFileSync(path.join(rootDir, "src/components/BeforeAfterWipe.tsx"), "utf8");
+  const wsSrc = fs.readFileSync(path.join(rootDir, "src/components/workspace/Building3dWorkspace.tsx"), "utf8");
+  const vpSrc = fs.readFileSync(path.join(rootDir, "src/components/TrackAViewport.tsx"), "utf8");
+
+  assert.ok(wipeSrc.includes("onCaptureAfter?: () => void;"), "BeforeAfterWipe must accept onCaptureAfter callback");
+  assert.ok(wipeSrc.includes('aria-haspopup="menu"'), "BeforeAfterWipe must expose Split-Button dropdown menu");
+  assert.ok(wipeSrc.includes("เลือกไฟล์ภาพ After...") && wipeSrc.includes("วางจาก Clipboard"),
+    "Split-Button menu must provide both file upload and clipboard paste options");
+  assert.ok(wipeSrc.includes("แคป After") && wipeSrc.includes("แคปใหม่"),
+    "Primary Split-Button label must switch between แคป After and แคปใหม่");
+  assert.ok(wipeSrc.includes("h-7 w-7"), "Zoom button in Viewpoint header must use compact 28x28 icon-only size");
+
+  assert.ok(wsSrc.includes('dispatchViewportCommand(selectedIssue.id, "captureAfter")'),
+    "Building3dWorkspace must wire BeforeAfterWipe onCaptureAfter to viewport captureAfter command");
+  assert.equal(vpSrc.includes('<span>{isTH ? "แคป After" : "Capture After"}</span>'), false,
+    "Top 3D toolbar Capture After button must be removed");
+  assert.ok(vpSrc.includes('viewportCommand.action === "captureAfter"'),
+    "TrackAViewport must preserve viewportCommand captureAfter handling for Viewpoint card & context menu");
+});

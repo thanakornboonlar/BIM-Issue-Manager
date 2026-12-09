@@ -4525,28 +4525,6 @@ export default function TrackAViewport({
               <Maximize2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
             </Button>
           </RichTooltip>
-
-          {!isReadOnly && (canCaptureAfter ?? true) && selectedIssue && (
-            <RichTooltip
-              title={isTH ? "บันทึกภาพหน้าจอ 3D เป็นภาพ After" : "Capture 3D View as After Photo"}
-              description={
-                isTH
-                  ? "แคปมุมกล้อง 3D ปัจจุบันแนบลงใน Issue เป็นหลักฐานหลังแก้ไข"
-                  : "Captures current 3D canvas as the After verification photo on this issue."
-              }
-              align="right"
-              hint={isTH ? "จัดมุมกล้องก่อนบันทึกภาพ" : "Set the camera angle before capturing."}
-            >
-              <Button
-                variant="primary"
-                size="sm"
-                leftIcon={<Camera className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />}
-                onClick={handleCaptureSnapshot}
-              >
-                <span>{isTH ? "แคป After" : "Capture After"}</span>
-              </Button>
-            </RichTooltip>
-          )}
         </div>
       </div>
 

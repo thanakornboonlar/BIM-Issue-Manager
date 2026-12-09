@@ -2,8 +2,8 @@
 
 import { RichTooltip } from "@/components/ui/RichTooltip";
 import { IssueMediaImage } from "@/components/ui/IssueMediaImage";
-import React, { useEffect, useMemo, useState } from "react";
-import { Check, Eye, ImageIcon, MapPin, Trash2, X, ZoomIn } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Camera, Check, ChevronDown, ClipboardPaste, Eye, ImageIcon, MapPin, Trash2, Upload, X, ZoomIn } from "lucide-react";
 import { issueMediaSource } from "@/lib/issue-media-client";
 import type { ImageRole, IssueImageEntry } from "@/lib/types";
 
@@ -14,6 +14,7 @@ interface BeforeAfterWipeProps {
   canAttachAfter?: boolean;
   isDemo?: boolean;
   onAttachAfter: (dataUrl?: string) => void;
+  onCaptureAfter?: () => void;
   onSetImageRole?: (imageId: string, role: ImageRole) => void;
   onDeleteImage?: (imageId: string) => void;
   onApproveClose: () => void;
@@ -28,6 +29,7 @@ export function BeforeAfterWipe({
   canAttachAfter = true,
   isDemo = false,
   onAttachAfter,
+  onCaptureAfter,
   onSetImageRole,
   onDeleteImage,
   onApproveClose,
@@ -38,6 +40,10 @@ export function BeforeAfterWipe({
   const [activeIdx, setActiveIdx] = useState(0);
   const [selectedThumbId, setSelectedThumbId] = useState<string | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [pasteHint, setPasteHint] = useState<string | null>(null);
+  const splitMenuRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isTH = lang === "th";
 
   const orderedImages = useMemo(
@@ -108,8 +114,33 @@ export function BeforeAfterWipe({
     return () => window.removeEventListener("paste", onPaste);
   }, [canAttachAfter, onAttachAfter]);
 
+  useEffect(() => {
+    if (!attachMenuOpen) return;
+    const onOutside = (ev: MouseEvent | PointerEvent) => {
+      if (splitMenuRef.current && !splitMenuRef.current.contains(ev.target as Node)) {
+        setAttachMenuOpen(false);
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setAttachMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onOutside, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onOutside, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [attachMenuOpen]);
+
+  useEffect(() => {
+    if (!pasteHint) return;
+    const timer = window.setTimeout(() => setPasteHint(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [pasteHint]);
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -118,53 +149,231 @@ export function BeforeAfterWipe({
     reader.readAsDataURL(file);
   };
 
+  const handlePasteFromClipboardButton = async () => {
+    try {
+      const clipboard = navigator.clipboard as Clipboard & {
+        read?: () => Promise<Array<{ types: readonly string[]; getType: (type: string) => Promise<Blob> }>>;
+      };
+      if (clipboard?.read) {
+        const items = await clipboard.read();
+        for (const item of items) {
+          const imgType = item.types.find((t) => t.startsWith("image/"));
+          if (!imgType) continue;
+          const blob = await item.getType(imgType);
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === "string") {
+              onAttachAfter(reader.result);
+            }
+          };
+          reader.readAsDataURL(blob);
+          return;
+        }
+      }
+    } catch {
+      // Clipboard API permission denied or unsupported; guide user to Ctrl+V shortcut
+    }
+    setPasteHint(
+      isTH
+        ? "กด Ctrl+V เพื่อวางภาพจาก Clipboard ได้ทันที"
+        : "Press Ctrl+V to paste an image from your clipboard."
+    );
+  };
+
+  const splitPrimaryLabel = afterImg
+    ? isTH
+      ? "แคปใหม่"
+      : "Recapture"
+    : isTH
+      ? "แคป After"
+      : "Capture After";
+
   return (
     <div className="rounded-md border border-bim-line bg-bim-surface p-2.5">
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <span className="text-[10px] font-bold uppercase tracking-wide text-bim-ink3">
+        <span className="min-w-0 truncate text-[10px] font-bold uppercase tracking-wide text-bim-ink3">
           {compareMode
             ? isTH
-              ? "เปรียบเทียบ Before / After (Wipe Slider)"
-              : "Before / After Wipe Compare"
+              ? "เปรียบเทียบ Before / After"
+              : "Before / After"
             : isTH
               ? `ภาพถ่าย Viewpoint (${images.length})`
-              : `Issue Snapshot (${images.length})`}
+              : `Viewpoint (${images.length})`}
         </span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           {beforeSrc && (
             <RichTooltip layout="contents" title={isTH ? "ขยายดูภาพเต็มจอ" : "Zoom full image"}
               description={isTH ? "ตรวจภาพที่เลือกแบบเต็มจอ" : "Inspect the selected snapshot at full size."} hint={isTH ? "กด Esc เพื่อกลับไปดูภาพเปรียบเทียบ" : "Press Esc to return to the comparison."}>
               <button
                 type="button"
                 onClick={() => setLightboxUrl(beforeSrc ?? null)}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink2 hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark"
+                className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
                 aria-label={isTH ? "ขยายดูภาพเต็มจอ" : "Zoom full image"}
               >
-                <ZoomIn size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ขยาย" : "Zoom"}
+                <ZoomIn size={14} strokeWidth={1.85} aria-hidden />
               </button>
             </RichTooltip>
           )}
-          {afterImg ? (
-            <span className="rounded-full bg-bim-successSoft px-2 py-0.5 text-[10px] font-bold text-bim-success">
-              <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> B / A Ready
+          {afterImg && (
+            <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-bim-successSoft px-1.5 py-0.5 text-[10px] font-bold text-bim-success">
+              <Check size={12} strokeWidth={2.2} className="inline-block shrink-0" aria-hidden /> B/A Ready
             </span>
-          ) : canAttachAfter ? (
-            <RichTooltip layout="contents" title={isTH ? "เลือกไฟล์ภาพ หรือกด Ctrl+V เพื่อวางภาพจาก Clipboard" : "Choose image file or press Ctrl+V to paste"}
-              description={isTH ? "แนบรูปเข้ากับประเด็นนี้" : "Attach a photo to this issue."} hint={isTH ? "วางรูปด้วย Ctrl+V ได้" : "Paste an image with Ctrl+V."}>
-              <label
-                className="cursor-pointer rounded bg-bim-brand px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-bim-brandDark"
+          )}
+          {canAttachAfter ? (
+            <div ref={splitMenuRef} className="relative inline-flex shrink-0 items-stretch rounded-md shadow-xs">
+              <RichTooltip
+                layout="contents"
+                title={
+                  onCaptureAfter
+                    ? isTH
+                      ? "แคปมุมกล้อง 3D ปัจจุบันเป็นภาพ After"
+                      : "Capture current 3D view as After"
+                    : isTH
+                      ? "แนบรูปภาพ After"
+                      : "Attach After photo"
+                }
+                description={
+                  onCaptureAfter
+                    ? isTH
+                      ? "ถ่ายภาพหน้าจอโมเดล 3D ปัจจุบันบันทึกเป็นภาพ After ของประเด็นนี้ทันที"
+                      : "Captures the active 3D canvas as the After verification snapshot on this issue."
+                    : isTH
+                      ? "เลือกไฟล์ภาพหรือวางจาก Clipboard"
+                      : "Choose an image file or paste from Clipboard."
+                }
+                hint={
+                  onCaptureAfter
+                    ? isTH
+                      ? "จัดมุมกล้อง 3D ให้ตรงจุดแก้ไขแล้วคลิก หรือกด ▾ เพื่อแนบไฟล์/Ctrl+V"
+                      : "Frame the fixed area in 3D then click, or click ▾ to upload / Ctrl+V."
+                    : isTH
+                      ? "วางรูปด้วย Ctrl+V ได้"
+                      : "Paste an image with Ctrl+V."
+                }
               >
-                + {isTH ? "แนบรูป After (Ctrl+V)" : "Attach After (Ctrl+V)"}
-                <input type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
-              </label>
-            </RichTooltip>
-          ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachMenuOpen(false);
+                    if (onCaptureAfter) onCaptureAfter();
+                    else fileInputRef.current?.click();
+                  }}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-l-md bg-bim-brand px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                >
+                  <Camera size={13} strokeWidth={2} className="shrink-0" aria-hidden />
+                  <span>{splitPrimaryLabel}</span>
+                </button>
+              </RichTooltip>
+              {!attachMenuOpen ? (
+                <RichTooltip
+                  layout="contents"
+                  align="right"
+                  title={isTH ? "แนบไฟล์ภาพ หรือวางจาก Clipboard" : "Upload image or Paste (Ctrl+V)"}
+                  description={
+                    isTH
+                      ? "เปิดตัวเลือกอัปโหลดไฟล์ภาพ (.png/.jpg) หรือวางภาพจาก Clipboard"
+                      : "Choose an image file (.png/.jpg) or paste directly from your clipboard."
+                  }
+                  hint={isTH ? "สามารถกด Ctrl+V วางภาพได้ทันที" : "Press Ctrl+V anytime to paste an image."}
+                >
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={attachMenuOpen}
+                    aria-label={isTH ? "ตัวเลือกแนบรูป After เพิ่มเติม" : "More After attachment options"}
+                    onClick={() => setAttachMenuOpen((prev) => !prev)}
+                    className="inline-flex h-7 w-6 cursor-pointer items-center justify-center rounded-r-md border-l border-white/25 bg-bim-brand text-white transition-colors hover:bg-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                  >
+                    <ChevronDown size={12} strokeWidth={2.3} aria-hidden />
+                  </button>
+                </RichTooltip>
+              ) : (
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={attachMenuOpen}
+                  aria-label={isTH ? "ตัวเลือกแนบรูป After เพิ่มเติม" : "More After attachment options"}
+                  onClick={() => setAttachMenuOpen(false)}
+                  className="inline-flex h-7 w-6 cursor-pointer items-center justify-center rounded-r-md border-l border-white/25 bg-bim-brandDark text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                >
+                  <ChevronDown size={12} strokeWidth={2.3} className="rotate-180" aria-hidden />
+                </button>
+              )}
+
+              {attachMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-[calc(100%+4px)] z-30 min-w-[215px] rounded-lg border border-bim-lineStrong bg-bim-surface p-1 shadow-lg"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[11.5px] font-semibold text-bim-ink transition-colors hover:bg-bim-brandSoft hover:text-bim-brandDark"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Upload size={13} strokeWidth={2} className="shrink-0 text-bim-brand" aria-hidden />
+                      <span>{isTH ? "เลือกไฟล์ภาพ After..." : "Upload After image..."}</span>
+                    </span>
+                    <span className="rounded border border-bim-line bg-bim-surfaceAlt px-1.5 py-0.5 font-mono text-[9.5px] text-bim-ink3">
+                      .png/.jpg
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      void handlePasteFromClipboardButton();
+                    }}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[11.5px] font-semibold text-bim-ink transition-colors hover:bg-bim-brandSoft hover:text-bim-brandDark"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <ClipboardPaste size={13} strokeWidth={2} className="shrink-0 text-bim-brand" aria-hidden />
+                      <span>{isTH ? "วางจาก Clipboard" : "Paste from Clipboard"}</span>
+                    </span>
+                    <span className="rounded border border-bim-line bg-bim-surfaceAlt px-1.5 py-0.5 font-mono text-[9.5px] text-bim-ink3">
+                      Ctrl+V
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handleFileChange}
+              />
+            </div>
+          ) : !afterImg ? (
             <span className="rounded-full bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-semibold text-bim-ink3">
               <Eye size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "อ่านอย่างเดียว" : "Read-Only"}
             </span>
-          )}
+          ) : null}
         </div>
       </div>
+
+      {pasteHint && (
+        <div
+          role="status"
+          className="mb-1.5 flex items-center justify-between gap-2 rounded border border-sky-200 bg-bim-brandSoft/70 px-2 py-1 text-[11px] font-medium text-bim-brandDark"
+        >
+          <span>{pasteHint}</span>
+          <button
+            type="button"
+            onClick={() => setPasteHint(null)}
+            aria-label={isTH ? "ปิดข้อความ" : "Dismiss"}
+            className="cursor-pointer rounded p-0.5 hover:bg-white/60"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
 
       {!compareMode ? (
         <div className="relative h-52 w-full select-none overflow-hidden rounded-md border border-bim-lineStrong bg-[#0F172A]">
