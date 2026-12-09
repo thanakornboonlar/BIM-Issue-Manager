@@ -16,6 +16,7 @@ import {
   buildStandaloneOverlayArrays,
   extractElementSliceIndices,
   findElementRangeByFaceIndex,
+  raycastBatchedElementRanges,
   type BatchedElementRange,
   type RawIfcSubMesh,
 } from "@/lib/ifc-mesh-batcher";
@@ -229,6 +230,20 @@ function alignModelOrigin(group: THREE.Object3D, model: FederatedModelEntry | un
   group.updateMatrixWorld(true);
 }
 
+function syncMaterialClippingPlanes(
+  mat: THREE.MeshStandardMaterial | THREE.MeshLambertMaterial,
+  nextPlanes: THREE.Plane[]
+) {
+  const cur = mat.clippingPlanes;
+  if (cur === nextPlanes) return;
+  if (cur && cur.length === 0 && nextPlanes.length === 0) return;
+  const countChanged = (cur?.length ?? 0) !== nextPlanes.length;
+  mat.clippingPlanes = nextPlanes;
+  if (countChanged) {
+    mat.needsUpdate = true;
+  }
+}
+
 interface ClashMarkerRig {
   group: THREE.Group;
   billboardGroup: THREE.Group;
@@ -329,20 +344,15 @@ export default function TrackAViewport({
 }: TrackAViewportProps) {
   const isTH = lang === "th";
   const [pinPlacementActive,setPinPlacementActive]=useState(false);
-  const [hoverPin,setHoverPin]=useState<Point|null>(null);
-  const [hoverPinScreen,setHoverPinScreen]=useState<{x:number;y:number}|null>(null);
   const [pinError,setPinError]=useState("");
+  const hoverPinElRef = useRef<HTMLDivElement | null>(null);
+  const hoverPinCoordsElRef = useRef<HTMLSpanElement | null>(null);
+  const hoverPinRafRef = useRef<number | null>(null);
+  const hoverPinPendingClientRef = useRef<{ x: number; y: number } | null>(null);
+  const hoverPinLastRaycastRef = useRef<{ x: number; y: number } | null>(null);
+  const hoverPinHasHitRef = useRef(false);
+  const mountRectRef = useRef<DOMRect | null>(null);
   const placing=pinPlacementActive && isActive && !isReadOnly && Boolean(onPinDraft);
-  useEffect(()=>{if(!isActive || isReadOnly)setPinPlacementActive(false);},[isActive,isReadOnly]);
-  useEffect(()=>{
-    if(!placing){
-      setHoverPin(null);
-      setHoverPinScreen(null);
-      return;
-    }
-    const cancel=(e:KeyboardEvent)=>{if(e.key==="Escape"){setPinPlacementActive(false);setHoverPin(null);setHoverPinScreen(null);}};
-    window.addEventListener("keydown",cancel);return ()=>window.removeEventListener("keydown",cancel);
-  },[placing]);
   const allowManageModels = canManageModels ?? !isReadOnly;
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -911,34 +921,146 @@ export default function TrackAViewport({
     setContextMenu(null);
   }, []);
 
-  const raycastSurfaceAtClient = useCallback((clientX: number, clientY: number) => {
+  const raycastSurfaceAtClient = useCallback((clientX: number, clientY: number): THREE.Intersection | null => {
     const renderer = rendererRef.current;
     const cam = cameraRef.current;
     const modelsRoot = modelsRootRef.current;
     if (!renderer || !cam || !modelsRoot) return null;
 
-    const rect = renderer.domElement.getBoundingClientRect();
+    const rect = mountRectRef.current ?? (mountRectRef.current = renderer.domElement.getBoundingClientRect());
     const ndc = new THREE.Vector2(
       ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
       -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
     );
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndc, cam);
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(ndc, cam);
+    const worldRay = raycaster.ray;
     const planes = clipPlanesRef.current;
-    const isObjectVisibleInTree = (obj: THREE.Object3D): boolean => {
-      let cur: THREE.Object3D | null = obj;
-      while (cur) {
-        if (!cur.visible) return false;
-        if (cur === modelsRoot) break;
-        cur = cur.parent;
+
+    const invMat = new THREE.Matrix4();
+    const localRay = new THREE.Ray();
+    const hitWorld = new THREE.Vector3();
+    let bestHit: THREE.Intersection | null = null;
+    let bestDist = Infinity;
+
+    const walkVisible = (obj: THREE.Object3D) => {
+      if (!obj.visible) return;
+      if (obj instanceof THREE.Mesh) {
+        const ud = obj.userData as {
+          isBatched?: boolean;
+          elementRanges?: BatchedElementRange[];
+          pickRanges?: BatchedElementRange[];
+        };
+        const pickRanges = ud.pickRanges ?? ud.elementRanges;
+        const indexAttr = obj.geometry.getIndex();
+        const posAttr = obj.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+
+        if (ud.isBatched && Array.isArray(pickRanges) && indexAttr && posAttr) {
+          if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+          const geomBox = obj.geometry.boundingBox;
+          if (!geomBox) return;
+          invMat.copy(obj.matrixWorld).invert();
+          localRay.copy(worldRay).applyMatrix4(invMat);
+          localRay.direction.normalize();
+          if (!localRay.intersectsBox(geomBox)) return;
+
+          const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+          const doubleSided = !mat || mat.side !== THREE.FrontSide;
+          const isLocalPointAccepted =
+            planes.length > 0
+              ? (lx: number, ly: number, lz: number) => {
+                  hitWorld.set(lx, ly, lz).applyMatrix4(obj.matrixWorld);
+                  return isPointInsideClipPlanes(hitWorld, planes);
+                }
+              : undefined;
+
+          const hit = raycastBatchedElementRanges(
+            localRay,
+            posAttr.array as Float32Array,
+            indexAttr.array as Uint32Array | Uint16Array,
+            pickRanges,
+            { doubleSided, isLocalPointAccepted }
+          );
+          if (hit) {
+            hitWorld
+              .set(hit.pointLocal.x, hit.pointLocal.y, hit.pointLocal.z)
+              .applyMatrix4(obj.matrixWorld);
+            const worldDist = cam.position.distanceTo(hitWorld);
+            if (worldDist < bestDist) {
+              bestDist = worldDist;
+              bestHit = {
+                distance: worldDist,
+                point: hitWorld.clone(),
+                faceIndex: hit.faceIndex,
+                object: obj,
+              };
+            }
+          }
+          return;
+        }
+
+        const hits = raycaster.intersectObject(obj, false);
+        for (const h of hits) {
+          if (h.distance < bestDist && isPointInsideClipPlanes(h.point, planes)) {
+            bestDist = h.distance;
+            bestHit = h;
+            break;
+          }
+        }
+        return;
       }
-      return true;
+
+      for (let i = 0; i < obj.children.length; i++) {
+        walkVisible(obj.children[i]);
+      }
     };
-    const hits = ray
-      .intersectObjects(modelsRoot.children, true)
-      .filter((h) => isObjectVisibleInTree(h.object) && isPointInsideClipPlanes(h.point, planes));
-    return hits.length > 0 ? hits[0] : null;
+
+    walkVisible(modelsRoot);
+    return bestHit;
   }, []);
+
+  const hideHoverPinOverlay = useCallback(() => {
+    if (hoverPinRafRef.current !== null) {
+      cancelAnimationFrame(hoverPinRafRef.current);
+      hoverPinRafRef.current = null;
+    }
+    hoverPinPendingClientRef.current = null;
+    hoverPinLastRaycastRef.current = null;
+    hoverPinHasHitRef.current = false;
+    if (hoverPinElRef.current) {
+      hoverPinElRef.current.style.opacity = "0";
+    }
+    if (hoverPinCoordsElRef.current) {
+      hoverPinCoordsElRef.current.textContent = "";
+    }
+    if (previewPinMeshRef.current && !draftPinPointRef.current && previewPinMeshRef.current.visible) {
+      previewPinMeshRef.current.visible = false;
+      requestRender();
+    }
+  }, [requestRender]);
+
+  useEffect(() => {
+    if (!isActive || isReadOnly) setPinPlacementActive(false);
+  }, [isActive, isReadOnly]);
+
+  useEffect(() => {
+    if (!placing) {
+      hideHoverPinOverlay();
+      return;
+    }
+    mountRectRef.current = mountRef.current?.getBoundingClientRect() ?? null;
+    const cancel = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPinPlacementActive(false);
+        hideHoverPinOverlay();
+      }
+    };
+    window.addEventListener("keydown", cancel);
+    return () => {
+      window.removeEventListener("keydown", cancel);
+      hideHoverPinOverlay();
+    };
+  }, [placing, hideHoverPinOverlay]);
 
   // Sub-millisecond AABB depth estimate for wheel zoom (avoids brute-force CPU triangle raycasts on large IFCs).
   const estimateSurfaceDepthAtClient = useCallback((clientX: number, clientY: number): number | null => {
@@ -1922,6 +2044,7 @@ export default function TrackAViewport({
     needsRenderRef.current = true;
 
     const resize = () => {
+      mountRectRef.current = null;
       if (!viewportActiveRef.current || !container.clientWidth || !container.clientHeight) return;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
@@ -2462,20 +2585,16 @@ export default function TrackAViewport({
     const clashSideAMat = clashSideAMatRef.current;
     const clashSideBMat = clashSideBMatRef.current;
     if (ghostMat) {
-      ghostMat.clippingPlanes = activePlanes;
-      ghostMat.needsUpdate = true;
+      syncMaterialClippingPlanes(ghostMat, activePlanes);
     }
     if (highlightMat) {
-      highlightMat.clippingPlanes = activePlanes;
-      highlightMat.needsUpdate = true;
+      syncMaterialClippingPlanes(highlightMat, activePlanes);
     }
     if (clashSideAMat) {
-      clashSideAMat.clippingPlanes = activePlanes;
-      clashSideAMat.needsUpdate = true;
+      syncMaterialClippingPlanes(clashSideAMat, activePlanes);
     }
     if (clashSideBMat) {
-      clashSideBMat.clippingPlanes = activePlanes;
-      clashSideBMat.needsUpdate = true;
+      syncMaterialClippingPlanes(clashSideBMat, activePlanes);
     }
 
     const highlightGroup = highlightGroupRef.current;
@@ -2592,8 +2711,7 @@ export default function TrackAViewport({
 
         const origMat = ud.origMaterial;
         if (origMat instanceof THREE.MeshStandardMaterial || origMat instanceof THREE.MeshLambertMaterial) {
-          origMat.clippingPlanes = activePlanes;
-          origMat.needsUpdate = true;
+          syncMaterialClippingPlanes(origMat, activePlanes);
         }
         obj.material =
           hasIsolateTarget && isolateMode === "dim" && ghostMat ? ghostMat : origMat ?? obj.material;
@@ -2647,8 +2765,7 @@ export default function TrackAViewport({
       if (!origMat) return;
 
       if (origMat instanceof THREE.MeshStandardMaterial || origMat instanceof THREE.MeshLambertMaterial) {
-        origMat.clippingPlanes = activePlanes;
-        origMat.needsUpdate = true;
+        syncMaterialClippingPlanes(origMat, activePlanes);
       }
 
       if (isPicked && highlightMat) {
@@ -3854,7 +3971,8 @@ export default function TrackAViewport({
         }
         onPinDraft(newSpatialIssue(point,captureCurrentViewportDataUrl(),{title:picked.name || "3D Pin",level,location:gridLocation,sourceType:"Manual",
           sourceReference:"manual:pin:"+makeElementKey(picked.modelId,picked.expressId),elementRefs:[{role:"Primary",model,elementId,idKind:hasRevitId?"revit":"ifcExpress",ifcGlobalId:picked.globalId}]}));
-        setPinPlacementActive(false);setHoverPin(null);setHoverPinScreen(null);
+        setPinPlacementActive(false);
+        hideHoverPinOverlay();
       }catch(err){setPinError(String(err));}
       return;
     }
@@ -3961,8 +4079,7 @@ export default function TrackAViewport({
                     aria-label={isTH ? "ปักหมุดประเด็น" : "Pin Issue"}
                     onClick={() => {
                       setPinError("");
-                      setHoverPin(null);
-                      setHoverPinScreen(null);
+                      hideHoverPinOverlay();
                       setPinPlacementActive(!placing);
                     }}
                     className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded px-2 text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
@@ -4742,45 +4859,84 @@ export default function TrackAViewport({
               e.preventDefault();
               e.stopPropagation();
               setPinPlacementActive(false);
-              setHoverPin(null);
-              setHoverPinScreen(null);
+              hideHoverPinOverlay();
             }
           }}
+          onPointerEnter={
+            placing
+              ? () => {
+                  mountRectRef.current = mountRef.current?.getBoundingClientRect() ?? null;
+                }
+              : undefined
+          }
           onPointerMove={
             placing
               ? (e) => {
-                  const h = raycastSurfaceAtClient(e.clientX, e.clientY);
-                  const rect = mountRef.current?.getBoundingClientRect();
-                  if (h && rect) {
-                    setHoverPin(fromScenePoint(h.point, originOffset));
-                    setHoverPinScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
-                    if (previewPinMeshRef.current) {
-                      previewPinMeshRef.current.position.copy(h.point);
-                      previewPinMeshRef.current.visible = true;
-                      requestRender();
-                    }
-                    selectHitObject(h);
-                  } else {
-                    setHoverPin(null);
-                    setHoverPinScreen(null);
-                    if (previewPinMeshRef.current && !draftPinPointRef.current) {
-                      previewPinMeshRef.current.visible = false;
-                      requestRender();
-                    }
-                    setPickedElement(null);
+                  const rect =
+                    mountRectRef.current ??
+                    (mountRectRef.current = mountRef.current?.getBoundingClientRect() ?? null);
+                  if (rect && hoverPinElRef.current && hoverPinHasHitRef.current) {
+                    const lx = e.clientX - rect.left;
+                    const ly = e.clientY - rect.top;
+                    hoverPinElRef.current.style.transform = `translate3d(${lx}px, ${ly}px, 0) translate(-50%, -100%)`;
                   }
+                  hoverPinPendingClientRef.current = { x: e.clientX, y: e.clientY };
+                  if (hoverPinRafRef.current !== null) return;
+                  hoverPinRafRef.current = requestAnimationFrame(() => {
+                    hoverPinRafRef.current = null;
+                    const pt = hoverPinPendingClientRef.current;
+                    if (!pt) return;
+                    const prevPt = hoverPinLastRaycastRef.current;
+                    if (
+                      prevPt &&
+                      Math.abs(pt.x - prevPt.x) < 1.5 &&
+                      Math.abs(pt.y - prevPt.y) < 1.5
+                    ) {
+                      return;
+                    }
+                    hoverPinLastRaycastRef.current = pt;
+                    const h = raycastSurfaceAtClient(pt.x, pt.y);
+                    const boxRect =
+                      mountRectRef.current ??
+                      (mountRectRef.current = mountRef.current?.getBoundingClientRect() ?? null);
+                    if (h && boxRect) {
+                      hoverPinHasHitRef.current = true;
+                      const lx = pt.x - boxRect.left;
+                      const ly = pt.y - boxRect.top;
+                      if (hoverPinElRef.current) {
+                        hoverPinElRef.current.style.transform = `translate3d(${lx}px, ${ly}px, 0) translate(-50%, -100%)`;
+                        hoverPinElRef.current.style.opacity = "1";
+                      }
+                      if (hoverPinCoordsElRef.current) {
+                        const bimPt = fromScenePoint(h.point, originOffset);
+                        hoverPinCoordsElRef.current.textContent = `${bimPt.x.toFixed(3)}, ${bimPt.y.toFixed(3)}, ${bimPt.z.toFixed(3)} m`;
+                      }
+                      if (previewPinMeshRef.current) {
+                        previewPinMeshRef.current.position.copy(h.point);
+                        previewPinMeshRef.current.visible = true;
+                        requestRender();
+                      }
+                    } else {
+                      hoverPinHasHitRef.current = false;
+                      if (hoverPinElRef.current) {
+                        hoverPinElRef.current.style.opacity = "0";
+                      }
+                      if (hoverPinCoordsElRef.current) {
+                        hoverPinCoordsElRef.current.textContent = "";
+                      }
+                      if (previewPinMeshRef.current && !draftPinPointRef.current && previewPinMeshRef.current.visible) {
+                        previewPinMeshRef.current.visible = false;
+                        requestRender();
+                      }
+                    }
+                  });
                 }
               : undefined
           }
           onPointerLeave={
             placing
               ? () => {
-                  setHoverPin(null);
-                  setHoverPinScreen(null);
-                  if (previewPinMeshRef.current && !draftPinPointRef.current) {
-                    previewPinMeshRef.current.visible = false;
-                    requestRender();
-                  }
+                  hideHoverPinOverlay();
                 }
               : undefined
           }
@@ -4825,10 +4981,11 @@ export default function TrackAViewport({
           </div>
         )}
 
-        {placing && hoverPinScreen && (
+        {placing && (
           <div
-            className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full"
-            style={{ left: `${hoverPinScreen.x}px`, top: `${hoverPinScreen.y}px` }}
+            ref={hoverPinElRef}
+            className="pointer-events-none absolute left-0 top-0 z-20 will-change-transform"
+            style={{ opacity: 0, transform: "translate3d(-9999px, -9999px, 0) translate(-50%, -100%)" }}
           >
             <div className="flex flex-col items-center">
               <div className="rounded-full border-2 border-white bg-[#0369A1] p-1 text-white shadow-md">
@@ -4838,7 +4995,7 @@ export default function TrackAViewport({
             </div>
           </div>
         )}
-        {placing && <div className="pointer-events-none absolute left-2 top-2 rounded border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-sm backdrop-blur-sm">{isTH?"คลิกผิวโมเดลเพื่อวางหมุด · Esc หรือคลิกขวาเพื่อยกเลิก":"Click a surface to place a pin · Esc or right-click to cancel"} {hoverPin && <span className="ml-1 font-mono text-[11px] tabular-nums text-sky-700">{Object.values(hoverPin).map(n=>n.toFixed(3)).join(", ")} m</span>}</div>}
+        {placing && <div className="pointer-events-none absolute left-2 top-2 rounded border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-sm backdrop-blur-sm">{isTH?"คลิกผิวโมเดลเพื่อวางหมุด · Esc หรือคลิกขวาเพื่อยกเลิก":"Click a surface to place a pin · Esc or right-click to cancel"} <span ref={hoverPinCoordsElRef} className="ml-1 font-mono text-[11px] tabular-nums text-sky-700" /></div>}
         {pinError && <p role="alert" className={`absolute bottom-1 bg-white ${hasMobileIssueBar ? "max-lg:bottom-16" : ""}`}>{pinError}</p>}
         {!placing && !activeClashHighlight && matchedIndexEntry && (
           <div className="pointer-events-none absolute left-2 top-2 z-10 max-w-[calc(100%-7.5rem)] truncate rounded-md border border-bim-line bg-white/85 px-2 py-1 text-[11px] text-bim-ink2 shadow-sm backdrop-blur-md lg:hidden">

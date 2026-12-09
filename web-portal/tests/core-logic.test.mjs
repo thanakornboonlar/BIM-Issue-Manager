@@ -9786,3 +9786,84 @@ test("IfcModelUploadModal declares all React hooks unconditionally before early 
     "No React hooks may appear after if (!isOpen) return null;"
   );
 });
+
+test("rayIntersectsAabb and raycastBatchedElementRanges accelerate batched IFC hits with clipping & sidedness", () => {
+  const positions = new Float32Array([
+    // Element A (closer, z = 2, x in [0..2], y in [0..2])
+    0, 0, 2,  2, 0, 2,  0, 2, 2,
+    // Element B (farther, z = 5, x in [0..2], y in [0..2])
+    0, 0, 5,  2, 0, 5,  0, 2, 5,
+    // Element C (off to the side, x in [10..12])
+    10, 0, 1, 12, 0, 1, 10, 2, 1,
+  ]);
+  const indices = new Uint32Array([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  const ranges = [
+    {
+      expressId: 101,
+      revitElementId: "1001",
+      ifcType: "IfcWall",
+      name: "Wall A",
+      indexStart: 0,
+      indexCount: 3,
+      center: { x: 0.67, y: 0.67, z: 2 },
+      boundsMin: { x: 0, y: 0, z: 2 },
+      boundsMax: { x: 2, y: 2, z: 2 },
+    },
+    {
+      expressId: 102,
+      revitElementId: "1002",
+      ifcType: "IfcSlab",
+      name: "Slab B",
+      indexStart: 3,
+      indexCount: 3,
+      center: { x: 0.67, y: 0.67, z: 5 },
+      boundsMin: { x: 0, y: 0, z: 5 },
+      boundsMax: { x: 2, y: 2, z: 5 },
+    },
+    {
+      expressId: 103,
+      revitElementId: "1003",
+      ifcType: "IfcColumn",
+      name: "Col C",
+      indexStart: 6,
+      indexCount: 3,
+      center: { x: 10.67, y: 0.67, z: 1 },
+      boundsMin: { x: 10, y: 0, z: 1 },
+      boundsMax: { x: 12, y: 2, z: 1 },
+    },
+  ];
+
+  // Ray from z=0 along +z at (0.5, 0.5)
+  const ray = { origin: { x: 0.5, y: 0.5, z: 0 }, direction: { x: 0, y: 0, z: 1 } };
+  assert.equal(ifcMeshBatcher.rayIntersectsAabb(ray, ranges[0].boundsMin, ranges[0].boundsMax), 2);
+  assert.equal(ifcMeshBatcher.rayIntersectsAabb(ray, ranges[2].boundsMin, ranges[2].boundsMax), null);
+
+  // Closest hit is Element A (expressId 101, faceIndex 0, z = 2)
+  const closest = ifcMeshBatcher.raycastBatchedElementRanges(ray, positions, indices, ranges);
+  assert.ok(closest);
+  assert.equal(closest.element.expressId, 101);
+  assert.equal(closest.faceIndex, 0);
+  assert.ok(Math.abs(closest.distanceLocal - 2) < 1e-6);
+
+  // Clipping predicate rejects z < 3 -> automatically hits Slab B behind it (expressId 102, faceIndex 1, z = 5)
+  const clipped = ifcMeshBatcher.raycastBatchedElementRanges(ray, positions, indices, ranges, {
+    isLocalPointAccepted: (_x, _y, z) => z >= 3,
+  });
+  assert.ok(clipped);
+  assert.equal(clipped.element.expressId, 102);
+  assert.equal(clipped.faceIndex, 1);
+  assert.ok(Math.abs(clipped.distanceLocal - 5) < 1e-6);
+
+  // Single-sided check respects winding: triangle 0 has normal +z, so ray moving +z hits back face unless doubleSided=true
+  const frontOnlyMiss = ifcMeshBatcher.raycastBatchedElementRanges(ray, positions, indices, ranges, {
+    doubleSided: false,
+  });
+  assert.equal(frontOnlyMiss, null);
+
+  // Source guards preventing regression of 3D Pin hover stutter in TrackAViewport
+  const vpSrc = fs.readFileSync(path.join(rootDir, "src/components/TrackAViewport.tsx"), "utf8");
+  assert.ok(vpSrc.includes("raycastBatchedElementRanges"), "TrackAViewport must use fast AABB-filtered batched raycasting");
+  assert.ok(vpSrc.includes("syncMaterialClippingPlanes"), "TrackAViewport must guard material.needsUpdate behind plane count changes");
+  assert.equal(vpSrc.includes("setHoverPinScreen("), false, "Hover pin cursor must move via GPU transform ref without React state updates");
+  assert.equal(vpSrc.includes("setHoverPin("), false, "Hover pin readout must update via DOM ref without React re-renders");
+});
