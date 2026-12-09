@@ -30,11 +30,12 @@ import {
   AVATAR_TONE_HEX,
   DEFAULT_USER_NOTIF_PREFS,
   getInitials,
-  USER_JOB_ROLE_OPTIONS,
   type AuthUserSession,
   type AvatarToneId,
   type UserNotificationPrefs,
 } from "@/lib/auth-rbac";
+import { STANDARD_ROLE_PRESETS } from "@/lib/role-presets";
+import { PresetComboBox } from "./ui/PresetComboBox";
 import type { DesktopDeviceSummary } from "@/lib/desktop-auth-store";
 import { isIssueOverdue } from "@/lib/issue-permissions";
 import { createBrowserSupabase } from "@/lib/supabase";
@@ -428,9 +429,6 @@ export function UserProfileModal({
 
   const avatarColor = AVATAR_TONE_HEX[avatarTone] ?? AVATAR_TONE_HEX.brand;
   const initials = getInitials(displayName || authUser.displayName || authUser.email);
-  const hasCustomJobRole =
-    Boolean(jobRole.trim()) &&
-    !(USER_JOB_ROLE_OPTIONS as readonly string[]).includes(jobRole.trim());
 
   return (
     <div
@@ -645,22 +643,21 @@ export function UserProfileModal({
                   >
                     {isTH ? "ตำแหน่ง / สายงาน (Discipline / Role)" : "Discipline / Job Role"}
                   </label>
-                  <select
+                  <PresetComboBox
                     id="profile-job-role"
                     value={jobRole}
-                    onChange={(e) => setJobRole(e.target.value)}
-                    className="h-9 w-full cursor-pointer rounded-lg border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none focus:ring-2 focus:ring-bim-brand/20"
-                  >
-                    <option value="">{isTH ? "— ยังไม่ระบุ —" : "— Not specified —"}</option>
-                    {hasCustomJobRole && (
-                      <option value={jobRole.trim()}>{jobRole.trim()}</option>
-                    )}
-                    {USER_JOB_ROLE_OPTIONS.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setJobRole}
+                    options={STANDARD_ROLE_PRESETS.map((p) => p.role)}
+                    lang={lang}
+                    placeholder={isTH ? "เลือกตำแหน่ง หรือพิมพ์ตำแหน่งใหม่..." : "Select preset or type custom role..."}
+                    ariaLabel={isTH ? "ตำแหน่ง / สายงาน" : "Discipline / Job Role"}
+                    tooltipTitle={isTH ? "ตำแหน่ง / สายงาน" : "Discipline / Job Role"}
+                    tooltipDescription={
+                      isTH
+                        ? "เลือกจากตำแหน่งมาตรฐาน BIM หรือพิมพ์ตำแหน่งของคุณเองได้ทันที"
+                        : "Pick from standard BIM coordination roles or type any custom title."
+                    }
+                  />
                 </div>
 
                 <div>

@@ -2,8 +2,19 @@
 
 import { buildBuildingTabUrl, buildProjectUrl } from "@/lib/portal-routes";
 
-import React, { useEffect, useId, useMemo, useState } from "react";
-import type { CloudTeamDirectory } from "@/lib/cloud-team-directory";
+import React, { useEffect, useMemo, useState } from "react";
+import type { CloudRolePreset, CloudTeamDirectory } from "@/lib/cloud-team-directory";
+import {
+  appendCustomRolePreset,
+  collectDepartmentOptions,
+  collectDisciplineCodeOptions,
+  collectRoleOptions,
+  findRolePreset,
+  inferCodeForDepartment,
+  inferDisciplineCodeFromRole,
+  mergeRolePresets,
+} from "@/lib/role-presets";
+import { PresetComboBox } from "./ui/PresetComboBox";
 import {
   Ban,
   Check,
@@ -35,7 +46,6 @@ import {
   inferEmailProviderHint,
   normalizeEmail,
   resolveMemberPresenceState,
-  USER_JOB_ROLE_OPTIONS,
   type AuthUserSession,
   type AvatarToneId,
   type GuestShareLinkRecord,
@@ -57,6 +67,12 @@ export interface MemberProfileUpdateInput {
   avatarTone: AvatarToneId;
   defaultLang: "th" | "en";
   notifPrefs: UserNotificationPrefs;
+  projectDirectory?: {
+    directoryRole: string;
+    department: string;
+    disciplineCode: string;
+    saveAsPreset?: boolean;
+  };
 }
 
 export interface MemberProfileUpdateResult {
@@ -104,7 +120,7 @@ interface ProjectMembersModalProps {
   shareLinks: GuestShareLinkRecord[];
   cloudDirectory?: CloudTeamDirectory;
   onUpdateDirectoryMember?: (projectId: string, member: {
-    email: string; directoryRole: string; department: string; disciplineCode: string;
+    email: string; directoryRole: string; department: string; disciplineCode: string; rolePresets?: CloudRolePreset[];
   }) => Promise<boolean>;
   onInviteMember: (input: {
     projectId: string;
@@ -193,7 +209,31 @@ export function ProjectMembersModal({
   const [editDirRole, setEditDirRole] = useState("");
   const [editDepartment, setEditDepartment] = useState("");
   const [editDisciplineCode, setEditDisciplineCode] = useState("");
-  const roleListId = useId();
+  const [saveAsProjectPreset, setSaveAsProjectPreset] = useState(true);
+  const mergedRolePresets = useMemo(
+    () => mergeRolePresets(cloudDirectory?.rolePresets),
+    [cloudDirectory?.rolePresets]
+  );
+  const roleComboOptions = useMemo(
+    () => collectRoleOptions(cloudDirectory?.members, cloudDirectory?.rolePresets),
+    [cloudDirectory?.members, cloudDirectory?.rolePresets]
+  );
+  const departmentComboOptions = useMemo(
+    () => collectDepartmentOptions(
+      cloudDirectory?.members,
+      cloudDirectory?.rolePresets,
+      cloudDirectory?.knownDepartments
+    ),
+    [cloudDirectory?.members, cloudDirectory?.rolePresets, cloudDirectory?.knownDepartments]
+  );
+  const codeComboOptions = useMemo(
+    () => collectDisciplineCodeOptions(cloudDirectory?.members, cloudDirectory?.rolePresets),
+    [cloudDirectory?.members, cloudDirectory?.rolePresets]
+  );
+  const isCustomProjectRole = useMemo(
+    () => Boolean(editDirRole.trim() && !findRolePreset(editDirRole, mergedRolePresets)),
+    [editDirRole, mergedRolePresets]
+  );
   const directoryByEmail = useMemo(() => new Map(cloudDirectory?.members.map(
     (member) => [member.email, member]
   )), [cloudDirectory]);
@@ -288,6 +328,7 @@ export function ProjectMembersModal({
     setEditDirRole(cloudDirEntry?.directoryRole ?? member.directoryRole ?? "");
     setEditDepartment(cloudDirEntry?.department ?? member.department ?? "");
     setEditDisciplineCode(cloudDirEntry?.disciplineCode ?? member.disciplineCode ?? "");
+    setSaveAsProjectPreset(true);
     setDrawerError("");
 
     if (!access.allowed || !supabaseReady || !authAccessToken) return;
@@ -377,6 +418,10 @@ export function ProjectMembersModal({
     setDrawerError("");
     try {
       let savedName = editDisplayName.trim() || editingMember.displayName;
+      const nextRole = editDirRole.trim();
+      const nextDept = editDepartment.trim();
+      const nextCode = editDisciplineCode.trim().toUpperCase();
+      const saveNewPreset = Boolean(canEditDir && isCustomProjectRole && saveAsProjectPreset && nextRole);
 
       if (access.allowed) {
         const cleanName = editDisplayName.trim();
@@ -385,11 +430,21 @@ export function ProjectMembersModal({
           email: editingMember.email,
           userId: editUserId ?? editingMember.userId ?? null,
           displayName: cleanName.slice(0, 80),
-          jobRole: editJobRole.trim().slice(0, 80),
+          jobRole: (canEditDir ? nextRole : editJobRole.trim()).slice(0, 80),
           company: editCompany.trim().slice(0, 120),
           avatarTone: editAvatarTone,
           defaultLang: editDefaultLang,
           notifPrefs: { ...editNotifPrefs },
+          ...(canEditDir
+            ? {
+              projectDirectory: {
+                directoryRole: nextRole,
+                department: nextDept,
+                disciplineCode: nextCode,
+                saveAsPreset: saveNewPreset,
+              },
+            }
+            : {}),
         };
 
         const result = onUpdateMemberProfile
@@ -404,18 +459,13 @@ export function ProjectMembersModal({
           return;
         }
         savedName = result.profile?.displayName || input.displayName;
-      }
-
-      if (canEditDir && onUpdateDirectoryMember) {
+      } else if (canEditDir && onUpdateDirectoryMember) {
         const prevEntry = directoryByEmail.get(normalizeEmail(editingMember.email));
-        const nextRole = editDirRole.trim();
-        const nextDept = editDepartment.trim();
-        const nextCode = editDisciplineCode.trim().toUpperCase();
         const dirChanged =
-          !access.allowed ||
           (prevEntry?.directoryRole ?? "") !== nextRole ||
           (prevEntry?.department ?? "") !== nextDept ||
-          (prevEntry?.disciplineCode ?? "") !== nextCode;
+          (prevEntry?.disciplineCode ?? "") !== nextCode ||
+          saveNewPreset;
 
         if (dirChanged) {
           const dirOk = await onUpdateDirectoryMember(project.id, {
@@ -423,11 +473,20 @@ export function ProjectMembersModal({
             directoryRole: nextRole,
             department: nextDept,
             disciplineCode: nextCode,
+            ...(saveNewPreset
+              ? {
+                rolePresets: appendCustomRolePreset(cloudDirectory?.rolePresets, {
+                  role: nextRole,
+                  department: nextDept,
+                  code: nextCode,
+                }),
+              }
+              : {}),
           });
           if (!dirOk) {
             setDrawerError(
               isTH
-                ? "บันทึกโปรไฟล์แล้ว แต่บันทึกข้อมูลทีมในโปรเจกต์ไม่สำเร็จ กรุณาลองอีกครั้ง"
+                ? "บันทึกข้อมูลทีมในโปรเจกต์ไม่สำเร็จ กรุณาลองอีกครั้ง"
                 : "Could not save project team directory. Try again."
             );
             return;
@@ -699,9 +758,6 @@ export function ProjectMembersModal({
 
   const isDrawerInvited = editStatus === "Invited";
   const drawerAvatarColor = AVATAR_TONE_HEX[editAvatarTone] ?? AVATAR_TONE_HEX.brand;
-  const hasCustomJobRole =
-    Boolean(editJobRole.trim()) &&
-    !(USER_JOB_ROLE_OPTIONS as readonly string[]).includes(editJobRole.trim());
 
   return (
     <div
@@ -2007,29 +2063,30 @@ export function ProjectMembersModal({
                     />
                   </div>
 
-                  <div>
-                    <label className="mb-1 block text-[10.5px] font-bold text-bim-ink2">
-                      {isTH ? "ตำแหน่ง / สายงาน (Discipline)" : "Discipline / Job Role"}
-                    </label>
-                    <select
-                      value={editJobRole}
-                      onChange={(e) => setEditJobRole(e.target.value)}
-                      disabled={savingMemberProfile}
-                      className="h-9 w-full cursor-pointer rounded-lg border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
-                    >
-                      <option value="">{isTH ? "— ไม่ระบุ —" : "— Unspecified —"}</option>
-                      {hasCustomJobRole && (
-                        <option value={editJobRole.trim()}>{editJobRole.trim()}</option>
-                      )}
-                      {USER_JOB_ROLE_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {!canEditDirSection && (
+                    <div>
+                      <label className="mb-1 block text-[10.5px] font-bold text-bim-ink2">
+                        {isTH ? "ตำแหน่ง / สายงาน (Discipline)" : "Discipline / Job Role"}
+                      </label>
+                      <PresetComboBox
+                        value={editJobRole}
+                        onChange={setEditJobRole}
+                        options={roleComboOptions}
+                        lang={lang}
+                        disabled={savingMemberProfile}
+                        placeholder={isTH ? "เลือกหรือพิมพ์ตำแหน่ง..." : "Select or type role..."}
+                        ariaLabel={isTH ? "ตำแหน่ง / สายงาน" : "Discipline / Job Role"}
+                        tooltipTitle={isTH ? "ตำแหน่ง / สายงาน" : "Discipline / Job Role"}
+                        tooltipDescription={
+                          isTH
+                            ? "เลือกจากตำแหน่งมาตรฐานหรือพิมพ์ตำแหน่งกำหนดเองได้ทันที"
+                            : "Choose from standard roles or type a custom role."
+                        }
+                      />
+                    </div>
+                  )}
 
-                  <div>
+                  <div className={canEditDirSection ? "sm:col-span-2" : undefined}>
                     <label className="mb-1 block text-[10.5px] font-bold text-bim-ink2">
                       {isTH ? "บริษัท / องค์กร" : "Company / Organization"}
                     </label>
@@ -2150,39 +2207,101 @@ export function ProjectMembersModal({
                         : "Defines position, department, and discipline code synced across Web, Navisworks, and Revit for this project."}
                     </p>
                     <fieldset disabled={savingMemberProfile} className="grid grid-cols-1 gap-2.5 text-xs font-semibold text-bim-ink sm:grid-cols-2">
-                      <label className="grid gap-1 sm:col-span-2">
-                        <span className="text-[10.5px] font-bold text-bim-ink2">{isTH ? "ตำแหน่งงานในโปรเจกต์" : "Project Position / Role"}</span>
-                        <input
-                          list={roleListId}
-                          maxLength={180}
+                      <div className="grid gap-1 sm:col-span-2">
+                        <span className="text-[10.5px] font-bold text-bim-ink2">
+                          {isTH ? "ตำแหน่งงานในโปรเจกต์" : "Project Position / Role"}
+                        </span>
+                        <PresetComboBox
                           value={editDirRole}
-                          className="h-9 rounded-lg border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
-                          onChange={(event) => setEditDirRole(event.target.value)}
+                          onChange={(nextRole) => {
+                            setEditDirRole(nextRole);
+                            const matched = findRolePreset(nextRole, mergedRolePresets);
+                            if (matched) {
+                              if (matched.department) setEditDepartment(matched.department);
+                              if (matched.code) setEditDisciplineCode(matched.code);
+                            } else if (!editDisciplineCode.trim()) {
+                              const inferred = inferDisciplineCodeFromRole(nextRole, editDepartment);
+                              if (inferred) setEditDisciplineCode(inferred);
+                            }
+                          }}
+                          options={roleComboOptions}
+                          lang={lang}
+                          disabled={savingMemberProfile}
+                          placeholder={isTH ? "เลือกตำแหน่ง หรือพิมพ์ใหม่ เช่น Process Engineer" : "Pick role or type custom..."}
+                          ariaLabel={isTH ? "ตำแหน่งงานในโปรเจกต์" : "Project Position / Role"}
+                          tooltipTitle={isTH ? "ตำแหน่งงานในโปรเจกต์" : "Project Position / Role"}
+                          tooltipDescription={
+                            isTH
+                              ? "เลือกจาก 25+ ตำแหน่งมาตรฐานและตำแหน่งของโปรเจกต์ เพื่อเติมแผนก/รหัสสาขาอัตโนมัติ หรือพิมพ์ตำแหน่งใหม่ได้ทันที"
+                              : "Pick from standard/project presets to auto-fill Department & Code, or type a new custom role."
+                          }
+                          tooltipHint={isTH ? "กด ▾ เพื่อดูทั้งหมด หรือพิมพ์เพื่อค้นหา" : "Click ▾ to browse or type to filter."}
                         />
-                      </label>
-                      <datalist id={roleListId}>
-                        {[...new Set((cloudDirectory?.rolePresets ?? []).map((preset) => preset.role))]
-                          .map((role) => <option key={role} value={role} />)}
-                      </datalist>
-                      <label className="grid gap-1">
+                        {isCustomProjectRole && (
+                          <label className="mt-1 flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-sky-200 bg-white px-2.5 py-2 text-[11px] font-semibold text-bim-ink">
+                            <span>
+                              {isTH
+                                ? `บันทึก "${editDirRole.trim()}" เป็นตำแหน่งมาตรฐานของโปรเจกต์ ${project.projectCode}`
+                                : `Save "${editDirRole.trim()}" to Project ${project.projectCode} presets`}
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={saveAsProjectPreset}
+                              onChange={(e) => setSaveAsProjectPreset(e.target.checked)}
+                              className="h-4 w-4 shrink-0 cursor-pointer accent-bim-brand"
+                            />
+                          </label>
+                        )}
+                      </div>
+
+                      <div className="grid gap-1">
                         <span className="text-[10.5px] font-bold text-bim-ink2">{isTH ? "แผนก / สังกัด" : "Department"}</span>
-                        <input
-                          maxLength={180}
+                        <PresetComboBox
                           value={editDepartment}
-                          className="h-9 rounded-lg border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
-                          onChange={(event) => setEditDepartment(event.target.value)}
+                          onChange={(nextDept) => {
+                            setEditDepartment(nextDept);
+                            if (!editDisciplineCode.trim()) {
+                              const inferred = inferCodeForDepartment(
+                                nextDept,
+                                cloudDirectory?.members,
+                                mergedRolePresets
+                              );
+                              if (inferred) setEditDisciplineCode(inferred);
+                            }
+                          }}
+                          options={departmentComboOptions}
+                          lang={lang}
+                          disabled={savingMemberProfile}
+                          placeholder={isTH ? "เลือกจากฐานข้อมูล หรือพิมพ์เพิ่ม..." : "Pick from DB or type new..."}
+                          ariaLabel={isTH ? "แผนก / สังกัด" : "Department"}
+                          tooltipTitle={isTH ? "แผนก / สังกัด" : "Department"}
+                          tooltipDescription={
+                            isTH
+                              ? "ดึงรายชื่อแผนกจากฐานข้อมูลโปรเจกต์ที่คุณเข้าถึงได้และค่ามาตรฐาน BIM หรือพิมพ์เพิ่มแผนกใหม่ได้ทันที"
+                              : "Lists departments saved in accessible project databases and BIM defaults, or type a new department."
+                          }
+                          tooltipHint={isTH ? "พิมพ์แผนกใหม่แล้วกดบันทึก ระบบจะจำเข้า Dropdown ให้อัตโนมัติ" : "Saving a new department makes it selectable for other members."}
                         />
-                      </label>
-                      <label className="grid gap-1">
+                      </div>
+
+                      <div className="grid gap-1">
                         <span className="text-[10.5px] font-bold text-bim-ink2">{isTH ? "รหัสสาขางาน (Code)" : "Discipline Code"}</span>
-                        <input
-                          maxLength={32}
-                          placeholder="BIM / MEP / ST / AR"
+                        <PresetComboBox
                           value={editDisciplineCode}
-                          className="h-9 rounded-lg border border-bim-lineStrong bg-bim-surface px-2.5 font-mono text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
-                          onChange={(event) => setEditDisciplineCode(event.target.value.toUpperCase())}
+                          onChange={(nextCode) => setEditDisciplineCode(nextCode.toUpperCase())}
+                          options={codeComboOptions}
+                          lang={lang}
+                          disabled={savingMemberProfile}
+                          placeholder="BIM / ME / EE / SN / PROC"
+                          ariaLabel={isTH ? "รหัสสาขางาน (Code)" : "Discipline Code"}
+                          tooltipTitle={isTH ? "รหัสสาขางาน (Discipline Code)" : "Discipline Code"}
+                          tooltipDescription={
+                            isTH
+                              ? "ใช้สร้างแท็กผู้ติดตาม [ME], [EE], [SN] และการกรองสายงานข้าม Web, Navisworks และ Revit"
+                              : "Used for discipline watcher tags ([ME], [EE], [SN]) and cross-app KPI grouping."
+                          }
                         />
-                      </label>
+                      </div>
                     </fieldset>
                   </div>
                 )}

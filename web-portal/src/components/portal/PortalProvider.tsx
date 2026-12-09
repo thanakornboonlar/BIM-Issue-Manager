@@ -4,7 +4,7 @@ import { mergeSourceHistory } from "@/lib/issue-snapshot-merge";
 import { subscribeBuildingSnapshotRealtime } from "@/lib/cloud-realtime-sync";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CloudTeamDirectory } from "@/lib/cloud-team-directory";
+import type { CloudRolePreset, CloudTeamDirectory } from "@/lib/cloud-team-directory";
 import { DEFAULT_ORIGIN_OFFSET } from "@/lib/coord-3d";
 import type { ParsedBimsyncPackage } from "@/lib/bimsync-parser";
 import {
@@ -762,14 +762,26 @@ function usePortalState(supabaseReady: boolean) {
   }, [supabaseReady, isReadOnly, authAccessToken, activeProjectId, modalDirectoryId, projectMembers]);
 
   const updateDirectoryMember = async (projectId: string, metadata: {
-    email: string; directoryRole: string; department: string; disciplineCode: string;
+    email: string; directoryRole: string; department: string; disciplineCode: string; rolePresets?: CloudRolePreset[];
   }): Promise<boolean> => {
     if (!authAccessToken || isReadOnly) return false;
     try {
+      const bodyPayload: Record<string, unknown> = {
+        projectId,
+        members: [{
+          email: metadata.email,
+          directoryRole: metadata.directoryRole,
+          department: metadata.department,
+          disciplineCode: metadata.disciplineCode,
+        }],
+      };
+      if (metadata.rolePresets) {
+        bodyPayload.rolePresets = metadata.rolePresets;
+      }
       const response = await fetch("/api/cloud-sync/team-directory", {
         method: "PUT",
         headers: { Authorization: `Bearer ${authAccessToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId, members: [metadata] }),
+        body: JSON.stringify(bodyPayload),
       });
       if (!response.ok || authAccessTokenRef.current !== authAccessToken) return false;
       const directory = await response.json() as CloudTeamDirectory;
@@ -2632,6 +2644,7 @@ function usePortalState(supabaseReady: boolean) {
     };
     let resolvedStatus: "Active" | "Invited" | undefined;
     let resolvedUserId = input.userId ?? null;
+    let returnedDirectory: CloudTeamDirectory | null = null;
 
     const tok = authAccessTokenRef.current;
     if (supabaseReady && tok) {
@@ -2652,6 +2665,7 @@ function usePortalState(supabaseReady: boolean) {
           avatarTone: input.avatarTone,
           defaultLang: input.defaultLang,
           notifPrefs: input.notifPrefs,
+          ...(input.projectDirectory ? { projectDirectory: input.projectDirectory } : {}),
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -2660,6 +2674,7 @@ function usePortalState(supabaseReady: boolean) {
         status?: "Active" | "Invited";
         targetUserId?: string | null;
         profile?: typeof savedProfile;
+        directory?: CloudTeamDirectory;
       };
       if (!res.ok || !data.ok) {
         return {
@@ -2672,6 +2687,19 @@ function usePortalState(supabaseReady: boolean) {
       if (data.profile) savedProfile = data.profile;
       if (data.status) resolvedStatus = data.status;
       if (data.targetUserId !== undefined) resolvedUserId = data.targetUserId;
+      if (data.directory) returnedDirectory = data.directory;
+    }
+
+    if (returnedDirectory && tok) {
+      directorySaveRevision.current++;
+      const nextDirectory = returnedDirectory;
+      setCloudDirectories((previous) => ({
+        token: tok,
+        projects: {
+          ...(previous?.token === tok ? previous.projects : {}),
+          [input.projectId]: nextDirectory,
+        },
+      }));
     }
 
     setProjectMembers((prev) =>
@@ -2681,11 +2709,19 @@ function usePortalState(supabaseReady: boolean) {
           : {
             ...m,
             displayName: savedProfile.displayName,
-            directoryRole: savedProfile.jobRole || undefined,
             company: savedProfile.company || undefined,
             avatarTone: savedProfile.avatarTone,
             defaultLang: savedProfile.defaultLang,
             notifPrefs: savedProfile.notifPrefs,
+            ...(m.projectId === input.projectId && input.projectDirectory
+              ? {
+                directoryRole: input.projectDirectory.directoryRole || undefined,
+                department: input.projectDirectory.department || undefined,
+                disciplineCode: input.projectDirectory.disciplineCode || undefined,
+              }
+              : m.projectId === input.projectId && savedProfile.jobRole
+                ? { directoryRole: savedProfile.jobRole }
+                : {}),
             ...(resolvedStatus ? { status: resolvedStatus } : {}),
             ...(resolvedUserId ? { userId: resolvedUserId } : {}),
           }

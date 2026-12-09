@@ -19,6 +19,7 @@ export interface CloudTeamDirectory {
   hasCustomRolePresets: boolean;
   schemaReady: boolean;
   canEdit: boolean;
+  knownDepartments?: string[];
 }
 
 type MemberPatch = Pick<CloudDirectoryMember, "email"> & Partial<Pick<CloudDirectoryMember, "displayName" | "directoryRole" | "department" | "disciplineCode">>;
@@ -107,6 +108,65 @@ export async function loadCloudTeamDirectory(svc: SupabaseClient, projectId: str
   const presets = rolePresets(projectRow.role_presets_json);
   return { members: roster, rolePresets: presets, hasCustomRolePresets: presets.length > 0,
     autoAssignRules: normalizeClashAutoAssignRules(projectRow.clash_auto_assign_rules_json), schemaReady, canEdit: schemaReady && canEdit };
+}
+
+export async function loadKnownDepartmentsForUser(
+  svc: SupabaseClient,
+  email: string,
+  isSuperAdmin: boolean
+): Promise<string[]> {
+  try {
+    let rawRows: Array<Record<string, unknown>> = [];
+    if (isSuperAdmin) {
+      const res = await svc
+        .from("project_members")
+        .select("department")
+        .neq("department", "")
+        .limit(500);
+      if (res.error || !Array.isArray(res.data)) return [];
+      rawRows = res.data as unknown as Array<Record<string, unknown>>;
+    } else {
+      const cleanEmail = normalizeEmail(email);
+      if (!cleanEmail) return [];
+      const membershipsRes = await svc
+        .from("project_members")
+        .select("project_id")
+        .ilike("email", cleanEmail)
+        .eq("is_suspended", false)
+        .limit(200);
+      if (membershipsRes.error || !Array.isArray(membershipsRes.data)) return [];
+      const projectIds = Array.from(
+        new Set(
+          membershipsRes.data
+            .map((r) => String((r as Record<string, unknown>).project_id ?? "").trim())
+            .filter(Boolean)
+        )
+      );
+      if (projectIds.length === 0) return [];
+      const res = await svc
+        .from("project_members")
+        .select("department")
+        .in("project_id", projectIds)
+        .neq("department", "")
+        .limit(500);
+      if (res.error || !Array.isArray(res.data)) return [];
+      rawRows = res.data as unknown as Array<Record<string, unknown>>;
+    }
+
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const row of rawRows) {
+      const dept = String(row.department ?? "").trim();
+      if (!dept) continue;
+      const key = dept.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(dept);
+    }
+    return out.sort((a, b) => a.localeCompare(b));
+  } catch {
+    return [];
+  }
 }
 
 export async function updateCloudTeamDirectory(svc: SupabaseClient, projectId: string, patch: DirectoryPatch): Promise<"saved" | "missing" | "migration_required"> {

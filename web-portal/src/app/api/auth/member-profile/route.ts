@@ -11,6 +11,13 @@ import {
 } from "@/lib/auth-rbac";
 import { authenticateWebRequest } from "@/lib/server-auth";
 import { createServiceSupabase } from "@/lib/supabase";
+import {
+  loadCloudTeamDirectory,
+  loadKnownDepartmentsForUser,
+  updateCloudTeamDirectory,
+  type CloudTeamDirectory,
+} from "@/lib/cloud-team-directory";
+import { appendCustomRolePreset } from "@/lib/role-presets";
 
 export const dynamic = "force-dynamic";
 
@@ -536,6 +543,80 @@ export async function PATCH(req: NextRequest) {
     // non-fatal member display_name sync
   }
 
+  let updatedDirectory: CloudTeamDirectory | null = null;
+  if (
+    projectId &&
+    body.projectDirectory &&
+    typeof body.projectDirectory === "object" &&
+    !Array.isArray(body.projectDirectory)
+  ) {
+    const dir = body.projectDirectory as Record<string, unknown>;
+    const directoryRole =
+      typeof dir.directoryRole === "string" ? dir.directoryRole.trim().slice(0, 180) : undefined;
+    const department =
+      typeof dir.department === "string" ? dir.department.trim().slice(0, 180) : undefined;
+    const disciplineCode =
+      typeof dir.disciplineCode === "string"
+        ? dir.disciplineCode.trim().toUpperCase().slice(0, 32)
+        : undefined;
+    const saveAsPreset = dir.saveAsPreset === true;
+
+    if (
+      directoryRole !== undefined ||
+      department !== undefined ||
+      disciplineCode !== undefined
+    ) {
+      try {
+        const curDir = await loadCloudTeamDirectory(supabase, projectId, true);
+        if (curDir?.schemaReady) {
+          const nextPresets =
+            saveAsPreset && directoryRole
+              ? appendCustomRolePreset(curDir.rolePresets, {
+                  role: directoryRole,
+                  department: department ?? "",
+                  code: disciplineCode ?? "",
+                })
+              : undefined;
+          const saveRes = await updateCloudTeamDirectory(supabase, projectId, {
+            members: [
+              {
+                email,
+                displayName: profile.displayName,
+                directoryRole,
+                department,
+                disciplineCode,
+              },
+            ],
+            rolePresets: nextPresets,
+          });
+          if (saveRes === "saved") {
+            updatedDirectory = await loadCloudTeamDirectory(supabase, projectId, true);
+            if (updatedDirectory) {
+              const knownDepartments = await loadKnownDepartmentsForUser(
+                supabase,
+                auth.user.email,
+                isActorSuperAdmin
+              );
+              if (knownDepartments.length > 0) {
+                updatedDirectory.knownDepartments = knownDepartments;
+              }
+            }
+          }
+        }
+      } catch (err) {
+        return NextResponse.json(
+          {
+            error:
+              err instanceof Error
+                ? err.message
+                : "Failed to save project team directory.",
+          },
+          { status: 502, headers: NO_STORE_HEADERS }
+        );
+      }
+    }
+  }
+
   return NextResponse.json(
     {
       ok: true,
@@ -544,6 +625,7 @@ export async function PATCH(req: NextRequest) {
       targetUserId,
       email,
       profile,
+      ...(updatedDirectory ? { directory: updatedDirectory } : {}),
     },
     { headers: NO_STORE_HEADERS }
   );

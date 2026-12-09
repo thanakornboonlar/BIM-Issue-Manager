@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { authenticateDesktopSyncRequest } from "@/lib/desktop-auth-store";
 import { authenticateWebRequest } from "@/lib/server-auth";
 import { createServiceSupabase } from "@/lib/supabase";
-import { loadCloudTeamDirectory, parseCloudDirectoryPatch, updateCloudTeamDirectory } from "@/lib/cloud-team-directory";
+import {
+  loadCloudTeamDirectory,
+  loadKnownDepartmentsForUser,
+  parseCloudDirectoryPatch,
+  updateCloudTeamDirectory,
+} from "@/lib/cloud-team-directory";
 
 export const dynamic = "force-dynamic";
 const fail = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
@@ -30,8 +35,14 @@ async function handle(req: NextRequest, write: boolean) {
       if (result === "missing") return fail("Project not found.", 404);
     }
     const directory = await loadCloudTeamDirectory(svc, projectId, canEdit);
-    return directory ? NextResponse.json({ ok: true, ...directory }, { headers: { "Cache-Control": "private, no-store" } })
-      : fail("Project not found.", 404);
+    if (!directory) return fail("Project not found.", 404);
+    if (!desktop && directory.schemaReady && "email" in auth.user && auth.user.email) {
+      const knownDepartments = await loadKnownDepartmentsForUser(svc, auth.user.email, Boolean(auth.user.isSuperAdmin));
+      if (knownDepartments.length > 0) {
+        directory.knownDepartments = knownDepartments;
+      }
+    }
+    return NextResponse.json({ ok: true, ...directory }, { headers: { "Cache-Control": "private, no-store" } });
   } catch {
     return fail("Could not access the cloud team directory.", 503);
   }

@@ -5853,6 +5853,62 @@ test("Cloud team directory accepts Web and Desktop members for GET, gates PUT on
   assert.equal(writes.length, 2);
 });
 
+const rolePresetsHelper = loadTsModule("src/lib/role-presets.ts");
+
+test("role-presets merges standard + project presets, collects DB departments/codes, and appends custom presets", () => {
+  const projectPresets = [
+    { group: "2. Custom", role: "Process Engineer", department: "ฝ่ายวิศวกรรมกระบวนการ (PROC)", code: "proc", isCore: false },
+    { group: "1. Core", role: "Mechanical Engineer", department: "Custom ME Dept (ME)", code: "ME", isCore: true },
+  ];
+  const merged = rolePresetsHelper.mergeRolePresets(projectPresets);
+  assert.equal(merged[0].role, "Process Engineer");
+  assert.equal(merged[0].code, "PROC");
+  assert.equal(rolePresetsHelper.findRolePreset("Mechanical Engineer", merged)?.department, "Custom ME Dept (ME)");
+  assert.equal(rolePresetsHelper.findRolePreset("BIM Modelor", merged)?.role, "BIM Modeler");
+  assert.equal(rolePresetsHelper.findRolePreset("Site Engineer", merged)?.code, "SITE");
+  assert.equal(rolePresetsHelper.findRolePreset("Plumbing / Sanitary Engineer", merged)?.code, "SN");
+
+  const dbMembers = [
+    { directoryRole: "Refrigeration Lead", department: "ฝ่ายทำความเย็น (REF)", disciplineCode: "ref" },
+    { directoryRole: "Process Engineer", department: "ฝ่ายวิศวกรรมกระบวนการ (PROC)", disciplineCode: "PROC" },
+  ];
+  const depts = rolePresetsHelper.collectDepartmentOptions(dbMembers, projectPresets, [
+    "ฝ่ายทำความเย็น (REF)",
+    "Cross-Project Safety (HSE)",
+  ]);
+  assert.equal(depts[0], "ฝ่ายทำความเย็น (REF)");
+  assert.equal(depts[1], "ฝ่ายวิศวกรรมกระบวนการ (PROC)");
+  assert.equal(depts[2], "Custom ME Dept (ME)");
+  assert.equal(depts[3], "Cross-Project Safety (HSE)");
+  assert.equal(depts.filter((d) => d.toLowerCase() === "ฝ่ายทำความเย็น (ref)").length, 1);
+
+  const codes = rolePresetsHelper.collectDisciplineCodeOptions(dbMembers, projectPresets);
+  assert.equal(codes[0], "REF");
+  assert.equal(codes[1], "PROC");
+  assert.ok(codes.includes("SN"));
+  assert.ok(codes.includes("EE"));
+  assert.ok(codes.includes("ME"));
+
+  assert.equal(rolePresetsHelper.inferCodeForDepartment("ฝ่ายทำความเย็น (REF)", dbMembers, merged), "REF");
+  assert.equal(rolePresetsHelper.inferCodeForDepartment("ฝ่ายควบคุมคุณภาพ (QAQC)", [], merged), "QAQC");
+  assert.equal(rolePresetsHelper.inferDisciplineCodeFromRole("Utility Engineer", "Utility (UTIL)"), "UTIL");
+
+  const appended = rolePresetsHelper.appendCustomRolePreset(projectPresets, {
+    role: "HSE Officer",
+    department: "ฝ่ายความปลอดภัย (HSE)",
+    code: "hse",
+  });
+  assert.equal(appended[0].role, "HSE Officer");
+  assert.equal(appended[0].code, "HSE");
+  const updatedExisting = rolePresetsHelper.appendCustomRolePreset(appended, {
+    role: "hse officer",
+    department: "Safety Department (HSE)",
+    code: "HSE",
+  });
+  assert.equal(updatedExisting.filter((p) => p.role.toLowerCase() === "hse officer").length, 1);
+  assert.equal(updatedExisting.find((p) => p.role.toLowerCase() === "hse officer")?.department, "Safety Department (HSE)");
+});
+
 test("ITG T5C real test matrix preserves units, selection sets, flags and CT23 repair", () => {
   const p = clashXml.parseClashXml(clashMatrix);
   assert.equal(p.mode, "test_definitions");
