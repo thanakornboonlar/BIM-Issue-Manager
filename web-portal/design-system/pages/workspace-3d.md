@@ -19,6 +19,10 @@
   - Right: `Iso`, `Top`, `Front`, `Origin`, `Index`.
 - **3D Clash Highlight & Section HUD:**
   - Side A Primary Red (`#DC2626`) vs. Side B Secondary Green (`#16A34A`); floating ViewCube / Section / Measure readout pills use `bg-white/85 backdrop-blur-md border border-slate-200 shadow-sm`.
+- **Bottom Navigation Hint Chips (`ViewportNavHints.tsx`):**
+  - Replaces the legacy plain-text Navisworks hint string in the bottom footer with 7 compact (`h-6`) focusable chips pairing crisp 14×18px custom mouse SVGs (high-contrast `#DC2626`/`#B91C1C` active buttons & wheel over `#FFFFFF` body / `#334155` outline) and `<kbd>` modifiers with `lucide-react` tool icons (`Move`, `Rotate3d`, `Crosshair`, `List`, `ZoomIn`, `Maximize2`, `Footprints`) plus bilingual top-aligned `<RichTooltip />`.
+- **Bottom Navigation Hint Chips (`ViewportNavHints.tsx`):**
+  - Replaces the legacy plain-text Navisworks hint string in the bottom footer with 7 compact (`h-6`) focusable chips pairing crisp 14×18px custom mouse SVGs (high-contrast `#DC2626`/`#B91C1C` active buttons & wheel over `#FFFFFF` body / `#334155` outline) and `<kbd>` modifiers with `lucide-react` tool icons (`Move`, `Rotate3d`, `Crosshair`, `List`, `ZoomIn`, `Maximize2`, `Footprints`) plus bilingual top-aligned `<RichTooltip />`.
 
 ## Left Sidebar Filters (`UnifiedWorkspace.tsx`)
 

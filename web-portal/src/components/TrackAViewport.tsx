@@ -63,6 +63,7 @@ import { PushpinSettingsModal } from "./PushpinSettingsPanel";
 import { Button } from "./ui/Button";
 import { PushpinMarkerSvg } from "./ui/PushpinMarkerSvg";
 import { RichTooltip } from "./ui/RichTooltip";
+import { ViewportNavHints } from "./ViewportNavHints";
 import { SplitButton } from "./ui/SplitButton";
 import { ViewportToolbarMenu } from "./ui/ViewportToolbarMenu";
 import {
@@ -5596,13 +5597,18 @@ export default function TrackAViewport({
             </span>
           )}
         </div>
-        <div className="font-mono text-[10.5px]">
-          {activeClashHighlight?.row.pointMeters
-            ? `Clash Z-Up (${activeClashHighlight.row.pointMeters.x.toFixed(2)}, ${activeClashHighlight.row.pointMeters.y.toFixed(2)}, ${activeClashHighlight.row.pointMeters.z.toFixed(2)}m) · `
-            : selectedIssue?.pinMetersX != null
-              ? `BIM Z-Up (${selectedIssue.pinMetersX.toFixed(2)}, ${(selectedIssue.pinMetersY ?? 0).toFixed(2)}, ${(selectedIssue.pinMetersZ ?? 0).toFixed(2)}m) · `
-              : ""}
-          Navisworks: Mid/Right-Drag=Pan · Shift+Mid/Right=Orbit · Ctrl+Mid=Pin Pivot · Right-Click=Menu · Wheel=Zoom · Dbl-Mid/Home=Fit · WASD/QE=Walk
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px]">
+          {(activeClashHighlight?.row.pointMeters || selectedIssue?.pinMetersX != null) && (
+            <>
+              <span className="tabular-nums">
+                {activeClashHighlight?.row.pointMeters
+                  ? `Clash Z-Up (${activeClashHighlight.row.pointMeters.x.toFixed(2)}, ${activeClashHighlight.row.pointMeters.y.toFixed(2)}, ${activeClashHighlight.row.pointMeters.z.toFixed(2)}m)`
+                  : `BIM Z-Up (${selectedIssue!.pinMetersX!.toFixed(2)}, ${(selectedIssue!.pinMetersY ?? 0).toFixed(2)}, ${(selectedIssue!.pinMetersZ ?? 0).toFixed(2)}m)`}
+              </span>
+              <span className="h-4 w-px shrink-0 bg-bim-lineStrong" aria-hidden />
+            </>
+          )}
+          <ViewportNavHints lang={lang} />
         </div>
       </div>
 
