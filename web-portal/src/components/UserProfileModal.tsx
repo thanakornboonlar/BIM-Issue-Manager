@@ -636,7 +636,7 @@ export function UserProfileModal({
                   />
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label
                     htmlFor="profile-job-role"
                     className="mb-1 block text-xs font-semibold text-bim-ink"

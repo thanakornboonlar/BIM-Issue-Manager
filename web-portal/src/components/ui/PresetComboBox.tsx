@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 import { RichTooltip } from "@/components/ui/RichTooltip";
 
@@ -57,6 +58,7 @@ export function PresetComboBox({
     toggleAriaLabel ?? (th ? `เปิดรายการ${ariaLabel}` : `Toggle ${ariaLabel} options`);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLUListElement>(null);
   const listboxId = useId();
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<MenuCoords | null>(null);
@@ -79,18 +81,20 @@ export function PresetComboBox({
     const spaceBelow = window.innerHeight - rect.bottom - 12;
     const spaceAbove = rect.top - 12;
     const openUpward = spaceBelow < 200 && spaceAbove > spaceBelow;
+    const width = Math.max(rect.width, 180);
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
     if (openUpward) {
       setCoords({
         bottom: window.innerHeight - rect.top + 4,
-        left: rect.left,
-        width: rect.width,
+        left,
+        width,
         maxHeight: Math.min(260, Math.max(120, spaceAbove)),
       });
     } else {
       setCoords({
         top: rect.bottom + 4,
-        left: rect.left,
-        width: rect.width,
+        left,
+        width,
         maxHeight: Math.min(260, Math.max(120, spaceBelow)),
       });
     }
@@ -105,7 +109,9 @@ export function PresetComboBox({
     if (!open) return;
     const handlePointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
-      if (target && containerRef.current?.contains(target)) return;
+      if (target && (containerRef.current?.contains(target) || menuRef.current?.contains(target))) {
+        return;
+      }
       setOpen(false);
     };
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -117,15 +123,19 @@ export function PresetComboBox({
       }
     };
     const handleReflow = () => updateMenuPosition();
+    const handleScroll = (e: Event) => {
+      if (e.target === menuRef.current) return;
+      updateMenuPosition();
+    };
     document.addEventListener("pointerdown", handlePointerDown, true);
     document.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("resize", handleReflow);
-    window.addEventListener("scroll", handleReflow, true);
+    window.addEventListener("scroll", handleScroll, true);
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown, true);
       document.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("resize", handleReflow);
-      window.removeEventListener("scroll", handleReflow, true);
+      window.removeEventListener("scroll", handleScroll, true);
     };
   }, [open, updateMenuPosition]);
 
@@ -157,7 +167,7 @@ export function PresetComboBox({
           openMenu();
         }
       }}
-      className={`inline-flex h-full w-8 shrink-0 cursor-pointer items-center justify-center rounded-r border-l border-bim-line bg-bim-surfaceAlt transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/40 ${
+      className={`inline-flex h-full w-8 shrink-0 cursor-pointer items-center justify-center rounded-r-lg border-l border-bim-line bg-bim-surfaceAlt transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/40 ${
         open
           ? "bg-bim-brandSoft text-bim-brandDark"
           : "text-bim-ink2 hover:bg-bim-brandSoft hover:text-bim-brandDark"
@@ -173,9 +183,9 @@ export function PresetComboBox({
   );
 
   return (
-    <div ref={containerRef} className="relative flex w-full items-center">
+    <div ref={containerRef} className="relative flex w-full min-w-0 items-center">
       <div
-        className={`flex h-9 w-full items-center rounded border border-bim-lineStrong bg-bim-surface transition-colors focus-within:border-bim-brand focus-within:ring-2 focus-within:ring-bim-brand/40 ${
+        className={`flex h-9 w-full min-w-0 items-center rounded-lg border border-bim-lineStrong bg-bim-surface transition-colors focus-within:border-bim-brand focus-within:ring-2 focus-within:ring-bim-brand/40 ${
           disabled ? "opacity-60" : ""
         }`}
       >
@@ -226,7 +236,7 @@ export function PresetComboBox({
               setOpen(false);
             }
           }}
-          className="min-w-0 flex-1 rounded-l bg-transparent px-2.5 text-xs text-bim-ink placeholder:text-bim-ink3 focus:outline-none"
+          className="w-full min-w-0 flex-1 rounded-l-lg bg-transparent px-2.5 text-xs text-bim-ink placeholder:text-bim-ink3 focus:outline-none"
         />
         {!open ? (
           <RichTooltip
@@ -243,54 +253,59 @@ export function PresetComboBox({
         )}
       </div>
 
-      {open && coords && (
-        <ul
-          id={listboxId}
-          role="listbox"
-          aria-label={ariaLabel}
-          style={{
-            position: "fixed",
-            top: coords.top,
-            bottom: coords.bottom,
-            left: coords.left,
-            width: coords.width,
-            maxHeight: coords.maxHeight,
-          }}
-          className="z-50 overflow-y-auto rounded-lg border border-bim-lineStrong bg-bim-surface py-1 text-xs shadow-lg"
-        >
-          {menuItems.map((item, idx) => {
-            const isEmpty = item === "";
-            const isSelected = matchedIndex === idx;
-            const isActive = safeActiveIndex === idx;
-            return (
-              <li
-                key={isEmpty ? "__empty__" : item}
-                id={`${listboxId}-opt-${idx}`}
-                role="option"
-                aria-selected={isSelected}
-                onMouseEnter={() => setActiveIndex(idx)}
-                onMouseDown={(e) => {
-                  // Prevent input blur before selection completes
-                  e.preventDefault();
-                }}
-                onClick={() => selectItem(item)}
-                className={`flex cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 transition-colors ${
-                  isSelected
-                    ? "bg-bim-brandSoft font-semibold text-bim-brandDark"
-                    : isActive
-                      ? "bg-bim-surfaceAlt text-bim-ink"
-                      : "text-bim-ink hover:bg-bim-surfaceAlt"
-                }`}
-              >
-                <span className={isEmpty && !isSelected ? "italic text-bim-ink3" : "truncate"}>
-                  {isEmpty ? resolvedEmptyLabel : item}
-                </span>
-                {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-bim-brandDark" aria-hidden />}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      {open &&
+        coords &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <ul
+            ref={menuRef}
+            id={listboxId}
+            role="listbox"
+            aria-label={ariaLabel}
+            style={{
+              position: "fixed",
+              top: coords.top,
+              bottom: coords.bottom,
+              left: coords.left,
+              width: coords.width,
+              maxHeight: coords.maxHeight,
+            }}
+            className="z-[70] overflow-y-auto rounded-lg border border-bim-lineStrong bg-bim-surface py-1 text-xs shadow-lg"
+          >
+            {menuItems.map((item, idx) => {
+              const isEmpty = item === "";
+              const isSelected = matchedIndex === idx;
+              const isActive = safeActiveIndex === idx;
+              return (
+                <li
+                  key={isEmpty ? "__empty__" : item}
+                  id={`${listboxId}-opt-${idx}`}
+                  role="option"
+                  aria-selected={isSelected}
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onMouseDown={(e) => {
+                    // Prevent input blur before selection completes
+                    e.preventDefault();
+                  }}
+                  onClick={() => selectItem(item)}
+                  className={`flex cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 transition-colors ${
+                    isSelected
+                      ? "bg-bim-brandSoft font-semibold text-bim-brandDark"
+                      : isActive
+                        ? "bg-bim-surfaceAlt text-bim-ink"
+                        : "text-bim-ink hover:bg-bim-surfaceAlt"
+                  }`}
+                >
+                  <span className={isEmpty && !isSelected ? "italic text-bim-ink3" : "truncate"}>
+                    {isEmpty ? resolvedEmptyLabel : item}
+                  </span>
+                  {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-bim-brandDark" aria-hidden />}
+                </li>
+              );
+            })}
+          </ul>,
+          document.body
+        )}
     </div>
   );
 }

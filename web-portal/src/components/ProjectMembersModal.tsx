@@ -2064,7 +2064,7 @@ export function ProjectMembersModal({
                   </div>
 
                   {!canEditDirSection && (
-                    <div>
+                    <div className="min-w-0">
                       <label className="mb-1 block text-[10.5px] font-bold text-bim-ink2">
                         {isTH ? "ตำแหน่ง / สายงาน (Discipline)" : "Discipline / Job Role"}
                       </label>
@@ -2206,8 +2206,8 @@ export function ProjectMembersModal({
                         ? "ใช้แสดงรายชื่อผู้รับผิดชอบ ตำแหน่ง และรหัสสาขาภายในโปรเจกต์นี้ข้าม Web, Navisworks และ Revit"
                         : "Defines position, department, and discipline code synced across Web, Navisworks, and Revit for this project."}
                     </p>
-                    <fieldset disabled={savingMemberProfile} className="grid grid-cols-1 gap-2.5 text-xs font-semibold text-bim-ink sm:grid-cols-2">
-                      <div className="grid gap-1 sm:col-span-2">
+                    <fieldset disabled={savingMemberProfile} className="grid min-w-0 grid-cols-1 gap-2.5 text-xs font-semibold text-bim-ink sm:grid-cols-[minmax(0,1fr)_136px]">
+                      <div className="grid min-w-0 gap-1 sm:col-span-2">
                         <span className="text-[10.5px] font-bold text-bim-ink2">
                           {isTH ? "ตำแหน่งงานในโปรเจกต์" : "Project Position / Role"}
                         </span>
@@ -2254,7 +2254,7 @@ export function ProjectMembersModal({
                         )}
                       </div>
 
-                      <div className="grid gap-1">
+                      <div className="grid min-w-0 gap-1">
                         <span className="text-[10.5px] font-bold text-bim-ink2">{isTH ? "แผนก / สังกัด" : "Department"}</span>
                         <PresetComboBox
                           value={editDepartment}
@@ -2284,7 +2284,7 @@ export function ProjectMembersModal({
                         />
                       </div>
 
-                      <div className="grid gap-1">
+                      <div className="grid min-w-0 gap-1">
                         <span className="text-[10.5px] font-bold text-bim-ink2">{isTH ? "รหัสสาขางาน (Code)" : "Discipline Code"}</span>
                         <PresetComboBox
                           value={editDisciplineCode}
