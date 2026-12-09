@@ -254,6 +254,26 @@ export function PortalTopbar() {
     handleSignOut,
     supabaseReady,
   } = usePortal();
+  const userMenuRef = useRef<HTMLDivElement>(null);
+  const localDbMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!userMenuOpen && !localDbMenuOpen) return;
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (userMenuOpen && userMenuRef.current && !userMenuRef.current.contains(target)) {
+        setUserMenuOpen(false);
+      }
+      if (localDbMenuOpen && localDbMenuRef.current && !localDbMenuRef.current.contains(target)) {
+        setLocalDbMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handleOutsidePointerDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePointerDown, true);
+    };
+  }, [userMenuOpen, localDbMenuOpen, setUserMenuOpen, setLocalDbMenuOpen]);
+
   const tools = [
     { tab: "3d", en: "3D & Issues", th: "3D และประเด็น", icon: Box },
     { tab: "report", en: "Report", th: "รายงาน", icon: FileText },
@@ -315,7 +335,7 @@ export function PortalTopbar() {
             <span className="max-sm:sr-only">Read-Only</span>
           </span>
         ) : (
-          <div className="lg:relative">
+          <div ref={localDbMenuRef} className="lg:relative">
             <RichTooltip layout="contents" title={
                 isTH
                   ? "สถานะ Cloud Storage (Supabase + Cloudflare R2) — คลิกเพื่อดูรายละเอียด"
@@ -500,7 +520,7 @@ export function PortalTopbar() {
         </RichTooltip>
 
         {authUser && (
-          <div className="relative">
+          <div ref={userMenuRef} className="relative">
             <RichTooltip layout="contents" title={isTH ? "เมนูบัญชี" : "Account menu"}
               description={isTH ? "เปิดโปรไฟล์และคำสั่งโครงการสำหรับบัญชีนี้" : "Open the profile and project actions for your account."}
               hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
