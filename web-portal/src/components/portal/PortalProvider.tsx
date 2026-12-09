@@ -551,12 +551,16 @@ function usePortalState(supabaseReady: boolean) {
 
     let cancelled = false;
 
-    const syncSession = async (accessToken: string | null, fallbackUser?: {
-      id: string;
-      email?: string;
-      user_metadata?: Record<string, unknown>;
-      app_metadata?: Record<string, unknown>;
-    } | null) => {
+    const syncSession = async (
+      accessToken: string | null,
+      fallbackUser?: {
+        id: string;
+        email?: string;
+        user_metadata?: Record<string, unknown>;
+        app_metadata?: Record<string, unknown>;
+      } | null,
+      retriedAfterRefresh = false
+    ) => {
       if (!accessToken || !fallbackUser) {
         if (!cancelled) {
           authAccessTokenRef.current = null;
@@ -577,6 +581,20 @@ function usePortalState(supabaseReady: boolean) {
           cache: "no-store",
           headers: { Authorization: `Bearer ${accessToken}` },
         });
+        if (res.status === 401 && !retriedAfterRefresh) {
+          const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({ data: { session: null } }));
+          if (!cancelled && refreshed.session?.access_token && refreshed.session.access_token !== accessToken) {
+            await syncSession(refreshed.session.access_token, refreshed.session.user ?? null, true);
+            return;
+          }
+          if (!cancelled) {
+            authAccessTokenRef.current = null;
+            setAuthAccessToken(null);
+            setAuthUser(null);
+            setAuthChecked(true);
+          }
+          return;
+        }
         if (res.ok) {
           const data = (await res.json()) as {
             configured: boolean;
@@ -665,8 +683,16 @@ function usePortalState(supabaseReady: boolean) {
       }
     };
 
-    void supabase.auth.getSession().then(({ data }) => {
-      void syncSession(data.session?.access_token ?? null, data.session?.user ?? null);
+    void supabase.auth.getSession().then(async ({ data }) => {
+      let activeSession = data.session ?? null;
+      const expiresAtMs = typeof activeSession?.expires_at === "number" ? activeSession.expires_at * 1000 : null;
+      if (activeSession?.access_token && expiresAtMs !== null && expiresAtMs <= Date.now() + 30_000) {
+        const refreshed = await supabase.auth.refreshSession().catch(() => ({ data: { session: null } }));
+        activeSession = refreshed.data.session ?? null;
+      }
+      if (!cancelled) {
+        void syncSession(activeSession?.access_token ?? null, activeSession?.user ?? null);
+      }
     });
 
     const { data: authSub } = supabase.auth.onAuthStateChange((_ev, session) => {
@@ -691,8 +717,10 @@ function usePortalState(supabaseReady: boolean) {
     if (!ids.length) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let refreshRequested = false;
     const refresh = async () => {
       const revision = directorySaveRevision.current;
+      let authRejected = false;
       await Promise.all(ids.map(async (id) => {
         try {
           const query = new URLSearchParams({ projectId: id });
@@ -701,6 +729,13 @@ function usePortalState(supabaseReady: boolean) {
           });
           if (controller.signal.aborted || revision !== directorySaveRevision.current) return;
           if ([401, 403, 404].includes(response.status)) {
+            if (response.status === 401) {
+              authRejected = true;
+              if (!refreshRequested) {
+                refreshRequested = true;
+                void createBrowserSupabase()?.auth.refreshSession().catch(() => { });
+              }
+            }
             setCloudDirectories((previous) => {
               if (!previous || previous.token !== authAccessToken) return previous;
               const projects = { ...previous.projects };
@@ -720,7 +755,7 @@ function usePortalState(supabaseReady: boolean) {
           // Keep the current project directory during a temporary connection failure.
         }
       }));
-      if (!controller.signal.aborted) timer = setTimeout(refresh, 30_000);
+      if (!controller.signal.aborted && !authRejected) timer = setTimeout(refresh, 30_000);
     };
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };

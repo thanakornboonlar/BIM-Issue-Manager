@@ -75,6 +75,10 @@ import {
 import { classifyElementRefSide } from "@/lib/element-refs";
 import { formatCompactModelLabels } from "@/lib/model-pill-label";
 import {
+  inferElementDisciplineFromIfcType,
+  resolvePreferredModelDiscipline,
+} from "@/lib/model-manager-utils";
+import {
   buildClashCrosshairVertices,
   CLASH_MARKER_CORE_RADIUS,
   CLASH_MARKER_HALO_INNER,
@@ -244,15 +248,6 @@ function syncClashMarkerTransform(marker: ClashMarkerRig, camera: THREE.Camera) 
   marker.haloMat.opacity = vis.haloOpacity;
   marker.crosshairMat.opacity = vis.crosshairOpacity;
   marker.coreMat.opacity = vis.coreOpacity;
-}
-
-function inferDiscipline(ifcTypeName: string): string {
-  const t = ifcTypeName.toUpperCase();
-  if (/BEAM|COLUMN|FOOTING|PILE|SLAB|STRUCTURAL/.test(t)) return "ST";
-  if (/DUCT|AIRTERMINAL|DAMPER|FAN/.test(t)) return "HVAC";
-  if (/FIRESUPPRESSION|SPRINKLER/.test(t)) return "FP";
-  if (/PIPE|VALVE|PUMP|PLUMBING|SANITARY|FLOW/.test(t)) return "MEP";
-  return "AR";
 }
 
 function disposeObjectResources(
@@ -3080,7 +3075,7 @@ export default function TrackAViewport({
             } catch {
               // ignore optional metadata error
             }
-            discipline = inferDiscipline(ifcTypeName);
+            discipline = inferElementDisciplineFromIfcType(ifcTypeName);
             entry = {
               expressId: expId,
               revitElementId: revitTag || undefined,
@@ -3725,7 +3720,7 @@ export default function TrackAViewport({
         const bounds = worldElementBounds(obj, range);
         return { ...range, boundsMin: bounds.min, boundsMax: bounds.max, center: bounds.getCenter(new THREE.Vector3()) };
       }) : u.elementRanges;
-      batches.push({modelId:u.modelId, modelName:model?.name || u.modelId,discipline:model?.discipline || u.discipline,
+      batches.push({modelId:u.modelId, modelName:model?.name || u.modelId,discipline:resolvePreferredModelDiscipline(model?.discipline, u.discipline),
         elementRanges,indices:u.origIndices,positions});
     });
     return {batches,origin:originOffset,anchor:{...sceneAnchorRef.current},storeys:ifcStoreys,grids:ifcGridAxes};

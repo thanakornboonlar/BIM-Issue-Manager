@@ -1,4 +1,5 @@
 import type { IssueElementRef } from "./types";
+import { detectModelDisciplinesFromFileName, MEP_SUB_DISCIPLINES } from "./model-manager-utils";
 
 export type ElementDisciplineTone = "st" | "mep" | "ar" | "default";
 
@@ -13,32 +14,31 @@ export function inferModelDisciplineBadge(modelName: string): {
   badge: string;
   tone: ElementDisciplineTone;
 } {
-  const upper = (modelName || "").toUpperCase();
-  if (/(^|[\W_])(SN[-_]?FP|FP[-_]?SN)([\W_]|$)/.test(upper)) {
-    return { badge: "SN-FP", tone: "mep" };
+  const detected = detectModelDisciplinesFromFileName(modelName).filter(
+    (d) => d !== "FEDERATED"
+  );
+  if (detected.length === 0) {
+    return { badge: "BIM", tone: "default" };
   }
-  if (/(^|[\W_])(HVAC|AC)([\W_]|$)/.test(upper)) {
-    return { badge: "HVAC", tone: "mep" };
+
+  const allMepLike = detected.every(
+    (d) => d === "MEP" || d === "ELV" || MEP_SUB_DISCIPLINES.has(d)
+  );
+  const badge =
+    detected.length > 2 && allMepLike
+      ? "MEP"
+      : detected.slice(0, 2).join("-");
+
+  let tone: ElementDisciplineTone = "default";
+  if (allMepLike) {
+    tone = "mep";
+  } else if (detected.length === 1 && detected[0] === "ST") {
+    tone = "st";
+  } else if (detected.length === 1 && detected[0] === "AR") {
+    tone = "ar";
   }
-  if (/(^|[\W_])(FP|FIRE)([\W_]|$)/.test(upper)) {
-    return { badge: "FP", tone: "mep" };
-  }
-  if (/(^|[\W_])(SN|SAN|PL|PLUMB)([\W_]|$)/.test(upper)) {
-    return { badge: "SN", tone: "mep" };
-  }
-  if (/(^|[\W_])(EE|EL|ELEC)([\W_]|$)/.test(upper)) {
-    return { badge: "EE", tone: "mep" };
-  }
-  if (/(^|[\W_])MEP([\W_]|$)/.test(upper)) {
-    return { badge: "MEP", tone: "mep" };
-  }
-  if (/(^|[\W_])(ST|STR|STRUCT)([\W_]|$)/.test(upper)) {
-    return { badge: "ST", tone: "st" };
-  }
-  if (/(^|[\W_])(AR|ARCH)([\W_]|$)/.test(upper)) {
-    return { badge: "AR", tone: "ar" };
-  }
-  return { badge: "BIM", tone: "default" };
+
+  return { badge, tone };
 }
 
 export function groupElementRefsByModel(refs: IssueElementRef[]): GroupedElementRef[] {

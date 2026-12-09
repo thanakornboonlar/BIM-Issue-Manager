@@ -2,6 +2,10 @@ import JSZip from "jszip";
 import { DEFAULT_ORIGIN_OFFSET, threeToBimMeters } from "./coord-3d";
 import { clearOldFragVersions, computeSha256Hex, getCachedFrag, putCachedFrag } from "./frag-cache";
 import { extractIfcGridsAndStoreys } from "./ifc-grid-plan";
+import {
+  inferElementDisciplineFromIfcType,
+  inferModelDisciplineFromFileName,
+} from "./model-manager-utils";
 import type {
   FederatedModelEntry,
   IfcBoundsMeters,
@@ -20,15 +24,6 @@ export interface IfcPreflightResult {
   anchorThree: { x: number; y: number; z: number };
   gridAxes: IfcGridAxisLine[];
   storeys: IfcStoreyInfo[];
-}
-
-function inferDiscipline(ifcTypeName: string): string {
-  const t = ifcTypeName.toUpperCase();
-  if (/BEAM|COLUMN|FOOTING|PILE|SLAB|STRUCTURAL/.test(t)) return "ST";
-  if (/DUCT|AIRTERMINAL|DAMPER|FAN/.test(t)) return "HVAC";
-  if (/FIRESUPPRESSION|SPRINKLER/.test(t)) return "FP";
-  if (/PIPE|VALVE|PUMP|PLUMBING|SANITARY|FLOW/.test(t)) return "MEP";
-  return "AR";
 }
 
 function formatUnitLabel(unitScale: number): string {
@@ -139,7 +134,7 @@ export async function analyzeAndCacheIfcFile(
             globalId: globalId || undefined,
             ifcType: ifcTypeName,
             name: elemName || undefined,
-            discipline: inferDiscipline(ifcTypeName),
+            discipline: inferElementDisciplineFromIfcType(ifcTypeName),
             modelId,
           });
         }
@@ -291,12 +286,14 @@ export async function analyzeAndCacheIfcFile(
     }
   }
 
+  const inferredDiscipline = inferModelDisciplineFromFileName(file.name);
+
   if (meshCount > 0) {
     await putCachedFrag({
       fileHash,
       modelKey: file.name,
       name: file.name,
-      discipline: "FEDERATED",
+      discipline: inferredDiscipline,
       versionTag: `V${existingModelCount + 1}`,
       sizeBytes: ifcBytes.byteLength,
       sourceKind,
@@ -311,7 +308,7 @@ export async function analyzeAndCacheIfcFile(
     model: {
       id: modelId,
       name: file.name,
-      discipline: "FEDERATED",
+      discipline: inferredDiscipline,
       versionTag: `V${existingModelCount + 1}`,
       fileHash,
       sizeBytes: ifcBytes.byteLength,

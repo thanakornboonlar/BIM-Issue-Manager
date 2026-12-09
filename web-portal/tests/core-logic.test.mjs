@@ -347,7 +347,11 @@ const issueMediaClient = loadTsModule("src/lib/issue-media-client.ts", {
 });
 const setupWizardLogic = loadTsModule("src/lib/setup-wizard-logic.ts", { "./types": {} });
 const ifcMeshBatcher = loadTsModule("src/lib/ifc-mesh-batcher.ts");
-const elementRefsHelper = loadTsModule("src/lib/element-refs.ts", { "./types": {} });
+const modelManagerUtils = loadTsModule("src/lib/model-manager-utils.ts");
+const elementRefsHelper = loadTsModule("src/lib/element-refs.ts", {
+  "./types": {},
+  "./model-manager-utils": modelManagerUtils,
+});
 const portalRoutes = loadTsModule("src/lib/portal-routes.ts");
 const issuePermissions = loadTsModule("src/lib/issue-permissions.ts", { "./types": {}, "./portal-routes": portalRoutes });
 const reportFilter = loadTsModule("src/lib/report-filter.ts", {
@@ -1537,6 +1541,7 @@ const serverAuth = loadTsModule("src/lib/server-auth.ts", {
 });
 const cloudModelsStore = loadTsModule("src/lib/cloud-models-store.ts", {
   "./coord-3d": coord3d,
+  "./model-manager-utils": modelManagerUtils,
   "./supabase": { createServiceSupabase: () => null },
   "./r2-storage": r2Storage,
   "./server-auth": serverAuth,
@@ -1563,7 +1568,6 @@ const desktopAuthStore = loadTsModule("src/lib/desktop-auth-store.ts", {
   "./server-auth": serverAuth,
   "./supabase": { createServiceSupabase: () => null },
 });
-const modelManagerUtils = loadTsModule("src/lib/model-manager-utils.ts");
 const timelineUtils = loadTsModule("src/lib/timeline-utils.ts", { "./types": {} });
 const sectionBoxUtils = loadTsModule("src/lib/section-box-utils.ts");
 const r2ClientUpload = loadTsModule("src/lib/r2-client-upload.ts");
@@ -2633,6 +2637,10 @@ test("element-refs groups 15 refs by Revit model, deduplicates IDs, infers disci
   assert.deepEqual(elementRefsHelper.inferModelDisciplineBadge("01-SN-FP_For Shop Drawing.rvt"), { badge: "SN-FP", tone: "mep" });
   assert.deepEqual(elementRefsHelper.inferModelDisciplineBadge("T5C_AR_Main.rvt"), { badge: "AR", tone: "ar" });
   assert.deepEqual(elementRefsHelper.inferModelDisciplineBadge("T5C_EE_Power.rvt"), { badge: "EE", tone: "mep" });
+  assert.deepEqual(elementRefsHelper.inferModelDisciplineBadge("T5C_ME_Chiller.rvt"), { badge: "ME", tone: "mep" });
+  assert.deepEqual(elementRefsHelper.inferModelDisciplineBadge("T5C_MEP_ME_R01.rvt"), { badge: "ME", tone: "mep" });
+  assert.deepEqual(elementRefsHelper.inferModelDisciplineBadge("T5C_ME+EE_R01.rvt"), { badge: "ME-EE", tone: "mep" });
+  assert.deepEqual(elementRefsHelper.inferModelDisciplineBadge("T5C_PROC_R01.rvt"), { badge: "PROC", tone: "default" });
 
   const refs = [
     { role: "Primary", model: "02-ST_For Shop Drawing INTEQC T5C ITG PET CARE_V26_detached.rvt", elementId: 4674399 },
@@ -3845,12 +3853,66 @@ test("strict 3-owner app_admins binding, mandatory desktop sync auth, and approv
 });
 
 test("model-manager-utils and cloud-models-store support Option 2 Add/Replace by new filename and explicit deactivation", async () => {
-  // 1. Discipline inference & next version suggestion
+  // 1. Discipline options, sub-discipline precedence over MEP & false-positive guards
+  assert.deepEqual(
+    Array.from(modelManagerUtils.MODEL_DISCIPLINE_OPTIONS),
+    ["AR", "ST", "MEP", "ME", "EE", "SN", "FP", "HVAC", "FEDERATED"]
+  );
   assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_AR_R01.ifc"), "AR");
   assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("Tower5_STRUCT_V2.ifc"), "ST");
   assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("B1_MEP_R03.bimfrag"), "MEP");
   assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("B1_Fire_FP.ifc"), "FP");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_SN_R01.ifc"), "SN");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_EE_R01.ifc"), "EE");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_ME_R01.ifc"), "ME");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_MEP_ME_R01.ifc"), "ME");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_MEP_EE_R01.ifc"), "EE");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_MEP_SN_R01.ifc"), "SN");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_MEP_FP_R01.ifc"), "FP");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_MEP_HVAC_R01.ifc"), "HVAC");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_FRAME_R01.ifc"), "FEDERATED");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_NAME_R01.ifc"), "FEDERATED");
   assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("CombinedModel.ifc"), "FEDERATED");
+
+  // 1b. Universal delimiter parsing, multi-discipline, specialist & custom discipline tags
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_MEP-EE_R01.ifc"), "EE");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5 MEP EE R01.ifc"), "EE");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("01-SN-FP_For Shop Drawing.ifc"), "SN+FP");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_MEP_SN-FP+EE_R01.ifc"), "EE+SN+FP");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_AR_ID_R01.ifc"), "AR+ID");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_ME-PROC_R01.ifc"), "ME+PROC");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_PROC_R01.ifc"), "PROC");
+
+  for (const variant of ["ME+EE", "ME EE", "ME-EE", "ME_EE", "ME/EE", "ME&EE", "EE, ME"]) {
+    assert.deepEqual(modelManagerUtils.parseModelDisciplines(variant), ["ME", "EE"]);
+    assert.equal(modelManagerUtils.formatModelDisciplines(modelManagerUtils.parseModelDisciplines(variant)), "ME+EE");
+  }
+  assert.deepEqual(modelManagerUtils.parseModelDisciplines("MEP_EE"), ["EE"]);
+  assert.deepEqual(modelManagerUtils.parseModelDisciplines("MEP-EE"), ["EE"]);
+  assert.deepEqual(modelManagerUtils.parseModelDisciplines("EQ GAS"), ["EQ", "GAS"]);
+  assert.equal(modelManagerUtils.formatModelDisciplines(modelManagerUtils.parseModelDisciplines("EQ-GAS")), "EQ+GAS");
+  assert.equal(modelManagerUtils.formatModelDisciplines(modelManagerUtils.parseModelDisciplines("FEDERATED+EQ")), "EQ");
+
+  // 1c. resolvePreferredModelDiscipline: sub-discipline always wins over generic MEP / FEDERATED & narrows multi-tag batches
+  assert.equal(modelManagerUtils.resolvePreferredModelDiscipline("MEP", "ME"), "ME");
+  assert.equal(modelManagerUtils.resolvePreferredModelDiscipline("MEP", "EE"), "EE");
+  assert.equal(modelManagerUtils.resolvePreferredModelDiscipline("MEP", "SN"), "SN");
+  assert.equal(modelManagerUtils.resolvePreferredModelDiscipline("MEP", "FP"), "FP");
+  assert.equal(modelManagerUtils.resolvePreferredModelDiscipline("MEP", "HVAC"), "HVAC");
+  assert.equal(modelManagerUtils.resolvePreferredModelDiscipline("MEP", "SN+FP"), "SN+FP");
+  assert.equal(modelManagerUtils.resolvePreferredModelDiscipline("EE", "MEP"), "EE");
+  assert.equal(modelManagerUtils.resolvePreferredModelDiscipline("SN", "FEDERATED"), "SN");
+  assert.equal(modelManagerUtils.resolvePreferredModelDiscipline("MEP", "AR"), "MEP");
+  assert.equal(modelManagerUtils.resolvePreferredModelDiscipline("ME+EE", "EE"), "EE");
+  assert.equal(modelManagerUtils.resolvePreferredModelDiscipline("SN+FP", "AR"), "SN+FP");
+
+  // 1d. inferElementDisciplineFromIfcType separates EE, SN, ME, HVAC, FP, ST, AR
+  assert.equal(modelManagerUtils.inferElementDisciplineFromIfcType("IFCCABLECARRIERSEGMENT"), "EE");
+  assert.equal(modelManagerUtils.inferElementDisciplineFromIfcType("IFCLIGHTFIXTURE"), "EE");
+  assert.equal(modelManagerUtils.inferElementDisciplineFromIfcType("IFCSANITARYTERMINAL"), "SN");
+  assert.equal(modelManagerUtils.inferElementDisciplineFromIfcType("IFCCHILLER"), "ME");
+  assert.equal(modelManagerUtils.inferElementDisciplineFromIfcType("IFCDUCTSEGMENT"), "HVAC");
+  assert.equal(modelManagerUtils.inferElementDisciplineFromIfcType("IFCFIRESUPPRESSIONTERMINAL"), "FP");
 
   assert.equal(modelManagerUtils.suggestNextVersionTag("V1"), "V2");
   assert.equal(modelManagerUtils.suggestNextVersionTag("R01"), "R02");
@@ -3861,10 +3923,20 @@ test("model-manager-utils and cloud-models-store support Option 2 Add/Replace by
   const existingModels = [
     { id: "mdl-ar", name: "T5_AR_R01.ifc", discipline: "AR", versionTag: "V1", fileHash: "h1", sizeBytes: 100, visible: true, elementCount: 10, sourceKind: "ifc" },
     { id: "mdl-mep", name: "T5_MEP_R01.ifc", discipline: "MEP", versionTag: "V1", fileHash: "h2", sizeBytes: 200, visible: true, elementCount: 20, sourceKind: "ifc" },
+    { id: "mdl-sn", name: "T5_SN_R01.ifc", discipline: "SN", versionTag: "V1", fileHash: "h3", sizeBytes: 150, visible: true, elementCount: 15, sourceKind: "ifc" },
+    { id: "mdl-ee", name: "T5_EE_R01.ifc", discipline: "EE", versionTag: "V1", fileHash: "h4", sizeBytes: 160, visible: true, elementCount: 16, sourceKind: "ifc" },
+    { id: "mdl-me", name: "T5_ME_R01.ifc", discipline: "ME", versionTag: "V1", fileHash: "h5", sizeBytes: 170, visible: true, elementCount: 17, sourceKind: "ifc" },
+    { id: "mdl-combo", name: "T5_ME_EE_R01.ifc", discipline: "ME+EE", versionTag: "V1", fileHash: "h6", sizeBytes: 180, visible: true, elementCount: 18, sourceKind: "ifc" },
+    { id: "mdl-proc", name: "T5_PROC_R01.ifc", discipline: "PROC", versionTag: "V1", fileHash: "h7", sizeBytes: 190, visible: true, elementCount: 19, sourceKind: "ifc" },
   ];
   assert.equal(modelManagerUtils.findSuggestedReplaceTarget("T5_MEP_R02.ifc", existingModels)?.id, "mdl-mep");
   assert.equal(modelManagerUtils.findSuggestedReplaceTarget("T5_AR_R01.ifc", existingModels)?.id, "mdl-ar");
   assert.equal(modelManagerUtils.findSuggestedReplaceTarget("NewWing_AR.ifc", existingModels)?.id, "mdl-ar");
+  assert.equal(modelManagerUtils.findSuggestedReplaceTarget("T5_MEP_SN_R02.ifc", existingModels)?.id, "mdl-sn");
+  assert.equal(modelManagerUtils.findSuggestedReplaceTarget("NewWing_EE.ifc", existingModels)?.id, "mdl-ee");
+  assert.equal(modelManagerUtils.findSuggestedReplaceTarget("T5_MEP_ME_R02.ifc", existingModels)?.id, "mdl-me");
+  assert.equal(modelManagerUtils.findSuggestedReplaceTarget("T5_EE-ME_R02.ifc", existingModels)?.id, "mdl-combo");
+  assert.equal(modelManagerUtils.findSuggestedReplaceTarget("New_PROC_V2.ifc", existingModels)?.id, "mdl-proc");
   assert.equal(modelManagerUtils.findSuggestedReplaceTarget("T5_FP_R01.ifc", existingModels), null);
 
   // 3. Replacing an existing cloud model with a DIFFERENT filename deactivates the old record cleanly
@@ -5653,7 +5725,9 @@ test("computeTooltipPosition flips vertically and clamps horizontally within vie
 
 const clashXml = loadTsModule("src/lib/clash-xml-parser.ts", { "./bimsync-exporter": bimsyncExporter });
 const clashMatrix = fs.readFileSync(path.join(rootDir, "tests/fixtures/ITG_T5C_ClashTests.xml"), "utf8");
-const matcher = loadTsModule("src/lib/clash-selection-matcher.ts");
+const matcher = loadTsModule("src/lib/clash-selection-matcher.ts", {
+  "./model-manager-utils": modelManagerUtils,
+});
 const geometry = loadTsModule("src/lib/clash-geometry.ts", {
   three: Three,
   "./coord-3d": coord3d,
@@ -5880,7 +5954,14 @@ test("real IFC category rules distinguish structural, architectural and MEP sele
     ["ARC_FloorFinish", "IFCSLAB", "Floor", "AR"],
     ["MEP_Duct", "IFCDUCTSEGMENT", "D", "HVAC"],
     ["MEP_Pipe", "IFCPIPEFITTING", "Elbow", "SN"],
+    ["MEP_Pipe", "IFCFLOWSEGMENT", "Sanitary Pipe", "SN"],
+    ["MEP_Pipe", "IFCFLOWSEGMENT", "Chilled Water Pipe", "ME"],
+    ["MEP_Pipe", "IFCFLOWSEGMENT", "Combined Sanitary & Fire Pipe", "SN+FP"],
+    ["MEP_Pipe", "IFCFLOWSEGMENT", "Mechanical Process Pipe", "ME+PROC"],
     ["MEP_Conduit", "IFCCABLECARRIERSEGMENT", "Conduit", "EE"],
+    ["MEP_Conduit", "IFCCABLECARRIERSEGMENT", "Conduit Combo", "ME+EE"],
+    ["MEP_Conduit", "IFCCABLECARRIERSEGMENT", "Conduit Variant", "MEP_EE"],
+    ["ARC_FloorFinish", "IFCSLAB", "Floor", "AR+ID"],
     ["MEP_CableTray", "IFCCABLECARRIERFITTING", "Tray", "EE"],
     ["MEP_Equipment", "IFCELECTRICDISTRIBUTIONBOARD", "Panel", "EE"],
     ["MEP_Lighting", "IFCLIGHTFIXTURE", "Light", "EE"],

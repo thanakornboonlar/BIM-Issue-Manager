@@ -716,16 +716,13 @@ export function ProjectMembersModal({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-surfaceAlt px-4 py-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
+        <div className="border-b border-bim-line bg-bim-surfaceAlt px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <Users className="h-4 w-4 text-bim-brand" strokeWidth={2} />
               <h2 className="text-sm font-bold text-bim-ink">
                 {isTH ? "จัดการสมาชิกและสิทธิ์เข้าถึง" : "Members & Access Control"}
               </h2>
-              <span className="rounded-full bg-bim-brandSoft px-2.5 py-0.5 text-[10.5px] font-bold text-bim-brandDark">
-                {project.projectCode} · {project.projectName}
-              </span>
               {currentUser.isSuperAdmin && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-bim-gold/30 bg-bim-goldSoft px-2 py-0.5 text-[10px] font-bold text-bim-gold">
                   <Shield className="h-3 w-3" strokeWidth={2} />
@@ -733,25 +730,30 @@ export function ProjectMembersModal({
                 </span>
               )}
             </div>
-            <div className="mt-0.5 text-[11px] text-bim-ink2">
+
+            <RichTooltip layout="contents" title={isTH ? "ปิด" : "Close"}
+              description={isTH ? "ปิดแผงนี้เพื่อกลับไปยังหน้าที่เปิดอยู่ก่อนหน้า" : "Close this panel and return to the previous view."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button aria-label={isTH ? "ปิด" : "Close"}
+                type="button"
+                onClick={onClose}
+                className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2.1} />
+              </button>
+            </RichTooltip>
+          </div>
+
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-bim-brandSoft px-2.5 py-0.5 text-[10.5px] font-bold text-bim-brandDark">
+              {project.projectCode} · {project.projectName}
+            </span>
+            <span className="text-[11px] text-bim-ink2">
               {isTH
                 ? "เชิญด้วย Gmail, Google Workspace, Outlook หรือเมลบริษัท Microsoft 365 ได้ทันที"
                 : "Invite team members with Gmail, Google Workspace, Outlook, or Microsoft 365 corporate emails."}
-            </div>
+            </span>
           </div>
-
-          <RichTooltip layout="contents" title={isTH ? "ปิด" : "Close"}
-            description={isTH ? "ปิดแผงนี้เพื่อกลับไปยังหน้าที่เปิดอยู่ก่อนหน้า" : "Close this panel and return to the previous view."}
-            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
-            <button aria-label={isTH ? "ปิด" : "Close"}
-              type="button"
-              onClick={onClose}
-              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink2 transition-colors hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={2.1} />
-              <span>{isTH ? "ปิด" : "Close"}</span>
-            </button>
-          </RichTooltip>
         </div>
 
         {/* Modal Tabs */}

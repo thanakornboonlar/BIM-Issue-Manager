@@ -9,6 +9,7 @@ import {
   FileBox,
   Layers,
   Loader2,
+  Plus,
   RefreshCw,
   Upload,
   X,
@@ -16,8 +17,13 @@ import {
 import {
   findSuggestedReplaceTarget,
   formatBytesShort,
+  formatModelDisciplines,
   inferModelDisciplineFromFileName,
+  MEP_SUB_DISCIPLINES,
   MODEL_DISCIPLINE_OPTIONS,
+  parseModelDisciplines,
+  resolvePreferredModelDiscipline,
+  SPECIALIST_DISCIPLINE_OPTIONS,
   suggestNextVersionTag,
 } from "@/lib/model-manager-utils";
 import {
@@ -66,6 +72,8 @@ export function IfcModelUploadModal({
   );
   const [targetModelId, setTargetModelId] = useState<string>("");
   const [discipline, setDiscipline] = useState<string>("FEDERATED");
+  const [showSpecialist, setShowSpecialist] = useState(false);
+  const [customDisciplineInput, setCustomDisciplineInput] = useState("");
   const [versionTag, setVersionTag] = useState<string>("V1");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -83,13 +91,22 @@ export function IfcModelUploadModal({
       initialMode === "replace" && realModels.length > 0 ? "replace" : "add";
     setMode(nextMode);
     setTargetModelId(resolvedTarget?.id ?? "");
-    setDiscipline(resolvedTarget?.discipline || "FEDERATED");
+    setDiscipline(
+      resolvedTarget
+        ? resolvePreferredModelDiscipline(
+            resolvedTarget.discipline,
+            inferModelDisciplineFromFileName(resolvedTarget.name)
+          )
+        : "FEDERATED"
+    );
     setVersionTag(
       nextMode === "replace" && resolvedTarget
         ? suggestNextVersionTag(resolvedTarget.versionTag)
         : "V1"
     );
     setSelectedFile(null);
+    setShowSpecialist(false);
+    setCustomDisciplineInput("");
     setDragOver(false);
     setBusyStep(0);
     setUploadProgress(null);
@@ -141,7 +158,10 @@ export function IfcModelUploadModal({
       const tgt = targetModel || realModels[0];
       if (tgt) {
         setTargetModelId(tgt.id);
-        setDiscipline(tgt.discipline || "FEDERATED");
+        const inferredFromFile = selectedFile
+          ? inferModelDisciplineFromFileName(selectedFile.name)
+          : inferModelDisciplineFromFileName(tgt.name);
+        setDiscipline(resolvePreferredModelDiscipline(tgt.discipline, inferredFromFile));
         setVersionTag(suggestNextVersionTag(tgt.versionTag));
       }
     } else {
@@ -156,7 +176,10 @@ export function IfcModelUploadModal({
     setTargetModelId(nextId);
     const tgt = realModels.find((m) => m.id === nextId);
     if (tgt) {
-      setDiscipline(tgt.discipline || "FEDERATED");
+      const inferredFromFile = selectedFile
+        ? inferModelDisciplineFromFileName(selectedFile.name)
+        : inferModelDisciplineFromFileName(tgt.name);
+      setDiscipline(resolvePreferredModelDiscipline(tgt.discipline, inferredFromFile));
       setVersionTag(suggestNextVersionTag(tgt.versionTag));
     }
   };
@@ -176,6 +199,13 @@ export function IfcModelUploadModal({
     setSelectedFile(file);
     if (mode === "add") {
       setDiscipline(inferModelDisciplineFromFileName(file.name));
+    } else if (targetModel) {
+      setDiscipline(
+        resolvePreferredModelDiscipline(
+          targetModel.discipline,
+          inferModelDisciplineFromFileName(file.name)
+        )
+      );
     }
   };
 
@@ -183,8 +213,72 @@ export function IfcModelUploadModal({
     if (!suggestedMatch || isBusy) return;
     setMode("replace");
     setTargetModelId(suggestedMatch.id);
-    setDiscipline(suggestedMatch.discipline || "FEDERATED");
+    const inferredFromFile = selectedFile
+      ? inferModelDisciplineFromFileName(selectedFile.name)
+      : inferModelDisciplineFromFileName(suggestedMatch.name);
+    setDiscipline(resolvePreferredModelDiscipline(suggestedMatch.discipline, inferredFromFile));
     setVersionTag(suggestNextVersionTag(suggestedMatch.versionTag));
+  };
+
+  const selectedDisciplines = useMemo(
+    () => parseModelDisciplines(discipline),
+    [discipline]
+  );
+
+  const customTags = useMemo(() => {
+    const presets = new Set<string>([
+      ...MODEL_DISCIPLINE_OPTIONS,
+      ...SPECIALIST_DISCIPLINE_OPTIONS,
+    ]);
+    return selectedDisciplines.filter((d) => !presets.has(d));
+  }, [selectedDisciplines]);
+
+  const specialistSelectedCount = useMemo(
+    () =>
+      selectedDisciplines.filter((d) =>
+        (SPECIALIST_DISCIPLINE_OPTIONS as readonly string[]).includes(d)
+      ).length,
+    [selectedDisciplines]
+  );
+
+  const toggleDisciplineTag = (code: string) => {
+    if (isBusy) return;
+    if (code === "FEDERATED") {
+      setDiscipline("FEDERATED");
+      return;
+    }
+    if (code === "MEP") {
+      if (selectedDisciplines.includes("MEP")) {
+        const next = selectedDisciplines.filter((d) => d !== "MEP");
+        setDiscipline(next.length > 0 ? formatModelDisciplines(next) : "FEDERATED");
+      } else {
+        const withoutSub = selectedDisciplines.filter(
+          (d) => d !== "FEDERATED" && !MEP_SUB_DISCIPLINES.has(d)
+        );
+        setDiscipline(formatModelDisciplines([...withoutSub, "MEP"]));
+      }
+      return;
+    }
+    if (selectedDisciplines.includes(code)) {
+      const next = selectedDisciplines.filter((d) => d !== code);
+      setDiscipline(next.length > 0 ? formatModelDisciplines(next) : "FEDERATED");
+    } else {
+      setDiscipline(formatModelDisciplines([...selectedDisciplines, code]));
+    }
+  };
+
+  const handleAddCustomDiscipline = () => {
+    if (isBusy) return;
+    const trimmed = customDisciplineInput.trim();
+    if (!trimmed || !/[A-Za-z0-9]/.test(trimmed)) return;
+    const incoming = parseModelDisciplines(trimmed);
+    const hasExplicitFed = incoming.length === 1 && incoming[0] === "FEDERATED";
+    if (hasExplicitFed) {
+      setDiscipline("FEDERATED");
+    } else {
+      setDiscipline(formatModelDisciplines([...selectedDisciplines, ...incoming]));
+    }
+    setCustomDisciplineInput("");
   };
 
   const handleConfirm = async () => {
@@ -197,7 +291,7 @@ export function IfcModelUploadModal({
         file: selectedFile,
         mode,
         targetModelId: mode === "replace" ? targetModel?.id : undefined,
-        discipline: discipline.trim() || "FEDERATED",
+        discipline: formatModelDisciplines(parseModelDisciplines(discipline)),
         versionTag: versionTag.trim() || (mode === "replace" ? "V2" : "V1"),
         onStep: (step) => setBusyStep(step),
         onUploadProgress: (p) => setUploadProgress(p),
@@ -375,25 +469,172 @@ export function IfcModelUploadModal({
               </div>
             ) : (
               <div className="sm:col-span-2">
-                <label
-                  htmlFor="ifc-model-discipline"
-                  className="mb-1 block text-[10.5px] font-bold uppercase tracking-wide text-bim-ink3"
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-bold uppercase tracking-wide text-bim-ink3">
+                    {isTH ? "สายงาน (Discipline)" : "Discipline"}
+                  </span>
+                  <span className="font-mono text-[10.5px] font-bold text-bim-brandDark">
+                    {formatModelDisciplines(selectedDisciplines)}
+                  </span>
+                </div>
+
+                {/* Core multi-select discipline chips */}
+                <div
+                  role="group"
+                  aria-label={isTH ? "เลือกสายงานโมเดล" : "Select model disciplines"}
+                  className="flex flex-wrap items-center gap-1"
                 >
-                  {isTH ? "สายงาน (Discipline)" : "Discipline"}
-                </label>
-                <select
-                  id="ifc-model-discipline"
-                  disabled={isBusy}
-                  value={discipline}
-                  onChange={(e) => setDiscipline(e.target.value)}
-                  className="h-9 w-full cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink focus:border-bim-brand focus:outline-none focus:ring-2 focus:ring-bim-brand/20"
-                >
-                  {MODEL_DISCIPLINE_OPTIONS.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
+                  {MODEL_DISCIPLINE_OPTIONS.map((d) => {
+                    const active = selectedDisciplines.includes(d);
+                    return (
+                      <RichTooltip
+                        key={d}
+                        layout="contents"
+                        title={d}
+                        description={
+                          d === "FEDERATED"
+                            ? isTH
+                              ? "โมเดลรวมหลายระบบหรือยังไม่แยกสายงาน"
+                              : "Combined / multi-system federated model."
+                            : d === "MEP"
+                              ? isTH
+                                ? "งานระบบรวม (จะถูกแทนด้วยสายงานย่อยอัตโนมัติหากเลือก ME/EE/SN/FP/HVAC)"
+                                : "Combined MEP (sub-disciplines ME/EE/SN/FP/HVAC automatically take precedence)."
+                              : isTH
+                                ? `คลิกเพื่อเลือก/ยกเลิกสายงาน ${d} (เลือกได้หลายสายงาน)`
+                                : `Click to toggle ${d} (multi-select supported).`
+                        }
+                      >
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          aria-pressed={active}
+                          onClick={() => toggleDisciplineTag(d)}
+                          className={`inline-flex h-7 cursor-pointer items-center rounded border px-2 text-[11px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                            active
+                              ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                              : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark"
+                          }`}
+                        >
+                          {d}
+                        </button>
+                      </RichTooltip>
+                    );
+                  })}
+
+                  <RichTooltip
+                    layout="contents"
+                    title={isTH ? "สายงานอื่นๆ" : "More disciplines"}
+                    description={
+                      isTH
+                        ? "เปิด/ซ่อนสายงานเฉพาะทาง (ID, LA, CV, ELV, FAC, VT, PROC)"
+                        : "Show or hide specialist discipline tags (ID, LA, CV, ELV, FAC, VT, PROC)."
+                    }
+                  >
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      aria-expanded={showSpecialist || specialistSelectedCount > 0}
+                      onClick={() => setShowSpecialist((prev) => !prev)}
+                      className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded border px-2 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                        showSpecialist || specialistSelectedCount > 0
+                          ? "border-bim-brand bg-bim-brandSoft/60 text-bim-brandDark"
+                          : "border-dashed border-bim-lineStrong bg-bim-surfaceAlt text-bim-ink2 hover:border-bim-brand hover:text-bim-brandDark"
+                      }`}
+                    >
+                      <span>
+                        {isTH ? "+ อื่นๆ" : "+ More"}
+                        {specialistSelectedCount > 0 ? ` (${specialistSelectedCount})` : ""}
+                      </span>
+                    </button>
+                  </RichTooltip>
+                </div>
+
+                {/* Specialist preset chips (collapsible or shown when selected) */}
+                {(showSpecialist || specialistSelectedCount > 0) && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                    {SPECIALIST_DISCIPLINE_OPTIONS.map((d) => {
+                      const active = selectedDisciplines.includes(d);
+                      return (
+                        <button
+                          key={d}
+                          type="button"
+                          disabled={isBusy}
+                          aria-pressed={active}
+                          onClick={() => toggleDisciplineTag(d)}
+                          className={`inline-flex h-7 cursor-pointer items-center rounded border px-2 text-[11px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                            active
+                              ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                              : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark"
+                          }`}
+                        >
+                          {d}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Active custom discipline tags + inline custom tag input */}
+                {customTags.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                    {customTags.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => toggleDisciplineTag(tag)}
+                        aria-label={isTH ? `ลบสายงาน ${tag}` : `Remove discipline ${tag}`}
+                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-brand bg-bim-brandSoft px-2 text-[11px] font-bold text-bim-brandDark transition-colors hover:bg-bim-dangerSoft hover:border-bim-danger hover:text-bim-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                      >
+                        <span>{tag}</span>
+                        <X className="h-3 w-3" strokeWidth={2.2} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <input
+                    id="ifc-model-discipline"
+                    type="text"
+                    disabled={isBusy}
+                    value={customDisciplineInput}
+                    onChange={(e) => setCustomDisciplineInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddCustomDiscipline();
+                      }
+                    }}
+                    placeholder={
+                      isTH
+                        ? "เพิ่มสายงานเอง เช่น EQ, GAS, ME+PROC"
+                        : "Add custom e.g. EQ, GAS, ME+PROC"
+                    }
+                    className="h-7 min-w-0 flex-1 rounded border border-bim-lineStrong bg-bim-surface px-2 font-mono text-[11px] font-semibold text-bim-ink placeholder:font-sans placeholder:font-normal placeholder:text-bim-ink3 focus:border-bim-brand focus:outline-none focus:ring-2 focus:ring-bim-brand/20"
+                  />
+                  <RichTooltip
+                    layout="contents"
+                    title={isTH ? "เพิ่มสายงานกำหนดเอง" : "Add custom discipline"}
+                    description={
+                      isTH
+                        ? "รองรับการพิมพ์หลายสายงานพร้อมกัน (เช่น EQ GAS, ME-PROC, SN/FP)"
+                        : "Supports multiple delimiters (e.g. EQ GAS, ME-PROC, SN/FP)."
+                    }
+                    hint={isTH ? "กด Enter หรือปุ่ม +" : "Press Enter or +"}
+                  >
+                    <button
+                      type="button"
+                      disabled={isBusy || !/[A-Za-z0-9]/.test(customDisciplineInput)}
+                      onClick={handleAddCustomDiscipline}
+                      aria-label={isTH ? "เพิ่มสายงาน" : "Add discipline"}
+                      className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-brandSoft hover:text-bim-brandDark disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                    >
+                      <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
+                    </button>
+                  </RichTooltip>
+                </div>
               </div>
             )}
 

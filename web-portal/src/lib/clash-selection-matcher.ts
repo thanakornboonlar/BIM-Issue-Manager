@@ -1,9 +1,11 @@
 import type { BatchedElementRange } from "./ifc-mesh-batcher";
 import type { Condition, SelectionSet } from "./clash-xml-parser";
+import { parseModelDisciplines } from "./model-manager-utils";
 
 function categories(type: string, name: string, discipline: string): string[] {
   const t = type.toUpperCase();
-  if (/^IFC(FOOTING|PILE)$/.test(t) || (discipline === "ST" && /foundation|pile/i.test(name)))
+  const discs = new Set(parseModelDisciplines(discipline));
+  if (/^IFC(FOOTING|PILE)$/.test(t) || (discs.has("ST") && /foundation|pile/i.test(name)))
     return ["Structural Foundations"];
   if (/^IFC(BEAM|MEMBER)/.test(t)) return ["Structural Framing"];
   if (/^IFCCOLUMN/.test(t)) return ["Structural Columns"];
@@ -12,11 +14,11 @@ function categories(type: string, name: string, discipline: string): string[] {
   if (/^IFCWALL/.test(t)) return ["Walls"];
   if (/^IFCDOOR/.test(t)) return ["Doors"];
   if (/^IFCDUCT/.test(t)) return ["Duct"];
-  if (/^IFCPIPE/.test(t) || (t === "IFCFLOWSEGMENT" && /^(SN|FP|MEP)$/.test(discipline)))
+  if (/^IFCPIPE/.test(t) || (t === "IFCFLOWSEGMENT" && (discs.has("SN") || discs.has("FP") || discs.has("MEP") || discs.has("ME"))))
     return [t.includes("FITTING") ? "Pipe Fittings" : "Pipes"];
   if (/^IFCCABLECARRIER/.test(t)) {
     if (/tray|ladder/i.test(name)) return [t.includes("FITTING") ? "Cable Tray Fittings" : "Cable Trays"];
-    if (/conduit/i.test(name) || discipline === "EE")
+    if (/conduit/i.test(name) || discs.has("EE"))
       return [t.includes("FITTING") ? "Conduit Fittings" : "Conduit"];
   }
   if (/^IFC(ELECTRICDISTRIBUTIONBOARD|ELECTRICAPPLIANCE)/.test(t)) return ["Electrical Equipment"];
@@ -46,7 +48,8 @@ function compare(input: string, c: Condition) {
   }
 }
 export function matchesSelection(set: SelectionSet, e: BatchedElementRange, discipline: string): boolean {
-  if (!set.conditions.length || (set.name === "ARC_FloorFinish" && discipline !== "AR")) return false;
+  const discs = new Set(parseModelDisciplines(discipline));
+  if (!set.conditions.length || (set.name === "ARC_FloorFinish" && !discs.has("AR"))) return false;
   let matched = false;
   for (const [i, c] of set.conditions.entries()) {
     const values = /Category$/i.test(c.property)

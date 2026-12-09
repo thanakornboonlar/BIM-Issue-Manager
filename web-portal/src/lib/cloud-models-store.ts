@@ -5,6 +5,7 @@ import path from "node:path";
 import { createServiceSupabase } from "./supabase";
 import { createR2PresignedUrl, isR2Configured } from "./r2-storage";
 import { isLocalDevFallbackAllowed } from "./server-auth";
+import { formatModelDisciplines, parseModelDisciplines } from "./model-manager-utils";
 
 export interface CloudBuildingModelRecord {
   id: string;
@@ -260,7 +261,7 @@ export async function upsertCloudBuildingModel(
     projectId,
     buildingId,
     fileName,
-    discipline: (input.discipline || "FEDERATED").trim(),
+    discipline: formatModelDisciplines(parseModelDisciplines(input.discipline)),
     sourceKind: input.sourceKind === "bimfrag" ? "bimfrag" : "ifc",
     storageKey,
     fileHash: (input.fileHash || "").trim(),
