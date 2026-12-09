@@ -1373,6 +1373,87 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                     )}
                   </div>
                   <div className="text-sm font-bold text-bim-ink">{selectedIssue.title}</div>
+                  {(() => {
+                    const pRole = resolveIssueParticipantRole(selectedIssue, userIdentityTokens);
+                    const RoleIcon = pRole === "Assignee" ? Target : isProjectAdmin ? ShieldCheck : pRole === "Watcher" ? Eye : Lock;
+                    const canChangeStatus = canChangeIssueStatusOnWeb({
+                      issue: selectedIssue,
+                      isReadOnly: effectiveReadOnly,
+                      isAdmin: isProjectAdmin,
+                      userTokens: userIdentityTokens,
+                    });
+                    return (
+                      <div className="mt-2 rounded-md border border-bim-line bg-bim-surfaceAlt p-2">
+                        <div className="mb-1 flex items-center justify-between gap-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wide text-bim-ink3">
+                            {isTH ? "เปลี่ยนสถานะ Issue (Modeler / Admin)" : "Change Issue Status"}
+                          </span>
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${pRole === "Assignee"
+                                ? "bg-bim-brandSoft text-bim-brandDark"
+                                : isProjectAdmin
+                                  ? "bg-bim-goldSoft text-bim-gold"
+                                  : pRole === "Watcher"
+                                    ? "bg-bim-infoSoft text-bim-info"
+                                    : "bg-bim-neutralSoft text-bim-ink3"
+                              }`}
+                          >
+                            <RoleIcon size={12} strokeWidth={1.85} className="mr-1 inline-block align-[-0.125em]" aria-hidden />
+                            {pRole === "Assignee"
+                              ? isTH
+                                ? "ผู้รับผิดชอบ (Assignee)"
+                                : "Assignee"
+                              : isProjectAdmin
+                                ? "Admin / Coord"
+                                : pRole === "Watcher"
+                                  ? isTH
+                                    ? "ผู้ติดตาม (ดู/ตอบกลับ)"
+                                    : "Watcher"
+                                  : isTH
+                                    ? "อ่านอย่างเดียว"
+                                    : "View Only"}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-5 gap-1">
+                          {ALL_ISSUE_STATUSES.map((st) => {
+                            const isCur = selectedIssue.status === st;
+                            const stTheme = ISSUE_STATUS_THEME[st];
+                            return (
+                              <RichTooltip layout="contents" key={st} title={st}
+                                description={isTH ? "เปลี่ยนประเด็นที่เลือกเป็นสถานะนี้" : "Set the selected issue to this status."}
+                                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                                <button
+                                  type="button"
+                                  disabled={!canChangeStatus}
+                                  onClick={() => handleChangeIssueStatus(selectedIssue.id, st)}
+                                  className={`h-9 rounded-md border px-1 text-[10.5px] font-bold transition-colors ${isCur
+                                      ? stTheme.actionActiveClass
+                                      : canChangeStatus
+                                        ? `cursor-pointer border-bim-lineStrong bg-bim-surface text-bim-ink2 ${stTheme.actionHoverClass}`
+                                        : "cursor-not-allowed border-bim-line bg-bim-surfaceAlt text-bim-ink3 opacity-55"
+                                    }`}
+                                >
+                                  {st}
+                                </button>
+                              </RichTooltip>
+                            );
+                          })}
+                        </div>
+                        {!canChangeStatus && (
+                          <div className="mt-1 text-[9.5px] text-bim-ink3">
+                            {effectiveReadOnly && <Lock size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}
+                            {effectiveReadOnly
+                              ? isTH
+                                ? "ลิงก์/สิทธิ์นี้อยู่ในโหมดอ่านอย่างเดียว"
+                                : "Read-only view — status locked"
+                              : isTH
+                                ? "เฉพาะผู้รับผิดชอบ (Assignee) หรือ BIM Coordinator/Admin เท่านั้นที่เปลี่ยนสถานะได้"
+                                : "Only the assigned Modeler or Admin/Coordinator can change status"}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {selectedIssue.description && (() => {
                     const clashDesc = parseClashDescription(selectedIssue.description);
                     if (clashDesc) {
@@ -1794,8 +1875,6 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                   </div>
 
                   {(() => {
-                    const pRole = resolveIssueParticipantRole(selectedIssue, userIdentityTokens);
-                    const RoleIcon = pRole === "Assignee" ? Target : isProjectAdmin ? ShieldCheck : pRole === "Watcher" ? Eye : Lock;
                     const canChangeStatus = canChangeIssueStatusOnWeb({
                       issue: selectedIssue,
                       isReadOnly: effectiveReadOnly,
@@ -1804,76 +1883,6 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                     });
                     return (
                       <>
-                        <div className="mt-2 rounded-md border border-bim-line bg-bim-surfaceAlt p-2">
-                          <div className="mb-1 flex items-center justify-between gap-1">
-                            <span className="text-[10px] font-bold uppercase tracking-wide text-bim-ink3">
-                              {isTH ? "เปลี่ยนสถานะ Issue (Modeler / Admin)" : "Change Issue Status"}
-                            </span>
-                            <span
-                              className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${pRole === "Assignee"
-                                  ? "bg-bim-brandSoft text-bim-brandDark"
-                                  : isProjectAdmin
-                                    ? "bg-bim-goldSoft text-bim-gold"
-                                    : pRole === "Watcher"
-                                      ? "bg-bim-infoSoft text-bim-info"
-                                      : "bg-bim-neutralSoft text-bim-ink3"
-                                }`}
-                            >
-                              <RoleIcon size={12} strokeWidth={1.85} className="mr-1 inline-block align-[-0.125em]" aria-hidden />
-                              {pRole === "Assignee"
-                                ? isTH
-                                  ? "ผู้รับผิดชอบ (Assignee)"
-                                  : "Assignee"
-                                : isProjectAdmin
-                                  ? "Admin / Coord"
-                                  : pRole === "Watcher"
-                                    ? isTH
-                                      ? "ผู้ติดตาม (ดู/ตอบกลับ)"
-                                      : "Watcher"
-                                    : isTH
-                                      ? "อ่านอย่างเดียว"
-                                      : "View Only"}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-5 gap-1">
-                            {ALL_ISSUE_STATUSES.map((st) => {
-                              const isCur = selectedIssue.status === st;
-                              const stTheme = ISSUE_STATUS_THEME[st];
-                              return (
-                                <RichTooltip layout="contents" key={st} title={st}
-                                  description={isTH ? "เปลี่ยนประเด็นที่เลือกเป็นสถานะนี้" : "Set the selected issue to this status."}
-                                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
-                                  <button
-                                    type="button"
-                                    disabled={!canChangeStatus}
-                                    onClick={() => handleChangeIssueStatus(selectedIssue.id, st)}
-                                    className={`h-9 rounded-md border px-1 text-[10.5px] font-bold transition-colors ${isCur
-                                        ? stTheme.actionActiveClass
-                                        : canChangeStatus
-                                          ? `cursor-pointer border-bim-lineStrong bg-bim-surface text-bim-ink2 ${stTheme.actionHoverClass}`
-                                          : "cursor-not-allowed border-bim-line bg-bim-surfaceAlt text-bim-ink3 opacity-55"
-                                      }`}
-                                  >
-                                    {st}
-                                  </button>
-                                </RichTooltip>
-                              );
-                            })}
-                          </div>
-                          {!canChangeStatus && (
-                            <div className="mt-1 text-[9.5px] text-bim-ink3">
-                              {effectiveReadOnly && <Lock size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}
-                              {effectiveReadOnly
-                                ? isTH
-                                  ? "ลิงก์/สิทธิ์นี้อยู่ในโหมดอ่านอย่างเดียว"
-                                  : "Read-only view — status locked"
-                                : isTH
-                                  ? "เฉพาะผู้รับผิดชอบ (Assignee) หรือ BIM Coordinator/Admin เท่านั้นที่เปลี่ยนสถานะได้"
-                                  : "Only the assigned Modeler or Admin/Coordinator can change status"}
-                            </div>
-                          )}
-                        </div>
-
                         <ElementRefsCard
                           lang={lang}
                           issueKey={selectedIssue.id}

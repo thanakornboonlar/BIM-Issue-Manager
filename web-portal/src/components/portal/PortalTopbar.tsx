@@ -76,9 +76,9 @@ function TeamNotificationPopover() {
           aria-label={`${heading} · ${unreadLabel} ${unread.length}`}
           aria-expanded={notifMenuOpen}
           aria-controls={notifMenuOpen ? panelId : undefined}
-          className={`${notifControlClass} relative flex h-8 w-8 items-center justify-center rounded-md border hover:border-bim-brand hover:text-bim-brandDark lg:h-9 lg:w-9 ${notifMenuOpen ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark" : "border-bim-lineStrong bg-bim-surface text-bim-ink2"}`}
+          className={`${notifControlClass} relative flex h-8 w-8 items-center justify-center rounded-md border hover:border-bim-brand hover:text-bim-brandDark ${notifMenuOpen ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark" : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-brandSoft/50"}`}
         >
-          <Bell size={16} strokeWidth={1.85} aria-hidden />
+          <Bell size={15} strokeWidth={1.85} aria-hidden />
           {unread.length > 0 && (
             <span aria-hidden className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full border border-white bg-bim-brand px-1 text-[9px] font-bold tabular-nums text-white">
               {unread.length}
@@ -475,7 +475,7 @@ export function PortalTopbar() {
             type="button"
             onClick={() => setLang(isTH ? "en" : "th")}
             aria-label={isTH ? "สลับภาษา TH / EN" : "Switch Language EN / TH"}
-            className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-bold text-bim-ink2 hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark"
+            className="inline-flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface px-2 text-xs font-semibold leading-none text-bim-ink2 transition-colors duration-150 hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
           >
             {isTH ? "TH" : "EN"}
           </button>
