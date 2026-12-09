@@ -361,8 +361,8 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   }, [leftSidebarOpen, rightSidebarLocked]);
 
   // Deep links (`?issue=...` from the notification bell / report "Inspect in 3D")
-  // must reveal the detail panel. NOTE: never watch `selectedIssue` here —
-  // `BuildingWorkspaceProvider` auto-defaults it to `visibleIssues[0]` on load.
+  // must reveal the detail panel. `selectedIssue` starts unselected (`null`) until
+  // explicitly chosen by the user or opened via deep link.
   useEffect(() => {
     if (urlIssueParam && urlIssueParam !== prevUrlIssueRef.current) setRightSidebarOpen(true);
     prevUrlIssueRef.current = urlIssueParam;
@@ -449,6 +449,11 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   const handleSelectIssueAndOpen = (issueId: string) => {
     setSelectedIssueId(issueId);
     setRightSidebarOpen(true);
+  };
+
+  const handleDeselectIssue = () => {
+    setSelectedIssueId("");
+    if (!rightSidebarLocked) setRightSidebarOpen(false);
   };
 
   const canAttachReply = canAttachOrReplyOnWeb({
@@ -878,13 +883,26 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                 const overdue = isIssueOverdue(iss);
                 return (
                   <RichTooltip layout="contents" key={iss.id} title={`${iss.displayId || iss.id.slice(0, 8)} · ${iss.title}`}
-                    description={isTH ? "เลือกประเด็นนี้และแสดงรายละเอียด" : "Select this issue and show its details."}
-                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    description={
+                      isSel
+                        ? (isTH ? "คลิกอีกครั้งเพื่อยกเลิกการเลือกประเด็นนี้" : "Click again to deselect this issue.")
+                        : (isTH ? "เลือกประเด็นนี้และแสดงรายละเอียด" : "Select this issue and show its details.")
+                    }
+                    hint={
+                      isSel
+                        ? (isTH ? "เมื่อยกเลิกการเลือก หมุดทั้งหมดบน 3D จะกลับมาสว่างเท่ากัน" : "Deselecting restores all 3D pushpins and clears clash highlight.")
+                        : (isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused.")
+                    }>
                     <button
                       type="button"
+                      aria-pressed={isSel}
                       onClick={() => {
-                        handleSelectIssueAndOpen(iss.id);
-                        if (!isDesktop) openMobileTab("detail");
+                        if (isSel) {
+                          handleDeselectIssue();
+                        } else {
+                          handleSelectIssueAndOpen(iss.id);
+                          if (!isDesktop) openMobileTab("detail");
+                        }
                       }}
                       onContextMenu={(e) => {
                         e.preventDefault();

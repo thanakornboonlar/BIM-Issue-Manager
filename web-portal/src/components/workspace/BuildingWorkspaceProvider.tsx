@@ -112,16 +112,40 @@ function useBuildingState() {
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const lifecycleInFlight = useRef(false);
   const [selectedIssueId, rememberIssueId] = useState("");
+  const [clearedQueryIssue, setClearedQueryIssue] = useState<string | null>(null);
   const queryIssue = routeTab === "3d" ? resolveIssueIdFromQuery(issues, search.get("issue")) : null;
-  const activeIssueId = queryIssue ?? selectedIssueId;
+  const effectiveQueryIssue =
+    queryIssue && queryIssue !== clearedQueryIssue ? queryIssue : null;
+  const activeIssueId = effectiveQueryIssue ?? selectedIssueId;
 
   useEffect(() => {
-    if (queryIssue) rememberIssueId(queryIssue);
-  }, [queryIssue]);
+    if (!queryIssue) {
+      setClearedQueryIssue(null);
+      return;
+    }
+    if (queryIssue !== clearedQueryIssue) {
+      setClearedQueryIssue(null);
+      rememberIssueId(queryIssue);
+    }
+  }, [queryIssue, clearedQueryIssue]);
 
   const setSelectedIssueId = useCallback(
     (issueId: string) => {
       rememberIssueId(issueId);
+      if (!issueId) {
+        if (queryIssue) setClearedQueryIssue(queryIssue);
+        if (routeTab === "3d" && activeProject && activeBuilding && search.get("issue")) {
+          router.replace(
+            buildBuildingTabUrl(activeProject.id, activeBuilding.id, "3d", {
+              ...linkContext,
+              issue: undefined,
+            }),
+            { scroll: false }
+          );
+        }
+        return;
+      }
+      setClearedQueryIssue(null);
       if (routeTab !== "3d" || !activeProject || !activeBuilding) return;
       const issue = issues.find((item) => item.id === issueId);
       if (issue && queryIssue !== issue.id) {
@@ -131,7 +155,7 @@ function useBuildingState() {
         }), { scroll: false });
       }
     },
-    [routeTab, activeProject, activeBuilding, issues, queryIssue, router, linkContext]
+    [routeTab, activeProject, activeBuilding, issues, queryIssue, router, linkContext, search]
   );
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -343,7 +367,7 @@ function useBuildingState() {
     searchQuery,
   ]);
 
-  const selectedIssue = issues.find((i) => i.id === activeIssueId) ?? visibleIssues[0] ?? issues[0] ?? null;
+  const selectedIssue = activeIssueId ? (issues.find((i) => i.id === activeIssueId) ?? null) : null;
   const issueLoadState = activeBuilding ? issueLoadStates[activeBuilding.id] : undefined;
   const issueListLoading = issues.length === 0 && !issueLoadState;
 
@@ -1209,7 +1233,7 @@ function useBuildingState() {
       setupState: nextSetupState,
     });
     setFloorId("__all__");
-    setSelectedIssueId(activeBuilding.issues[0]?.id ?? "");
+    setSelectedIssueId("");
     openBuildingTab("3d", search.get("issue") ?? undefined);
   };
 

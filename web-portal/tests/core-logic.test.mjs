@@ -9867,3 +9867,21 @@ test("rayIntersectsAabb and raycastBatchedElementRanges accelerate batched IFC h
   assert.equal(vpSrc.includes("setHoverPinScreen("), false, "Hover pin cursor must move via GPU transform ref without React state updates");
   assert.equal(vpSrc.includes("setHoverPin("), false, "Hover pin readout must update via DOM ref without React re-renders");
 });
+
+test("BuildingWorkspaceProvider & Building3dWorkspace support null selectedIssue, URL clearing, and sidebar auto-collapse on deselect", () => {
+  const bwpSrc = fs.readFileSync(path.join(rootDir, "src/components/workspace/BuildingWorkspaceProvider.tsx"), "utf8");
+  const wsSrc = fs.readFileSync(path.join(rootDir, "src/components/workspace/Building3dWorkspace.tsx"), "utf8");
+
+  assert.equal(
+    bwpSrc.includes("visibleIssues[0] ?? issues[0]"),
+    false,
+    "selectedIssue must default to null when unselected rather than forcing visibleIssues[0]"
+  );
+  assert.ok(bwpSrc.includes("setClearedQueryIssue"), "Clearing ?issue= query param must take effect immediately");
+  assert.ok(bwpSrc.includes("issue: undefined"), "Deselecting must strip ?issue= from the 3D route URL");
+
+  assert.ok(wsSrc.includes("handleDeselectIssue"), "Issue cards must support click-to-deselect toggle");
+  assert.ok(wsSrc.includes("if (!rightSidebarLocked) setRightSidebarOpen(false);"), "Deselecting must auto-collapse right sidebar unless locked");
+  assert.ok(wsSrc.includes("aria-pressed={isSel}"), "Issue card button must expose aria-pressed selection state");
+  assert.ok(wsSrc.includes("คลิกอีกครั้งเพื่อยกเลิกการเลือกประเด็นนี้"), "Selected card must show bilingual deselect hint");
+});
