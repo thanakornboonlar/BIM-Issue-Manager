@@ -68,9 +68,8 @@ export function formatRelativeStoreyElevation(
   }
 
   const rawName = (ref.name || "").trim() || `EL ${formatSpotNumber(ref.elevationMeters, "m", true)}m`;
-  const trimmedName = rawName.length > 20 ? `${rawName.slice(0, 19).trimEnd()}…` : rawName;
   const deltaM = zMeters - ref.elevationMeters;
-  return `${trimmedName} ${formatSpotLength(deltaM, unit, true)}`;
+  return `${rawName} ${formatSpotLength(deltaM, unit, true)}`;
 }
 
 /**

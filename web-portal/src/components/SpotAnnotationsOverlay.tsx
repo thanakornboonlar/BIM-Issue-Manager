@@ -168,7 +168,7 @@ export function SpotAnnotationsOverlay({
                   {mainText}
                 </span>
                 {subText && (
-                  <span className="max-w-[230px] truncate text-[9.5px] font-semibold text-bim-ink3">
+                  <span className="whitespace-nowrap text-[10.5px] font-semibold text-bim-ink2">
                     {subText}
                   </span>
                 )}
@@ -250,7 +250,7 @@ export function SpotAnnotationsOverlay({
               />
               <div
                 ref={liveSpotSubElRef}
-                className="max-w-[230px] truncate text-[9.5px] font-medium text-slate-300"
+                className="whitespace-nowrap text-[10.5px] font-medium text-slate-100"
               />
             </div>
           </div>
@@ -349,19 +349,19 @@ export function compositeSpotAnnotationsOnImage(
 
     // Measure card text
     const mainFont = `700 ${Math.round(11.5 * scale)}px "JetBrains Mono", Consolas, monospace`;
-    const subFont = `600 ${Math.round(9.5 * scale)}px "Plus Jakarta Sans", "Noto Sans Thai", "Segoe UI", sans-serif`;
+    const subFont = `600 ${Math.round(10.5 * scale)}px "Plus Jakarta Sans", "Noto Sans Thai", "Segoe UI", sans-serif`;
     ctx.font = mainFont;
     const mainW = ctx.measureText(item.mainText).width;
     let subW = 0;
     if (item.subText) {
       ctx.font = subFont;
-      subW = Math.min(240 * scale, ctx.measureText(item.subText).width);
+      subW = ctx.measureText(item.subText).width;
     }
 
     const padX = 8 * scale;
     const padY = 5 * scale;
     const boxW = Math.max(mainW, subW) + padX * 2 + 5 * scale;
-    const boxH = item.subText ? 34 * scale : 22 * scale;
+    const boxH = item.subText ? 36 * scale : 22 * scale;
     const boxX = Math.min(out.width - boxW - 6 * scale, Math.max(6 * scale, endX - 2 * scale));
     const boxY = Math.max(6 * scale, elbowY - boxH * 0.55);
 
@@ -390,9 +390,9 @@ export function compositeSpotAnnotationsOnImage(
     ctx.fillText(item.mainText, textX, boxY + padY);
 
     if (item.subText) {
-      ctx.fillStyle = "#64748B";
+      ctx.fillStyle = "#334155";
       ctx.font = subFont;
-      ctx.fillText(item.subText, textX, boxY + padY + 14 * scale, 240 * scale);
+      ctx.fillText(item.subText, textX, boxY + padY + 15 * scale);
     }
     ctx.restore();
   }
