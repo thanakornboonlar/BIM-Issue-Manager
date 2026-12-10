@@ -1197,16 +1197,32 @@ namespace BIMIssueManager.RegressionTests
                         "Tip.RevitNew.MenuDirectForm",
                         "Tip.RevitNew.MenuFromTemplate",
                         "Tip.RevitNew.MenuManageTemplates",
+                        "Tip.RevitNew.PickAssignee",
+                        "Tip.RevitNew.PickWatchers",
+                        "Tip.RevitNew.AddPhoto",
+                        "Tip.RevitNew.Markup",
+                        "Tip.RevitNew.RemovePhoto",
+                        "Tip.RevitNew.AddAttachment",
+                        "Tip.RevitNew.OpenAttachment",
+                        "Tip.RevitNew.RemoveAttachment",
+                        "Tip.RevitNew.Cancel",
+                        "Tip.RevitNew.Create",
                         "Tip.Revit.DocName"
                     };
                     var plainKeys = new[]
                     {
+                        "Common.Cancel",
                         "RevitNew.MenuPickPin",
                         "RevitNew.MenuFromSelection",
                         "RevitNew.MenuDirectForm",
                         "RevitNew.PickPinStatusPrompt",
                         "RevitNew.PickedPinNote",
                         "RevitNew.DirectFormNote",
+                        "RevitNew.TabCustomFieldsOnly",
+                        "RevitNew.TabCustomFieldsCount",
+                        "RevitNew.AddPhotoButton",
+                        "RevitNew.MarkupButton",
+                        "RevitNew.OpenAttachButton",
                         "Menu.New.FromTemplate",
                         "Menu.New.ManageTemplates"
                     };

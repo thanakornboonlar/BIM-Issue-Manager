@@ -2068,13 +2068,25 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var knownAssignees = BuildKnownRevitAssignees();
             var isTeamAdmin = IsCurrentUserTeamAdmin();
             var userTokens = ResolveCurrentUserIdentityTokens();
+            var participantRole = ResolveCurrentUserRoleForIssue(issue);
+            var isOwnDraft = RevitCoordinateMath.IsIssueDraftCreator(issue, userTokens);
+            var canChangeStatus = !IsEffectivelyReadOnly && RevitCoordinateMath.CanChangeStatusInRevit(participantRole, isTeamAdmin, isOwnDraft);
             var canToggleVisibility = RevitCoordinateMath.CanChangeIssueVisibility(
                 isTeamAdmin,
                 issue,
                 !issue.IsPublished,
                 userTokens);
+            var customFields = _database.GetCustomFieldDefinitions(activeOnly: true);
 
-            using (var dlg = new RevitNewIssueForm(issue, TeamDirectoryScope, knownAssignees, canToggleVisibility))
+            using (var dlg = new RevitNewIssueForm(
+                issue,
+                TeamDirectoryScope,
+                knownAssignees,
+                canToggleVisibility,
+                canChangeStatus,
+                _modelKey,
+                customFields,
+                _attachmentService))
             {
                 if (dlg.ShowDialog(ResolveDialogOwner()) != DialogResult.OK)
                 {
@@ -2098,17 +2110,21 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     }
 
                     var watchers = WatcherDisciplineResolver.CanonicalizeWatchers(dlg.Watchers, teamMembers);
+                    var targetStatus = canChangeStatus ? dlg.Status : issue.Status;
                     issue.Update(
                         dlg.IssueTitle,
                         dlg.IssueDescription,
-                        issue.Status,
+                        targetStatus,
                         dlg.Priority,
                         assignee,
-                        issue.DueDate,
+                        dlg.DueDate,
                         dlg.Level,
                         dlg.LocationText,
-                        issue.RootCause);
+                        dlg.RootCause);
+                    issue.SetTypeAndSubtype(dlg.IssueType, dlg.IssueSubtype);
+                    issue.SetStartDate(dlg.StartDate);
                     issue.SetWatchers(watchers);
+                    issue.SetCustomFieldValues(dlg.CustomFieldValues);
 
                     var targetPublished = !dlg.CreateAsDraft;
                     if (RevitCoordinateMath.CanChangeIssueVisibility(isTeamAdmin, issue, targetPublished, userTokens))
@@ -2117,6 +2133,20 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     }
 
                     _database.Update(issue);
+
+                    if (_attachmentService != null)
+                    {
+                        foreach (var removed in dlg.PendingAttachmentRemovals)
+                        {
+                            _attachmentService.RemoveAttachment(issue.Id, removed);
+                        }
+
+                        foreach (var path in dlg.PendingAttachmentPaths)
+                        {
+                            _attachmentService.AddAttachment(issue.Id, path);
+                        }
+                    }
+
                     _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
                     _cloudSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                     _selectedIssueId = issue.Id;
@@ -2536,6 +2566,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             var db = _database;
             var imageService = _imageService;
+            var attachmentService = _attachmentService;
             var syncCoordinator = _syncCoordinator;
             var cloudSyncCoordinator = _cloudSyncCoordinator;
             var modelKey = _modelKey;
@@ -2581,8 +2612,16 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                         }
 
                         var knownAssignees = BuildKnownRevitAssignees();
+                        var customFields = db.GetCustomFieldDefinitions(activeOnly: true);
 
-                        using (var dlg = new RevitNewIssueForm(context, TeamDirectoryScope, knownAssignees, activeTemplate))
+                        using (var dlg = new RevitNewIssueForm(
+                            context,
+                            TeamDirectoryScope,
+                            knownAssignees,
+                            activeTemplate,
+                            modelKey,
+                            customFields,
+                            attachmentService))
                         {
                             if (dlg.ShowDialog(ResolveDialogOwner()) != DialogResult.OK)
                             {
@@ -2606,24 +2645,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                             var watchers = WatcherDisciplineResolver.CanonicalizeWatchers(dlg.Watchers, teamMembers);
                             var now = DateTime.UtcNow;
                             var actor = Loc.ResolveActorName();
-                            DateTime? templateDueDate = activeTemplate != null && activeTemplate.DefaultDueDaysOffset.HasValue
-                                ? now.Date.AddDays(activeTemplate.DefaultDueDaysOffset.Value)
-                                : (DateTime?)null;
-                            var templateRootCause = activeTemplate != null && !string.IsNullOrWhiteSpace(activeTemplate.DefaultRootCause)
-                                ? activeTemplate.DefaultRootCause
-                                : null;
-                            var templateIssueType = activeTemplate != null && !string.IsNullOrWhiteSpace(activeTemplate.IssueType)
-                                ? activeTemplate.IssueType
-                                : null;
-                            var templateIssueSubtype = activeTemplate != null && !string.IsNullOrWhiteSpace(activeTemplate.IssueSubtype)
-                                ? activeTemplate.IssueSubtype
-                                : null;
-
                             var createdIssue = new Issue(
                                 Guid.NewGuid(),
                                 dlg.IssueTitle,
                                 dlg.IssueDescription,
-                                activeTemplate != null ? activeTemplate.DefaultStatus : IssueStatus.Open,
+                                dlg.Status,
                                 dlg.Priority,
                                 assignee,
                                 now,
@@ -2631,20 +2657,20 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                                 IssueSourceType.Manual,
                                 null,
                                 null,
-                                templateDueDate,
+                                dlg.DueDate,
                                 dlg.Level,
                                 dlg.LocationText,
                                 0,
-                                templateRootCause,
+                                string.IsNullOrWhiteSpace(dlg.RootCause) ? null : dlg.RootCause,
                                 context.PinX,
                                 context.PinY,
                                 context.PinZ,
-                                templateIssueType,
-                                templateIssueSubtype,
-                                null,
+                                string.IsNullOrWhiteSpace(dlg.IssueType) ? null : dlg.IssueType,
+                                string.IsNullOrWhiteSpace(dlg.IssueSubtype) ? null : dlg.IssueSubtype,
+                                dlg.StartDate,
                                 !dlg.CreateAsDraft,
                                 watchers,
-                                null,
+                                dlg.CustomFieldValues,
                                 context.CoordinateMode,
                                 context.PinMetersX,
                                 context.PinMetersY,
@@ -2655,14 +2681,22 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                                 actor);
 
                             _database.Add(createdIssue);
-                            if (imageService != null
-                                && !string.IsNullOrWhiteSpace(context.SnapshotPngPath)
-                                && File.Exists(context.SnapshotPngPath))
+                            if (imageService != null && dlg.StagedSnapshots.Count > 0)
                             {
-                                using (var loaded = Image.FromFile(context.SnapshotPngPath))
-                                using (var bitmap = new Bitmap(loaded))
+                                foreach (var snap in dlg.StagedSnapshots)
                                 {
-                                    imageService.AddSnapshot(createdIssue.Id, bitmap);
+                                    if (snap != null)
+                                    {
+                                        imageService.AddSnapshot(createdIssue.Id, snap);
+                                    }
+                                }
+                            }
+
+                            if (attachmentService != null && dlg.PendingAttachmentPaths.Count > 0)
+                            {
+                                foreach (var path in dlg.PendingAttachmentPaths)
+                                {
+                                    attachmentService.AddAttachment(createdIssue.Id, path);
                                 }
                             }
 

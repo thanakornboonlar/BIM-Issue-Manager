@@ -111,6 +111,7 @@
     <Compile Include="..\Presentation\BeforeAfterImageCompareForm.cs" Link="Core\Presentation\BeforeAfterImageCompareForm.cs" />
     <Compile Include="..\Presentation\IssueCardListBox.cs" Link="Core\Presentation\IssueCardListBox.cs" />
     <Compile Include="..\Presentation\IssueHistoryForm.cs" Link="Core\Presentation\IssueHistoryForm.cs" />
+    <Compile Include="..\Presentation\IssueImageDrawingForm.cs" Link="Core\Presentation\IssueImageDrawingForm.cs" />
     <Compile Include="..\Presentation\MentionAutocompleteHelper.cs" Link="Core\Presentation\MentionAutocompleteHelper.cs" />
     <Compile Include="..\Presentation\PushpinPreviewPainter.cs" Link="Core\Presentation\PushpinPreviewPainter.cs" />
     <Compile Include="..\Presentation\SettingsForm.cs" Link="Core\Presentation\SettingsForm.cs" />
