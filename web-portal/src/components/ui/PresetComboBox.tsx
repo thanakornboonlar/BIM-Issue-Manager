@@ -35,6 +35,7 @@ interface MenuCoords {
   left: number;
   width: number;
   maxHeight: number;
+  portalTarget: HTMLElement;
 }
 
 export function PresetComboBox({
@@ -77,6 +78,7 @@ export function PresetComboBox({
   const updateMenuPosition = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
+    const portalTarget = (el.closest("dialog") as HTMLElement | null) ?? document.body;
     const rect = el.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom - 12;
     const spaceAbove = rect.top - 12;
@@ -89,6 +91,7 @@ export function PresetComboBox({
         left,
         width,
         maxHeight: Math.min(260, Math.max(120, spaceAbove)),
+        portalTarget,
       });
     } else {
       setCoords({
@@ -96,6 +99,7 @@ export function PresetComboBox({
         left,
         width,
         maxHeight: Math.min(260, Math.max(120, spaceBelow)),
+        portalTarget,
       });
     }
   }, []);
@@ -304,7 +308,7 @@ export function PresetComboBox({
               );
             })}
           </ul>,
-          document.body
+          coords.portalTarget
         )}
     </div>
   );
