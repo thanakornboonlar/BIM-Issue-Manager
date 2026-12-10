@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `4.0.0.1`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `4.0.1.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v4.0.1.0** | **Revit Dockable Pane Overhaul & Unified Desktop Design System**: ปรับ Header Revit 2 ชั้นไม่ทับซ้อน (`280–580px`), รวมวิธีสร้างประเด็นในปุ่ม `+ New \| ▾` Split-Button พร้อม Shared Templates, อัปเกรด `RevitNewIssueForm` (Status, Type/Subtype, Root Cause, Start/Due Date, Custom Fields, Markup, Attachments, Draft Recovery + แก้ `Cancel`) และจัดทำ `design-system/desktop/` กลาง | v22 | `BIMIssueManager-Setup-4.0.1.0.exe` |
 | **v4.0.0.1** | **Navisworks Cloud-Direct Status Bar Fix, Revit Manual Badge & Legacy Conflict Cleanup**: แก้แถบล่าง Navisworks แสดง `○ ออฟไลน์` ของ OneDrive ค้างเมื่อเชื่อม Cloud-Direct (แสดง `Cloud · rev #N` พร้อม Rich Tooltip EN/TH), เพิ่มป้าย `Cloud · Manual` ใน Revit และล้างไฟล์ `.bimsync` ขัดแย้งค้างจาก v3.x อัตโนมัติหลังเข้าโหมด Cloud-Direct | v22 | `BIMIssueManager-Setup-4.0.0.1.exe` |
 | **v4.0.0.0** | **Cloud-Direct API & SQLite Schema v22 Read/Offline Cache + Outbox**: ยกระดับ Cloud Sync (Navisworks & Revit) เป็น Cloud-Direct API (`/api/cloud-sync/snapshot`, `/api/cloud-sync/mutate`, `/api/cloud-sync/media-presign`) ยิงแก้ไขรายฟิลด์ตรงเข้า Supabase + Cloudflare R2 โดยไม่ใช้ `.bimsync` ใน Cloud Sync (ลดการชนกันเมื่อแก้คนละฟิลด์, อัปเกรด SQLite Schema v22 เพิ่ม `CloudSyncState` + `PendingCloudMutations` คิวออฟไลน์, ซิงก์ทันที 800ms/10s, รักษา Draft/`RevitUniqueId`/`.nwf` ViewpointReference, คง Manual `.bimsync` และ OneDrive) | v22 | `BIMIssueManager-Setup-4.0.0.0.exe` |
 | **v3.11.0.5** | **Wave 4 Desktop Navisworks/Revit Parity, Security & Installer Isolation**: ล็อกสิทธิ์ RBAC ครบทั้ง Metadata/Grid/Priority/Batch + โหมด Viewer Pull-Only ทั้ง Navisworks/Revit, ซิงก์ `ActiveCoordinateMode` & เพิ่มป้าย Draft/Publish/Edit/Delete พร้อม Lifecycle/Pushpin Queue ฝั่ง Revit, กัน ZIP Bomb ใน `.bimsync`/`.xlsx` + ล้าง XML Control Chars, กัน Batch Import `DoEvents` Re-entrancy + Retry `.operation` Lock, จัดลำดับ `RevitUniqueId` ก่อน `ElementId` และใส่ `--no-revit` ใน Navisworks UninstallString | v21 | `BIMIssueManager-Setup-3.11.0.5.exe` |
@@ -64,6 +65,22 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v4.0.1.0** (2026-12-10) — Revit Dockable Pane Overhaul & Unified Desktop Design System
+
+**English**
+
+- **Revit 2-Row Responsive Split Header (`RevitIssueManagerControl.Layout.cs`, `UiTheme.cs`)**: Replaced fixed-X header coordinates with a non-overlapping 2-row header (`34px` dark brand/bell/account/language row + `26px` light model/coordinate/sync row) powered by pure `DockHeaderLayoutMath` and `PillLabel.NaturalWidth`, automatically compacting account names to initials below `340px` and adding full-filename Rich Hover Tooltips (`Tip.Revit.DocName`).
+- **Unified `+ New | ▾` Split-Button & Shared Templates (`RevitCoordinateBridge.cs`, `RevitIssueManagerControl.cs`, `Domain/Issue.cs`)**: Added Smart 1-Click creation (`FromSelection` when elements selected, `PickObject(PointOnElement)` 3D pin pick when idle in 3D view) plus `▾` dropdown (`Pick 3D pin on model & create`, `Create from selected elements`, `Open form directly`, `New from template ▸`, and `Manage templates...`) sharing `IssueTemplateService` & `TemplateManagerForm` via `IssuePriorityDisplay.TryParseFlexible`.
+- **`RevitNewIssueForm` Full Navisworks Parity (`Revit/Presentation/RevitNewIssueForm.cs`)**: Fixed raw `Action.Cancel` → `Common.Cancel`, updated sync footer hint + bilingual Rich Tooltips across all buttons, and added `Status` (with RBAC), cascading `Issue Type → Subtype`, `Root Cause`, `Start Date / Due Date`, `Custom Fields` tab, multi-photo `+ Photo` + shared `IssueImageDrawingForm` Markup canvas, `Reference Attachments` with full Cancel rollback, and `IssueDraftStore` auto-save recovery.
+- **Unified Desktop Design System (`design-system/desktop/`, `AGENTS.md`, `GEMINI.md`)**: Codified shared WinForms tokens, 5-tier control heights, 4-tier responsive breakpoints, and host layouts for Navisworks, Revit, and Dialogs.
+
+**ภาษาไทย**
+
+- **แถบหัวข้อ Revit 2 ชั้นแบบ Responsive ไม่ทับซ้อน (`RevitIssueManagerControl.Layout.cs`, `UiTheme.cs`)**: เปลี่ยนจากพิกัดคงที่เป็น Header 2 ชั้น (`34px` แถบแบรนด์/กระดิ่ง/บัญชี/ภาษา + `26px` แถบชื่อโมเดล/โหมดพิกัด/สถานะซิงก์) คำนวณตำแหน่งผ่าน `DockHeaderLayoutMath` และ `PillLabel.NaturalWidth` รองรับหน้าต่างแคบ `280–580px` พร้อมย่อชื่อผู้ใช้เป็นอักษรย่ออัตโนมัติและเพิ่ม Tooltip ชื่อไฟล์เต็ม (`Tip.Revit.DocName`)
+- **รวมวิธีสร้างประเด็นในปุ่ม `+ สร้างใหม่ | ▾` Split-Button & เทมเพลตกลาง (`RevitCoordinateBridge.cs`, `RevitIssueManagerControl.cs`, `Domain/Issue.cs`)**: กดซ้ายเพื่อสร้างอัจฉริยะ (ดึงชิ้นงานที่เลือก หรือปักหมุด 3D บนผิวโมเดลอัตโนมัติ) และกด `▾` เพื่อเลือกโหมดปักหมุด 3D, ชิ้นงานที่เลือก, กรอกฟอร์มตรง, สร้างจากเทมเพลต ▸ และจัดการเทมเพลต... ร่วมกับ Navisworks
+- **อัปเกรดหน้าต่าง `RevitNewIssueForm` ครบระดับ Navisworks (Option A)**: แก้ปุ่ม `Action.Cancel` → `ยกเลิก`, อัปเดตข้อความ Footer & Rich Hover Tooltips 2 ภาษาครบทุกปุ่ม, เพิ่ม `Status` (ตรวจสิทธิ์ RBAC), `Type → Subtype`, `Root Cause`, `Start / Due Date`, แท็บ `Custom Fields`, เพิ่มรูป/วาด Markup ด้วย `IssueImageDrawingForm`, ช่องแนบไฟล์ `Attachments` (กด Cancel ย้อนกลับหมด) และกู้คืนร่างอัตโนมัติ `IssueDraftStore`
+- **สร้างมาตรฐาน Desktop Design System กลาง (`design-system/desktop/`, `AGENTS.md`, `GEMINI.md`)**: รวมสเปก Token, ความสูง 5 ระดับ, Breakpoint 4 ช่วง และโครงสร้างหน้าจอของทั้ง Navisworks, Revit และ Dialogs ไว้ที่เดียว
 
 ### **v4.0.0.1** (2026-12-08) — Navisworks Cloud-Direct Status Bar Fix, Revit Manual Badge & Legacy Conflict Cleanup
 
