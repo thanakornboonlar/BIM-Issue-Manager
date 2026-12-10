@@ -118,6 +118,50 @@ namespace BIMIssueManager.AddIn.Domain
         Critical
     }
 
+    public static class IssuePriorityDisplay
+    {
+        public static bool TryParseFlexible(string value, out IssuePriority priority)
+        {
+            priority = IssuePriority.Normal;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+
+            var trimmed = value.Trim();
+            if (Enum.TryParse(trimmed, true, out priority) && Enum.IsDefined(typeof(IssuePriority), priority))
+            {
+                return true;
+            }
+
+            if (string.Equals(trimmed, "ต่ำ", StringComparison.Ordinal))
+            {
+                priority = IssuePriority.Low;
+                return true;
+            }
+
+            if (string.Equals(trimmed, "ปกติ", StringComparison.Ordinal))
+            {
+                priority = IssuePriority.Normal;
+                return true;
+            }
+
+            if (string.Equals(trimmed, "สูง", StringComparison.Ordinal))
+            {
+                priority = IssuePriority.High;
+                return true;
+            }
+
+            if (string.Equals(trimmed, "วิกฤต", StringComparison.Ordinal))
+            {
+                priority = IssuePriority.Critical;
+                return true;
+            }
+
+            return false;
+        }
+    }
+
     public enum IssueSourceType
     {
         Manual,

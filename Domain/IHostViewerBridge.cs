@@ -10,6 +10,14 @@ namespace BIMIssueManager.AddIn.Domain
         Keep = 2
     }
 
+    public enum HostNewIssueCaptureMode
+    {
+        SmartAuto = 0,
+        PickPin = 1,
+        FromSelection = 2,
+        DirectForm = 3
+    }
+
     public sealed class JumpToIssueOptions
     {
         public double SectionBoxPaddingMeters { get; set; } = 3.0;
@@ -63,6 +71,8 @@ namespace BIMIssueManager.AddIn.Domain
     public sealed class HostNewIssueContext
     {
         public bool Succeeded { get; set; }
+        public bool Canceled { get; set; }
+        public HostNewIssueCaptureMode CaptureModeUsed { get; set; } = HostNewIssueCaptureMode.FromSelection;
         public string Message { get; set; } = string.Empty;
         public CoordinateSystemMode CoordinateMode { get; set; } = CoordinateSystemMode.Shared;
         public double? PinX { get; set; }
@@ -97,5 +107,6 @@ namespace BIMIssueManager.AddIn.Domain
         void PickPushpinInViewport(Action<HostPinPickResult> onIssuePicked);
         void CaptureActiveViewSnapshot(Action<string, string> onCapturedTempPngPath);
         void CaptureNewIssueContext(Action<HostNewIssueContext> onCompleted);
+        void CaptureNewIssueContext(HostNewIssueCaptureMode mode, Action<HostNewIssueContext> onCompleted);
     }
 }

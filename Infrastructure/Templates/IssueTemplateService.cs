@@ -6,7 +6,6 @@ using System.Linq;
 using System.Text;
 using System.Xml;
 using BIMIssueManager.AddIn.Domain;
-using BIMIssueManager.AddIn.Infrastructure.Excel;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
@@ -201,7 +200,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Templates
                 IssueStatusDisplay.TryParseFlexible(el["DefaultStatus"]?.InnerText, out status);
 
                 IssuePriority priority = IssuePriority.Normal;
-                IssueExcelService.TryParsePriorityFlexible(el["DefaultPriority"]?.InnerText, out priority);
+                IssuePriorityDisplay.TryParseFlexible(el["DefaultPriority"]?.InnerText, out priority);
 
                 int? dueOffset = null;
                 var offsetText = el["DefaultDueDaysOffset"]?.InnerText?.Trim();

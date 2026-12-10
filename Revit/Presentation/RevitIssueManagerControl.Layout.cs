@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
+using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Presentation;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
@@ -24,6 +25,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private Panel _toolbarPanel;
         private Button _newIssueButton;
+        private Button _newIssueDropdownButton;
+        private ContextMenuStrip _newIssueMenu;
         private Button _syncNowButton;
         private Button _cloudSyncButton;
         private Button _oneDriveButton;
@@ -334,9 +337,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             };
             _toolbarPanel.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, _toolbarPanel.ClientSize);
 
-            _newIssueButton = new Button { Text = Loc.Get("RevitNew.Button") };
+            _newIssueButton = new Button { Text = Loc.Get("RevitNew.Button"), UseMnemonic = false };
             UiTheme.StylePrimaryButton(_newIssueButton);
-            _newIssueButton.Click += (s, e) => StartNewIssueFromRevit();
+            _newIssueButton.Click += (s, e) => StartNewIssueFromRevit(HostNewIssueCaptureMode.SmartAuto);
+
+            _newIssueDropdownButton = new Button { Text = "▾", UseMnemonic = false };
+            UiTheme.StylePrimaryButton(_newIssueDropdownButton);
+            _newIssueDropdownButton.AutoSize = false;
+            _newIssueDropdownButton.Padding = Padding.Empty;
+            _newIssueDropdownButton.Size = new Size(22, 26);
+            _newIssueDropdownButton.Click += (s, e) => ShowNewIssueMenu();
+            _newIssueMenu = new ContextMenuStrip { Font = UiTheme.BodyFont, ShowImageMargin = false };
 
             _syncNowButton = new Button { Text = Loc.Get("Revit.SyncNowButton") };
             UiTheme.StyleActionButton(_syncNowButton);
@@ -373,6 +384,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _toolbarOverflowMenu = new ContextMenuStrip();
 
             _toolbarPanel.Controls.Add(_newIssueButton);
+            _toolbarPanel.Controls.Add(_newIssueDropdownButton);
             _toolbarPanel.Controls.Add(_syncNowButton);
             _toolbarPanel.Controls.Add(_cloudSyncButton);
             _toolbarPanel.Controls.Add(_oneDriveButton);

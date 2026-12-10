@@ -17,6 +17,7 @@ using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.Spatial;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
+using BIMIssueManager.AddIn.Infrastructure.Templates;
 using BIMIssueManager.AddIn.Presentation;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
@@ -2510,6 +2511,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         public void StartNewIssueFromRevit()
         {
+            StartNewIssueFromRevit(HostNewIssueCaptureMode.SmartAuto, null);
+        }
+
+        public void StartNewIssueFromRevit(HostNewIssueCaptureMode mode, IssueTemplate template = null)
+        {
             if (_database == null)
             {
                 ShowToast(Loc.Get("Revit.SaveModelHint"), isWarning: true);
@@ -2533,7 +2539,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var syncCoordinator = _syncCoordinator;
             var cloudSyncCoordinator = _cloudSyncCoordinator;
             var modelKey = _modelKey;
-            _bridge.CaptureNewIssueContext(context =>
+            var activeTemplate = template?.Clone();
+            _bridge.CaptureNewIssueContext(mode, context =>
             {
                 if (IsDisposed || Disposing)
                 {
@@ -2546,6 +2553,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     try
                     {
                         if (!ReferenceEquals(db, _database) || !string.Equals(modelKey, _modelKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return;
+                        }
+
+                        if (context != null && context.Canceled)
                         {
                             return;
                         }
@@ -2570,7 +2582,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
                         var knownAssignees = BuildKnownRevitAssignees();
 
-                        using (var dlg = new RevitNewIssueForm(context, TeamDirectoryScope, knownAssignees))
+                        using (var dlg = new RevitNewIssueForm(context, TeamDirectoryScope, knownAssignees, activeTemplate))
                         {
                             if (dlg.ShowDialog(ResolveDialogOwner()) != DialogResult.OK)
                             {
@@ -2594,11 +2606,24 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                             var watchers = WatcherDisciplineResolver.CanonicalizeWatchers(dlg.Watchers, teamMembers);
                             var now = DateTime.UtcNow;
                             var actor = Loc.ResolveActorName();
+                            DateTime? templateDueDate = activeTemplate != null && activeTemplate.DefaultDueDaysOffset.HasValue
+                                ? now.Date.AddDays(activeTemplate.DefaultDueDaysOffset.Value)
+                                : (DateTime?)null;
+                            var templateRootCause = activeTemplate != null && !string.IsNullOrWhiteSpace(activeTemplate.DefaultRootCause)
+                                ? activeTemplate.DefaultRootCause
+                                : null;
+                            var templateIssueType = activeTemplate != null && !string.IsNullOrWhiteSpace(activeTemplate.IssueType)
+                                ? activeTemplate.IssueType
+                                : null;
+                            var templateIssueSubtype = activeTemplate != null && !string.IsNullOrWhiteSpace(activeTemplate.IssueSubtype)
+                                ? activeTemplate.IssueSubtype
+                                : null;
+
                             var createdIssue = new Issue(
                                 Guid.NewGuid(),
                                 dlg.IssueTitle,
                                 dlg.IssueDescription,
-                                IssueStatus.Open,
+                                activeTemplate != null ? activeTemplate.DefaultStatus : IssueStatus.Open,
                                 dlg.Priority,
                                 assignee,
                                 now,
@@ -2606,16 +2631,16 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                                 IssueSourceType.Manual,
                                 null,
                                 null,
-                                null,
+                                templateDueDate,
                                 dlg.Level,
                                 dlg.LocationText,
                                 0,
-                                null,
+                                templateRootCause,
                                 context.PinX,
                                 context.PinY,
                                 context.PinZ,
-                                null,
-                                null,
+                                templateIssueType,
+                                templateIssueSubtype,
                                 null,
                                 !dlg.CreateAsDraft,
                                 watchers,
@@ -2997,6 +3022,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             {
                 _newIssueButton.Enabled = enabled && !IsEffectivelyReadOnly;
             }
+            if (_newIssueDropdownButton != null)
+            {
+                _newIssueDropdownButton.Enabled = _newIssueButton != null ? _newIssueButton.Enabled : (enabled && !IsEffectivelyReadOnly);
+            }
             _syncNowButton.Enabled = enabled;
             _oneDriveButton.Enabled = enabled;
             if (_activityBellButton != null) _activityBellButton.Enabled = enabled;
@@ -3295,6 +3324,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             SetTip(_coordBadge, ShouldShowLegacyOneDriveUi() ? "Tip.Revit.CoordBadge" : "Tip.Revit.CloudSync");
             SetTip(_syncBadge, _cloudSyncCoordinator != null ? "Tip.CloudDirectStatus" : "Tip.Revit.SyncBadge");
             SetTip(_newIssueButton, "RevitNew.ButtonTip");
+            SetTip(_newIssueDropdownButton, "Tip.RevitNew.Dropdown");
             SetTip(_syncNowButton, "Tip.Revit.SyncNow");
             SetTip(_cloudSyncButton, "Tip.Revit.CloudSync");
             SetTip(_oneDriveButton, "Tip.Revit.OneDriveFolder");
@@ -3368,9 +3398,168 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _toolTip?.SetToolTip(_coordBadge, Loc.Get(showLegacy ? "Tip.Revit.CoordBadge" : "Tip.Revit.CloudSync"));
             if (!showLegacy)
                 _oneDriveButton.Visible = false;
-            var buttons = new[] { _newIssueButton, _syncNowButton, _cloudSyncButton, _oneDriveButton, _pushpinsButton, _pickPinButton, _settingsButton }
-                .Where(button => showLegacy || button != _oneDriveButton).ToArray();
-            ArrangePriorityPlusBar(_toolbarPanel, buttons, _toolbarMoreButton, alwaysKeepMoreVisible: true);
+
+            if (_toolbarPanel == null || _newIssueButton == null || _newIssueDropdownButton == null || _toolbarMoreButton == null)
+            {
+                return;
+            }
+
+            var secondaryButtons = new[] { _syncNowButton, _cloudSyncButton, _oneDriveButton, _pushpinsButton, _pickPinButton, _settingsButton }
+                .Where(button => button != null && (showLegacy || button != _oneDriveButton))
+                .ToArray();
+
+            const int gap = 4;
+            const int widthBuffer = 10;
+            const int dropWidth = 22;
+            var leftPad = _toolbarPanel.Padding.Left;
+            var rightPad = _toolbarPanel.Padding.Right;
+            var barWidth = _toolbarPanel.ClientSize.Width;
+            if (barWidth <= 20)
+            {
+                return;
+            }
+
+            _toolbarMoreButton.AutoSize = true;
+            var moreWidth = Math.Max(34, _toolbarMoreButton.PreferredSize.Width + 6);
+            var y = Math.Max(2, (_toolbarPanel.ClientSize.Height - 26) / 2);
+
+            var mainWidth = _newIssueButton.PreferredSize.Width + widthBuffer;
+            _newIssueButton.Visible = true;
+            _newIssueButton.SetBounds(leftPad, y, mainWidth, 26);
+
+            _newIssueDropdownButton.Visible = true;
+            _newIssueDropdownButton.SetBounds(_newIssueButton.Right + 1, y, dropWidth, 26);
+
+            var x = _newIssueDropdownButton.Right + gap;
+            var maxRight = barWidth - rightPad - moreWidth - gap;
+            for (var i = 0; i < secondaryButtons.Length; i++)
+            {
+                var btn = secondaryButtons[i];
+                var btnWidth = btn.PreferredSize.Width + widthBuffer;
+                if (x + btnWidth <= maxRight)
+                {
+                    btn.Visible = true;
+                    btn.SetBounds(x, y, btnWidth, 26);
+                    x += btnWidth + gap;
+                }
+                else
+                {
+                    btn.Visible = false;
+                }
+            }
+
+            _toolbarMoreButton.Visible = true;
+            _toolbarMoreButton.SetBounds(Math.Max(_newIssueDropdownButton.Right + gap, barWidth - rightPad - moreWidth), y, moreWidth, 26);
+        }
+
+        private void ShowNewIssueMenu()
+        {
+            if (_newIssueMenu == null || _newIssueButton == null || _newIssueButton.IsDisposed)
+            {
+                return;
+            }
+
+            UiTheme.AttachMenuRichToolTips(_newIssueMenu);
+            _newIssueMenu.Items.Clear();
+
+            var canCreate = _newIssueButton.Enabled;
+            var pickPinItem = new ToolStripMenuItem(
+                Loc.Get("RevitNew.MenuPickPin").Replace("&", "&&"),
+                null,
+                (s, e) => StartNewIssueFromRevit(HostNewIssueCaptureMode.PickPin))
+            {
+                Enabled = canCreate,
+                ToolTipText = Loc.Get("Tip.RevitNew.MenuPickPin")
+            };
+
+            var fromSelItem = new ToolStripMenuItem(
+                Loc.Get("RevitNew.MenuFromSelection").Replace("&", "&&"),
+                null,
+                (s, e) => StartNewIssueFromRevit(HostNewIssueCaptureMode.FromSelection))
+            {
+                Enabled = canCreate,
+                ToolTipText = Loc.Get("Tip.RevitNew.MenuFromSelection")
+            };
+
+            var directFormItem = new ToolStripMenuItem(
+                Loc.Get("RevitNew.MenuDirectForm").Replace("&", "&&"),
+                null,
+                (s, e) => StartNewIssueFromRevit(HostNewIssueCaptureMode.DirectForm))
+            {
+                Enabled = canCreate,
+                ToolTipText = Loc.Get("Tip.RevitNew.MenuDirectForm")
+            };
+
+            var fromTemplateMenu = new ToolStripMenuItem(Loc.Get("Menu.New.FromTemplate").Replace("&", "&&"))
+            {
+                ToolTipText = Loc.Get("Tip.RevitNew.MenuFromTemplate")
+            };
+
+            var templates = IssueTemplateService.LoadAll();
+            foreach (var tpl in templates)
+            {
+                var selectedTemplate = tpl.Clone();
+                var tplItem = new ToolStripMenuItem((selectedTemplate.Name ?? string.Empty).Replace("&", "&&"));
+
+                var tplPickItem = new ToolStripMenuItem(
+                    Loc.Get("RevitNew.MenuPickPin").Replace("&", "&&"),
+                    null,
+                    (s, e) => StartNewIssueFromRevit(HostNewIssueCaptureMode.PickPin, selectedTemplate))
+                {
+                    Enabled = canCreate,
+                    ToolTipText = Loc.Get("Tip.RevitNew.MenuPickPin")
+                };
+
+                var tplSelItem = new ToolStripMenuItem(
+                    Loc.Get("RevitNew.MenuFromSelection").Replace("&", "&&"),
+                    null,
+                    (s, e) => StartNewIssueFromRevit(HostNewIssueCaptureMode.FromSelection, selectedTemplate))
+                {
+                    Enabled = canCreate,
+                    ToolTipText = Loc.Get("Tip.RevitNew.MenuFromSelection")
+                };
+
+                var tplDirectItem = new ToolStripMenuItem(
+                    Loc.Get("RevitNew.MenuDirectForm").Replace("&", "&&"),
+                    null,
+                    (s, e) => StartNewIssueFromRevit(HostNewIssueCaptureMode.DirectForm, selectedTemplate))
+                {
+                    Enabled = canCreate,
+                    ToolTipText = Loc.Get("Tip.RevitNew.MenuDirectForm")
+                };
+
+                tplItem.DropDownItems.Add(tplPickItem);
+                tplItem.DropDownItems.Add(tplSelItem);
+                tplItem.DropDownItems.Add(tplDirectItem);
+                fromTemplateMenu.DropDownItems.Add(tplItem);
+            }
+
+            fromTemplateMenu.Enabled = canCreate && templates.Count > 0;
+
+            var manageTemplatesItem = new ToolStripMenuItem(
+                Loc.Get("Menu.New.ManageTemplates").Replace("&", "&&"),
+                null,
+                (s, e) => OpenTemplateManagerFromRevit())
+            {
+                ToolTipText = Loc.Get("Tip.RevitNew.MenuManageTemplates")
+            };
+
+            _newIssueMenu.Items.Add(pickPinItem);
+            _newIssueMenu.Items.Add(fromSelItem);
+            _newIssueMenu.Items.Add(directFormItem);
+            _newIssueMenu.Items.Add(new ToolStripSeparator());
+            _newIssueMenu.Items.Add(fromTemplateMenu);
+            _newIssueMenu.Items.Add(manageTemplatesItem);
+
+            _newIssueMenu.Show(_newIssueButton, new Point(0, _newIssueButton.Height));
+        }
+
+        private void OpenTemplateManagerFromRevit()
+        {
+            using (var dialog = new TemplateManagerForm(BuildKnownRevitAssignees(), TeamDirectoryScope))
+            {
+                dialog.ShowDialog(ResolveDialogOwner());
+            }
         }
 
         private void ArrangeQuickViewOverflow()
@@ -3934,6 +4123,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 _cardContextMenu?.Dispose();
                 _cardContextMenu = null;
                 _toolbarOverflowMenu?.Dispose();
+                _newIssueMenu?.Dispose();
+                _newIssueMenu = null;
                 _quickOverflowMenu?.Dispose();
                 _actionOverflowMenu?.Dispose();
                 _statusChangeMenu?.Dispose();

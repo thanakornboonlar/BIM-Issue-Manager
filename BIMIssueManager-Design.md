@@ -1,4 +1,4 @@
-﻿# BIM Issue Manager — Software Design
+# BIM Issue Manager — Software Design
 
 เอกสารนี้เป็นข้อกำหนดตั้งต้นสำหรับพัฒนา Navisworks Add-in ด้วย C# โดยยึดโปรเจกต์ปัจจุบันเป็นฐาน และแยกสิ่งที่ยืนยันแล้วออกจากสมมติฐานที่ต้องตรวจสอบระหว่างทำ prototype
 

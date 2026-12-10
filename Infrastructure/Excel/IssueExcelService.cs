@@ -1949,43 +1949,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
         private static bool TryParsePriority(string value, out IssuePriority priority)
         {
-            priority = IssuePriority.Normal;
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                return false;
-            }
-
-            var trimmed = value.Trim();
-            if (Enum.TryParse(trimmed, true, out priority) && Enum.IsDefined(typeof(IssuePriority), priority))
-            {
-                return true;
-            }
-
-            if (string.Equals(trimmed, "ต่ำ", StringComparison.Ordinal))
-            {
-                priority = IssuePriority.Low;
-                return true;
-            }
-
-            if (string.Equals(trimmed, "ปกติ", StringComparison.Ordinal))
-            {
-                priority = IssuePriority.Normal;
-                return true;
-            }
-
-            if (string.Equals(trimmed, "สูง", StringComparison.Ordinal))
-            {
-                priority = IssuePriority.High;
-                return true;
-            }
-
-            if (string.Equals(trimmed, "วิกฤต", StringComparison.Ordinal))
-            {
-                priority = IssuePriority.Critical;
-                return true;
-            }
-
-            return false;
+            return IssuePriorityDisplay.TryParseFlexible(value, out priority);
         }
 
         private static bool TryParseSourceType(string value, out IssueSourceType sourceType)

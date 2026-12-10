@@ -121,6 +121,7 @@ namespace BIMIssueManager.RegressionTests
             RunPure("BatchEditForm and TemplateManagerForm Pick buttons render unclipped in EN and TH", TestBatchAndTemplatePickButtonBounds);
             RunPure("ActivityBellButton renders 0, 3, 16, and 99+ states cleanly", TestActivityBellButtonStates);
             RunPure("Revit dock header responsive layout never overlaps across narrow and wide widths", TestDockHeaderResponsiveLayout);
+            RunPure("Revit unified + New split-button EN/TH tooltips and IssuePriorityDisplay parsing", TestRevitNewSplitButtonAndPriorityParsing);
             RunPure("ActivityNotificationPopover renders Style B, filters Unread, jumps/opens details, and preselects TeamActivityForm", TestActivityNotificationPopoverStyleB);
             RunPure("Rich UiTheme ToolTip configures 1200ms delay, parses title/body/hint, and measures EN/TH tooltips cleanly", TestRichUiThemeToolTip);
             RunSqlite("ReportBuilderForm PreparedBy Pick button renders unclipped in EN and TH", TestReportBuilderPickButtonBounds);
@@ -1163,6 +1164,91 @@ namespace BIMIssueManager.RegressionTests
             if (pillError != null)
             {
                 throw new Exception("PillLabel NaturalWidth test failed: " + pillError.Message, pillError);
+            }
+        }
+
+        private static void TestRevitNewSplitButtonAndPriorityParsing()
+        {
+            True(IssuePriorityDisplay.TryParseFlexible("low", out var pLow) && pLow == IssuePriority.Low, "EN Low");
+            True(IssuePriorityDisplay.TryParseFlexible("Normal", out var pNorm) && pNorm == IssuePriority.Normal, "EN Normal");
+            True(IssuePriorityDisplay.TryParseFlexible("HIGH", out var pHigh) && pHigh == IssuePriority.High, "EN High");
+            True(IssuePriorityDisplay.TryParseFlexible("Critical", out var pCrit) && pCrit == IssuePriority.Critical, "EN Critical");
+            True(IssuePriorityDisplay.TryParseFlexible("ต่ำ", out var pThLow) && pThLow == IssuePriority.Low, "TH Low");
+            True(IssuePriorityDisplay.TryParseFlexible("ปกติ", out var pThNorm) && pThNorm == IssuePriority.Normal, "TH Normal");
+            True(IssuePriorityDisplay.TryParseFlexible("สูง", out var pThHigh) && pThHigh == IssuePriority.High, "TH High");
+            True(IssuePriorityDisplay.TryParseFlexible("วิกฤต", out var pThCrit) && pThCrit == IssuePriority.Critical, "TH Critical");
+            True(!IssuePriorityDisplay.TryParseFlexible("not-a-priority", out _), "Invalid priority rejected");
+
+            var templates = BIMIssueManager.AddIn.Infrastructure.Templates.IssueTemplateService.LoadAll();
+            True(templates != null && templates.Count > 0, "IssueTemplateService.LoadAll returns starter templates");
+
+            var savedSettings = new AppSettings { Language = Loc.CurrentLanguage };
+            Exception uiError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    var tipKeys = new[]
+                    {
+                        "RevitNew.ButtonTip",
+                        "Tip.RevitNew.Dropdown",
+                        "Tip.RevitNew.MenuPickPin",
+                        "Tip.RevitNew.MenuFromSelection",
+                        "Tip.RevitNew.MenuDirectForm",
+                        "Tip.RevitNew.MenuFromTemplate",
+                        "Tip.RevitNew.MenuManageTemplates",
+                        "Tip.Revit.DocName"
+                    };
+                    var plainKeys = new[]
+                    {
+                        "RevitNew.MenuPickPin",
+                        "RevitNew.MenuFromSelection",
+                        "RevitNew.MenuDirectForm",
+                        "RevitNew.PickPinStatusPrompt",
+                        "RevitNew.PickedPinNote",
+                        "RevitNew.DirectFormNote",
+                        "Menu.New.FromTemplate",
+                        "Menu.New.ManageTemplates"
+                    };
+
+                    foreach (var lang in new[] { AppLanguage.English, AppLanguage.Thai })
+                    {
+                        Loc.ApplySettings(new AppSettings { Language = lang }, persist: false);
+                        foreach (var key in plainKeys)
+                        {
+                            var val = Loc.Get(key);
+                            True(!string.IsNullOrWhiteSpace(val) && !string.Equals(val, key, StringComparison.Ordinal),
+                                $"Plain key {key} missing for {lang}");
+                        }
+
+                        foreach (var key in tipKeys)
+                        {
+                            var raw = Loc.Get(key);
+                            True(!string.IsNullOrWhiteSpace(raw) && !string.Equals(raw, key, StringComparison.Ordinal),
+                                $"Tip key {key} missing for {lang}");
+                            UiTheme.ParseRichToolTipText(raw, out var title, out var body, out _);
+                            True(!string.IsNullOrWhiteSpace(title) && !string.IsNullOrWhiteSpace(body),
+                                $"Tip key {key} must have Title + Description for {lang}");
+                            var size = UiTheme.MeasureRichToolTipSize(raw);
+                            True(size.Width >= 90 && size.Width <= 330, $"Tip key {key} width out of bounds: {size.Width}");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    uiError = ex;
+                }
+                finally
+                {
+                    Loc.ApplySettings(savedSettings, persist: false);
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            True(sta.Join(TimeSpan.FromSeconds(15)), "Revit + New split-button localization STA test completed");
+            if (uiError != null)
+            {
+                throw new Exception("Revit + New split-button test failed: " + uiError.Message, uiError);
             }
         }
 

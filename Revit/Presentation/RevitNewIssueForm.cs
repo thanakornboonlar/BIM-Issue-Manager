@@ -20,6 +20,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
     {
         private readonly HostNewIssueContext _context;
         private readonly Issue _editingIssue;
+        private readonly IssueTemplate _template;
         private readonly bool _canChangeVisibility = true;
         private readonly string _teamSyncFolder;
         private readonly IList<string> _knownAssignees;
@@ -54,11 +55,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         public RevitNewIssueForm(
             HostNewIssueContext context,
             string teamSyncFolder,
-            IList<string> knownAssignees = null)
+            IList<string> knownAssignees = null,
+            IssueTemplate template = null)
         {
             _context = context ?? throw new ArgumentNullException(nameof(context));
             _teamSyncFolder = teamSyncFolder;
             _knownAssignees = knownAssignees ?? Array.Empty<string>();
+            _template = template?.Clone();
 
             Text = Loc.Get("RevitNew.WindowTitle");
             StartPosition = FormStartPosition.CenterParent;
@@ -67,6 +70,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             UiTheme.ApplyForm(this);
 
             BuildLayout();
+            ApplyTemplateDefaults();
             LoadSnapshotPreview();
         }
 
@@ -523,11 +527,20 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
 
             var parts = new List<string>();
+            if (_context.CaptureModeUsed == HostNewIssueCaptureMode.PickPin)
+            {
+                parts.Add(Loc.Get("RevitNew.PickedPinNote"));
+            }
+            else if (_context.CaptureModeUsed == HostNewIssueCaptureMode.DirectForm)
+            {
+                parts.Add(Loc.Get("RevitNew.DirectFormNote"));
+            }
+
             if (_context.ElementRefs != null && _context.ElementRefs.Count > 0)
             {
                 parts.Add("Elements: " + SpatialMetadataSerializer.FormatCopyableElementIds(_context.ElementRefs.ToList()));
             }
-            else
+            else if (_context.CaptureModeUsed == HostNewIssueCaptureMode.FromSelection)
             {
                 parts.Add(Loc.Get("RevitNew.NoSelectionNote"));
             }
@@ -535,6 +548,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             if (_context.PinMetersX.HasValue && _context.PinMetersY.HasValue && _context.PinMetersZ.HasValue)
             {
                 parts.Add($"3D Pin ({_context.CoordinateMode}): ({_context.PinMetersX.Value:0.00}, {_context.PinMetersY.Value:0.00}, {_context.PinMetersZ.Value:0.00} m)");
+            }
+
+            if (_template != null && !string.IsNullOrWhiteSpace(_template.Name))
+            {
+                parts.Add($"Template: {_template.Name}");
             }
 
             return string.Join("  ·  ", parts);
@@ -561,6 +579,40 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 updated => _watchersBox.Text = updated,
                 _knownAssignees,
                 _teamSyncFolder);
+        }
+
+        private void ApplyTemplateDefaults()
+        {
+            if (_template == null || _editingIssue != null)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_template.TitlePrefix))
+            {
+                _titleBox.Text = _template.TitlePrefix;
+                _titleBox.SelectionStart = _titleBox.Text.Length;
+                _titleBox.SelectionLength = 0;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_template.DefaultDescription))
+            {
+                _descriptionBox.Text = _template.DefaultDescription;
+            }
+
+            _priorityCombo.SelectedItem = _template.DefaultPriority;
+
+            if (!string.IsNullOrWhiteSpace(_template.DefaultAssignee))
+            {
+                _assigneeBox.Text = _template.DefaultAssignee;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_template.WatchersDisplay))
+            {
+                _watchersBox.Text = _template.WatchersDisplay;
+            }
+
+            _draftCheck.Checked = !_template.DefaultIsPublished;
         }
 
         private void PopulateForEdit(Issue existingIssue)

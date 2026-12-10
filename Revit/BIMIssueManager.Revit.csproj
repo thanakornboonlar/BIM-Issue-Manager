@@ -96,6 +96,7 @@
     <Compile Include="..\Infrastructure\Sync\SyncTransportPolicy.cs" Link="Core\Infrastructure\Sync\SyncTransportPolicy.cs" />
     <Compile Include="..\Presentation\SyncTransportPrompt.cs" Link="Core\Presentation\SyncTransportPrompt.cs" />
     <Compile Include="..\Infrastructure\Sync\TeamDirectoryService.cs" Link="Core\Infrastructure\Sync\TeamDirectoryService.cs" />
+    <Compile Include="..\Infrastructure\Templates\IssueTemplateService.cs" Link="Core\Infrastructure\Templates\IssueTemplateService.cs" />
     <Compile Include="..\Infrastructure\Viewpoints\DocumentRecovery.cs" Link="Core\Infrastructure\Viewpoints\DocumentRecovery.cs" />
 
     <Compile Include="..\Presentation\Localization\Loc.cs" Link="Core\Presentation\Localization\Loc.cs" />
@@ -117,6 +118,7 @@
     <Compile Include="..\Presentation\ActivityNotificationPopover.cs" Link="Core\Presentation\ActivityNotificationPopover.cs" />
     <Compile Include="..\Presentation\TeamActivityForm.cs" Link="Core\Presentation\TeamActivityForm.cs" />
     <Compile Include="..\Presentation\TeamDirectoryPickerHelper.cs" Link="Core\Presentation\TeamDirectoryPickerHelper.cs" />
+    <Compile Include="..\Presentation\TemplateManagerForm.cs" Link="Core\Presentation\TemplateManagerForm.cs" />
     <Compile Include="..\Presentation\UiTheme.cs" Link="Core\Presentation\UiTheme.cs" />
   </ItemGroup>
 

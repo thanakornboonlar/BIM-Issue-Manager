@@ -1422,6 +1422,11 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
 
         public void CaptureNewIssueContext(Action<HostNewIssueContext> onCompleted)
         {
+            CaptureNewIssueContext(HostNewIssueCaptureMode.SmartAuto, onCompleted);
+        }
+
+        public void CaptureNewIssueContext(HostNewIssueCaptureMode mode, Action<HostNewIssueContext> onCompleted)
+        {
             var targetKey = _activeDocKey;
             var activeMode = _activeCoordinateMode;
             _queue.Enqueue(uiApp =>
@@ -1449,9 +1454,51 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                     return;
                 }
 
+                var effectiveMode = mode;
+                if (effectiveMode == HostNewIssueCaptureMode.SmartAuto)
+                {
+                    var hasSelection = false;
+                    var selRefsCheck = uidoc.Selection?.GetReferences();
+                    if (selRefsCheck != null)
+                    {
+                        foreach (var r in selRefsCheck)
+                        {
+                            if (r != null && r.LinkedElementId != ElementId.InvalidElementId)
+                            {
+                                hasSelection = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!hasSelection)
+                    {
+                        var selIdsCheck = uidoc.Selection?.GetElementIds();
+                        if (selIdsCheck != null)
+                        {
+                            foreach (var eid in selIdsCheck)
+                            {
+                                var elem = doc.GetElement(eid);
+                                if (elem != null && !(elem is RevitLinkInstance))
+                                {
+                                    hasSelection = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    effectiveMode = hasSelection
+                        ? HostNewIssueCaptureMode.FromSelection
+                        : (uidoc.ActiveView is View3D
+                            ? HostNewIssueCaptureMode.PickPin
+                            : HostNewIssueCaptureMode.DirectForm);
+                }
+
                 var ctx = new HostNewIssueContext
                 {
                     Succeeded = true,
+                    CaptureModeUsed = effectiveMode,
                     CoordinateMode = activeMode
                 };
 
@@ -1501,86 +1548,141 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                         }
                     }
 
-                    // Collect selected references (both host & linked elements).
-                    var selRefs = uidoc.Selection?.GetReferences();
-                    if (selRefs != null)
+                    void TryAddLinkRef(Reference r)
                     {
-                        foreach (var r in selRefs)
+                        var linkInst = doc.GetElement(r.ElementId) as RevitLinkInstance;
+                        var linkDoc = linkInst?.GetLinkDocument();
+                        var linkElem = linkDoc?.GetElement(r.LinkedElementId);
+                        if (linkElem == null)
                         {
-                            if (r == null) continue;
-                            if (r.LinkedElementId != ElementId.InvalidElementId)
+                            return;
+                        }
+
+                        var linkFile = string.IsNullOrWhiteSpace(linkDoc.PathName)
+                            ? (linkDoc.Title ?? string.Empty)
+                            : Path.GetFileName(linkDoc.PathName);
+                        var key = "LINK:" + linkFile + ":" + linkElem.Id.Value;
+                        if (seenKeys.Add(key))
+                        {
+                            refs.Add(new IssueElementRef
                             {
-                                var linkInst = doc.GetElement(r.ElementId) as RevitLinkInstance;
-                                var linkDoc = linkInst?.GetLinkDocument();
-                                var linkElem = linkDoc?.GetElement(r.LinkedElementId);
-                                if (linkElem != null)
-                                {
-                                    var linkFile = string.IsNullOrWhiteSpace(linkDoc.PathName)
-                                        ? (linkDoc.Title ?? string.Empty)
-                                        : Path.GetFileName(linkDoc.PathName);
-                                    var key = "LINK:" + linkFile + ":" + linkElem.Id.Value;
-                                    if (seenKeys.Add(key))
-                                    {
-                                        refs.Add(new IssueElementRef
-                                        {
-                                            RevitElementId = linkElem.Id.Value,
-                                            RevitUniqueId = linkElem.UniqueId ?? string.Empty,
-                                            CategoryName = linkElem.Category?.Name ?? string.Empty,
-                                            ElementName = linkElem.Name ?? string.Empty,
-                                            SourceModelFile = linkFile
-                                        });
-                                    }
+                                RevitElementId = linkElem.Id.Value,
+                                RevitUniqueId = linkElem.UniqueId ?? string.Empty,
+                                CategoryName = linkElem.Category?.Name ?? string.Empty,
+                                ElementName = linkElem.Name ?? string.Empty,
+                                SourceModelFile = linkFile
+                            });
+                        }
 
-                                    var box = linkElem.get_BoundingBox(null);
-                                    if (box != null)
-                                    {
-                                        var linkTx = linkInst.GetTotalTransform() ?? Transform.Identity;
-                                        AccumulateBox(new BoundingBoxXYZ
-                                        {
-                                            Min = box.Min,
-                                            Max = box.Max,
-                                            Transform = linkTx.Multiply(box.Transform ?? Transform.Identity)
-                                        });
-                                    }
+                        var box = linkElem.get_BoundingBox(null);
+                        if (box != null)
+                        {
+                            var linkTx = linkInst.GetTotalTransform() ?? Transform.Identity;
+                            AccumulateBox(new BoundingBoxXYZ
+                            {
+                                Min = box.Min,
+                                Max = box.Max,
+                                Transform = linkTx.Multiply(box.Transform ?? Transform.Identity)
+                            });
+                        }
 
-                                    if (string.IsNullOrWhiteSpace(firstLevel) && linkElem.LevelId != ElementId.InvalidElementId)
-                                    {
-                                        firstLevel = (linkDoc.GetElement(linkElem.LevelId) as Level)?.Name;
-                                    }
-                                }
-                            }
+                        if (string.IsNullOrWhiteSpace(firstLevel) && linkElem.LevelId != ElementId.InvalidElementId)
+                        {
+                            firstLevel = (linkDoc.GetElement(linkElem.LevelId) as Level)?.Name;
                         }
                     }
 
-                    // Collect direct host element selection.
-                    var selIds = uidoc.Selection?.GetElementIds();
-                    if (selIds != null)
+                    void TryAddHostElement(Element elem)
                     {
-                        foreach (var eid in selIds)
+                        if (elem == null || elem is RevitLinkInstance)
                         {
-                            var elem = doc.GetElement(eid);
-                            if (elem == null || elem is RevitLinkInstance)
-                            {
-                                continue;
-                            }
+                            return;
+                        }
 
-                            var key = "HOST:" + docFileName + ":" + elem.Id.Value;
-                            if (seenKeys.Add(key))
+                        var key = "HOST:" + docFileName + ":" + elem.Id.Value;
+                        if (seenKeys.Add(key))
+                        {
+                            refs.Add(new IssueElementRef
                             {
-                                refs.Add(new IssueElementRef
+                                RevitElementId = elem.Id.Value,
+                                RevitUniqueId = elem.UniqueId ?? string.Empty,
+                                CategoryName = elem.Category?.Name ?? string.Empty,
+                                ElementName = elem.Name ?? string.Empty,
+                                SourceModelFile = docFileName
+                            });
+                        }
+
+                        AccumulateBox(elem.get_BoundingBox(null));
+                        if (string.IsNullOrWhiteSpace(firstLevel) && elem.LevelId != ElementId.InvalidElementId)
+                        {
+                            firstLevel = (doc.GetElement(elem.LevelId) as Level)?.Name;
+                        }
+                    }
+
+                    XYZ pickedInternalPoint = null;
+                    if (effectiveMode == HostNewIssueCaptureMode.PickPin)
+                    {
+                        Reference pickedRef;
+                        try
+                        {
+                            pickedRef = uidoc.Selection.PickObject(
+                                ObjectType.PointOnElement,
+                                Loc.Get("RevitNew.PickPinStatusPrompt"));
+                        }
+                        catch (Autodesk.Revit.Exceptions.OperationCanceledException)
+                        {
+                            onCompleted?.Invoke(new HostNewIssueContext
+                            {
+                                Succeeded = false,
+                                Canceled = true,
+                                CaptureModeUsed = HostNewIssueCaptureMode.PickPin
+                            });
+                            return;
+                        }
+
+                        if (pickedRef == null)
+                        {
+                            onCompleted?.Invoke(new HostNewIssueContext
+                            {
+                                Succeeded = false,
+                                Canceled = true,
+                                CaptureModeUsed = HostNewIssueCaptureMode.PickPin
+                            });
+                            return;
+                        }
+
+                        pickedInternalPoint = pickedRef.GlobalPoint;
+                        if (pickedRef.LinkedElementId != ElementId.InvalidElementId)
+                        {
+                            TryAddLinkRef(pickedRef);
+                        }
+                        else if (pickedRef.ElementId != ElementId.InvalidElementId)
+                        {
+                            TryAddHostElement(doc.GetElement(pickedRef.ElementId));
+                        }
+                    }
+                    else if (effectiveMode == HostNewIssueCaptureMode.FromSelection)
+                    {
+                        // Collect selected references (both host & linked elements).
+                        var selRefs = uidoc.Selection?.GetReferences();
+                        if (selRefs != null)
+                        {
+                            foreach (var r in selRefs)
+                            {
+                                if (r != null && r.LinkedElementId != ElementId.InvalidElementId)
                                 {
-                                    RevitElementId = elem.Id.Value,
-                                    RevitUniqueId = elem.UniqueId ?? string.Empty,
-                                    CategoryName = elem.Category?.Name ?? string.Empty,
-                                    ElementName = elem.Name ?? string.Empty,
-                                    SourceModelFile = docFileName
-                                });
+                                    TryAddLinkRef(r);
+                                }
                             }
+                        }
 
-                            AccumulateBox(elem.get_BoundingBox(null));
-                            if (string.IsNullOrWhiteSpace(firstLevel) && elem.LevelId != ElementId.InvalidElementId)
+                        // Collect direct host element selection.
+                        var selIds = uidoc.Selection?.GetElementIds();
+                        if (selIds != null)
+                        {
+                            foreach (var eid in selIds)
                             {
-                                firstLevel = (doc.GetElement(elem.LevelId) as Level)?.Name;
+                                TryAddHostElement(doc.GetElement(eid));
                             }
                         }
                     }
@@ -1589,7 +1691,11 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                     ctx.SuggestedLevel = firstLevel ?? (uidoc.ActiveView?.GenLevel?.Name ?? string.Empty);
 
                     XYZ centerInternal;
-                    if (hasBounds)
+                    if (pickedInternalPoint != null)
+                    {
+                        centerInternal = pickedInternalPoint;
+                    }
+                    else if (hasBounds)
                     {
                         centerInternal = new XYZ((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
                     }
