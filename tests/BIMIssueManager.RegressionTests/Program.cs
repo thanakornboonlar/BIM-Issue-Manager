@@ -120,6 +120,7 @@ namespace BIMIssueManager.RegressionTests
             RunPure("TeamDirectoryService resolves canonical member names, badges, and picker labels", TestTeamDirectoryMemberResolution);
             RunPure("BatchEditForm and TemplateManagerForm Pick buttons render unclipped in EN and TH", TestBatchAndTemplatePickButtonBounds);
             RunPure("ActivityBellButton renders 0, 3, 16, and 99+ states cleanly", TestActivityBellButtonStates);
+            RunPure("Revit dock header responsive layout never overlaps across narrow and wide widths", TestDockHeaderResponsiveLayout);
             RunPure("ActivityNotificationPopover renders Style B, filters Unread, jumps/opens details, and preselects TeamActivityForm", TestActivityNotificationPopoverStyleB);
             RunPure("Rich UiTheme ToolTip configures 1200ms delay, parses title/body/hint, and measures EN/TH tooltips cleanly", TestRichUiThemeToolTip);
             RunSqlite("ReportBuilderForm PreparedBy Pick button renders unclipped in EN and TH", TestReportBuilderPickButtonBounds);
@@ -1052,6 +1053,116 @@ namespace BIMIssueManager.RegressionTests
             if (threadError != null)
             {
                 throw new Exception("ActivityBellButton states test failed: " + threadError.Message, threadError);
+            }
+        }
+
+        private static void TestDockHeaderResponsiveLayout()
+        {
+            Equal("TB", DockHeaderLayoutMath.ExtractCompactInitials("Thanakorn Boonlar", "a@b.com"));
+            Equal("BE", DockHeaderLayoutMath.ExtractCompactInitials("BestBall", "a@b.com"));
+            Equal("สจ", DockHeaderLayoutMath.ExtractCompactInitials("สมชาย ใจดี", ""));
+            Equal("AS", DockHeaderLayoutMath.ExtractCompactInitials("", "alice.smith@example.com"));
+
+            static void AssertRowNonOverlapping(int width, params (string Name, HeaderItemBounds Bounds)[] items)
+            {
+                HeaderItemBounds? prev = null;
+                string prevName = null;
+                foreach (var (name, bounds) in items)
+                {
+                    if (!bounds.Visible)
+                    {
+                        continue;
+                    }
+
+                    True(bounds.X >= 0, $"{name}.X >= 0 at w={width} (got {bounds.X})");
+                    True(bounds.Width > 0, $"{name}.Width > 0 at w={width} (got {bounds.Width})");
+                    True(bounds.Right <= width, $"{name}.Right <= {width} (got {bounds.Right})");
+                    if (prev.HasValue)
+                    {
+                        True(prev.Value.Right <= bounds.X, $"{prevName}.Right ({prev.Value.Right}) <= {name}.X ({bounds.X}) at w={width}");
+                    }
+
+                    prev = bounds;
+                    prevName = name;
+                }
+            }
+
+            foreach (var width in new[] { 220, 260, 280, 320, 340, 420, 580 })
+            {
+                foreach (var bellW in new[] { 30, 40 })
+                {
+                    var top = DockHeaderLayoutMath.ComputeTopRow(
+                        width: width,
+                        brandMarkWidth: 20,
+                        brandNaturalWidth: 72,
+                        bellWidth: bellW,
+                        accountFullWidth: 130,
+                        accountCompactWidth: 48,
+                        langWidth: 34);
+                    AssertRowNonOverlapping(
+                        width,
+                        ("BrandMark", top.BrandMark),
+                        ("BrandLabel", top.BrandLabel),
+                        ("ActivityBell", top.ActivityBell),
+                        ("AccountButton", top.AccountButton),
+                        ("LanguageToggle", top.LanguageToggle));
+                }
+
+                foreach (var syncW in new[] { 135, 220 })
+                {
+                    var status = DockHeaderLayoutMath.ComputeStatusRow(
+                        width: width,
+                        coordNaturalWidth: 64,
+                        hasCoord: true,
+                        syncNaturalWidth: syncW,
+                        hasSync: true);
+                    AssertRowNonOverlapping(
+                        width,
+                        ("DocName", status.DocName),
+                        ("CoordBadge", status.CoordBadge),
+                        ("SyncBadge", status.SyncBadge));
+                }
+            }
+
+            var topAt340 = DockHeaderLayoutMath.ComputeTopRow(340, 20, 72, 30, 130, 48, 34);
+            Equal(false, topAt340.UseCompactAccount);
+            True(topAt340.BrandLabel.Visible, "BrandLabel should be visible at 340px");
+
+            var topAt280 = DockHeaderLayoutMath.ComputeTopRow(280, 20, 72, 34, 135, 48, 34);
+            Equal(true, topAt280.UseCompactAccount);
+
+            var statusAt340 = DockHeaderLayoutMath.ComputeStatusRow(340, 64, true, 135, true);
+            True(statusAt340.DocName.Visible && statusAt340.CoordBadge.Visible && statusAt340.SyncBadge.Visible, "All 3 status items should be visible at 340px");
+            True(statusAt340.DocName.Width >= 100, $"Expected DocName.Width >= 100 at 340px, got {statusAt340.DocName.Width}");
+
+            var statusAt280Long = DockHeaderLayoutMath.ComputeStatusRow(280, 64, true, 220, true);
+            True(statusAt280Long.SyncBadge.Visible, "SyncBadge stays visible at 280px");
+            True(statusAt280Long.DocName.Visible && statusAt280Long.DocName.Width >= 56, $"Expected DocName.Width >= 56 at 280px, got {statusAt280Long.DocName.Width}");
+
+            Exception pillError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    using var pill = new PillLabel();
+                    pill.SetPill("กำลังซิงก์ Cloud Sync...", UiTheme.BrandDark, UiTheme.BrandSoft);
+                    var natural = pill.NaturalWidth;
+                    True(natural > 80, $"Expected PillLabel.NaturalWidth > 80, got {natural}");
+                    pill.Width = 72;
+                    Equal(natural, pill.NaturalWidth);
+                    Equal(72, pill.Width);
+                }
+                catch (Exception ex)
+                {
+                    pillError = ex;
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            True(sta.Join(TimeSpan.FromSeconds(10)), "PillLabel NaturalWidth STA test completed in time");
+            if (pillError != null)
+            {
+                throw new Exception("PillLabel NaturalWidth test failed: " + pillError.Message, pillError);
             }
         }
 

@@ -267,11 +267,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 graphics.FillPath(brush, path);
             }
 
+            var textBounds = bounds.Width > 14
+                ? Rectangle.Inflate(bounds, -5, 0)
+                : bounds;
+
             TextRenderer.DrawText(
                 graphics,
                 text ?? string.Empty,
                 font ?? SmallBoldFont,
-                bounds,
+                textBounds,
                 foreColor,
                 TextFormatFlags.HorizontalCenter
                     | TextFormatFlags.VerticalCenter
@@ -1006,6 +1010,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private Color _pillBackColor = UiTheme.BrandSoft;
         private Color _pillForeColor = UiTheme.BrandDark;
 
+        public int NaturalWidth { get; private set; }
+
         public PillLabel()
         {
             SetStyle(
@@ -1028,9 +1034,10 @@ namespace BIMIssueManager.AddIn.Presentation
             Text = text ?? string.Empty;
             _pillForeColor = foreColor;
             _pillBackColor = backColor;
-            Width = string.IsNullOrEmpty(Text)
+            NaturalWidth = string.IsNullOrEmpty(Text)
                 ? 0
                 : TextRenderer.MeasureText(Text, Font).Width + 22;
+            Width = NaturalWidth;
             Visible = !string.IsNullOrEmpty(Text);
             Invalidate();
         }
@@ -1296,6 +1303,278 @@ namespace BIMIssueManager.AddIn.Presentation
                 g.SmoothingMode = prevSmoothing;
                 g.PixelOffsetMode = prevOffset;
             }
+        }
+    }
+
+    internal readonly struct HeaderItemBounds
+    {
+        public int X { get; }
+        public int Width { get; }
+        public bool Visible { get; }
+        public int Right => X + Width;
+
+        public HeaderItemBounds(int x, int width, bool visible)
+        {
+            X = x;
+            Width = width;
+            Visible = visible;
+        }
+    }
+
+    internal readonly struct TopRowHeaderLayout
+    {
+        public HeaderItemBounds BrandMark { get; }
+        public HeaderItemBounds BrandLabel { get; }
+        public HeaderItemBounds ActivityBell { get; }
+        public HeaderItemBounds AccountButton { get; }
+        public HeaderItemBounds LanguageToggle { get; }
+        public bool UseCompactAccount { get; }
+
+        public TopRowHeaderLayout(
+            HeaderItemBounds brandMark,
+            HeaderItemBounds brandLabel,
+            HeaderItemBounds activityBell,
+            HeaderItemBounds accountButton,
+            HeaderItemBounds languageToggle,
+            bool useCompactAccount)
+        {
+            BrandMark = brandMark;
+            BrandLabel = brandLabel;
+            ActivityBell = activityBell;
+            AccountButton = accountButton;
+            LanguageToggle = languageToggle;
+            UseCompactAccount = useCompactAccount;
+        }
+    }
+
+    internal readonly struct StatusRowHeaderLayout
+    {
+        public HeaderItemBounds DocName { get; }
+        public HeaderItemBounds CoordBadge { get; }
+        public HeaderItemBounds SyncBadge { get; }
+
+        public StatusRowHeaderLayout(
+            HeaderItemBounds docName,
+            HeaderItemBounds coordBadge,
+            HeaderItemBounds syncBadge)
+        {
+            DocName = docName;
+            CoordBadge = coordBadge;
+            SyncBadge = syncBadge;
+        }
+    }
+
+    internal static class DockHeaderLayoutMath
+    {
+        private static readonly char[] NameSplitSeparators = { ' ', '.', '_', '-' };
+
+        public static string ExtractCompactInitials(string displayName, string email)
+        {
+            var source = !string.IsNullOrWhiteSpace(displayName)
+                ? displayName.Trim()
+                : (email ?? string.Empty).Split('@')[0].Trim();
+
+            if (string.IsNullOrWhiteSpace(source))
+            {
+                return "?";
+            }
+
+            var parts = source.Split(NameSplitSeparators, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2)
+            {
+                var first = ExtractInitialLetter(parts[0]);
+                var last = ExtractInitialLetter(parts[parts.Length - 1]);
+                return (first + last).ToUpperInvariant();
+            }
+
+            var single = parts.Length == 1 ? parts[0] : source;
+            return (single.Length >= 2 ? single.Substring(0, 2) : single).ToUpperInvariant();
+        }
+
+        private static string ExtractInitialLetter(string part)
+        {
+            if (string.IsNullOrEmpty(part))
+            {
+                return string.Empty;
+            }
+
+            // Skip Thai pre-posed vowels (เ แ โ ใ ไ) when followed by a base consonant.
+            if (part.Length >= 2 && part[0] >= '\u0E40' && part[0] <= '\u0E44')
+            {
+                return part.Substring(1, 1);
+            }
+
+            return part.Substring(0, 1);
+        }
+
+        public static TopRowHeaderLayout ComputeTopRow(
+            int width,
+            int brandMarkWidth,
+            int brandNaturalWidth,
+            int bellWidth,
+            int accountFullWidth,
+            int accountCompactWidth,
+            int langWidth)
+        {
+            const int padLeft = 10;
+            const int padRight = 8;
+            const int gap = 6;
+
+            var markW = Math.Max(0, brandMarkWidth);
+            var brandMark = new HeaderItemBounds(padLeft, markW, markW > 0);
+            var brandLeft = padLeft + markW + (markW > 0 ? gap : 0);
+
+            var langW = Math.Max(0, langWidth);
+            var langX = Math.Max(padLeft, width - padRight - langW);
+            var actualLangW = langW > 0 ? Math.Min(langW, Math.Max(0, width - langX)) : 0;
+            var langBounds = new HeaderItemBounds(langX, actualLangW, actualLangW > 0);
+
+            var rightEdge = langBounds.Visible ? langBounds.X - gap : Math.Max(padLeft, width - padRight);
+            var bellW = Math.Max(0, bellWidth);
+            var fullW = Math.Max(48, Math.Min(150, accountFullWidth));
+            var compactW = Math.Max(36, Math.Min(72, accountCompactWidth));
+
+            var bellReservation = bellW > 0 ? bellW + gap : 0;
+            var availWithBrand = rightEdge - (brandLeft + brandNaturalWidth + gap) - bellReservation;
+
+            bool useCompact;
+            int desiredAccountW;
+            if (availWithBrand >= fullW)
+            {
+                useCompact = false;
+                desiredAccountW = fullW;
+            }
+            else if (availWithBrand >= Math.Min(fullW, 88))
+            {
+                useCompact = false;
+                desiredAccountW = availWithBrand;
+            }
+            else if (availWithBrand >= compactW)
+            {
+                useCompact = true;
+                desiredAccountW = compactW;
+            }
+            else
+            {
+                useCompact = true;
+                desiredAccountW = Math.Max(36, Math.Min(compactW, rightEdge - brandLeft - bellReservation));
+            }
+
+            var minAccountX = brandLeft + bellReservation;
+            var accountX = Math.Max(minAccountX, rightEdge - desiredAccountW);
+            var accountW = Math.Max(0, rightEdge - accountX);
+            var accountBounds = new HeaderItemBounds(accountX, accountW, accountW > 0);
+
+            var rightBeforeAccount = accountBounds.Visible ? accountBounds.X - gap : rightEdge;
+            var bellX = Math.Max(brandLeft, rightBeforeAccount - bellW);
+            var actualBellW = bellW > 0 ? Math.Min(bellW, Math.Max(0, rightBeforeAccount - bellX)) : 0;
+            var bellBounds = new HeaderItemBounds(bellX, actualBellW, actualBellW > 0);
+
+            var rightBeforeBell = bellBounds.Visible ? bellBounds.X - gap : rightBeforeAccount;
+            var brandMaxW = Math.Max(0, rightBeforeBell - brandLeft);
+            var brandVisible = brandMaxW >= 24 && brandNaturalWidth > 0;
+            var brandW = brandVisible ? Math.Min(brandNaturalWidth, brandMaxW) : 0;
+            var brandBounds = new HeaderItemBounds(brandLeft, brandW, brandVisible);
+
+            return new TopRowHeaderLayout(
+                brandMark,
+                brandBounds,
+                bellBounds,
+                accountBounds,
+                langBounds,
+                useCompact);
+        }
+
+        public static StatusRowHeaderLayout ComputeStatusRow(
+            int width,
+            int coordNaturalWidth,
+            bool hasCoord,
+            int syncNaturalWidth,
+            bool hasSync)
+        {
+            const int padLeft = 10;
+            const int padRight = 8;
+            const int gap = 6;
+            const int minDocWidth = 56;
+            const int minSyncWidth = 72;
+
+            var rightEdge = Math.Max(padLeft, width - padRight);
+            var coordEligible = hasCoord && coordNaturalWidth > 0;
+            var syncEligible = hasSync && syncNaturalWidth > 0;
+
+            bool coordVisible = false;
+            int coordW = 0;
+            int syncW = 0;
+
+            if (syncEligible)
+            {
+                var coordNeeded = coordEligible ? coordNaturalWidth + gap : 0;
+                var budgetForSyncWithCoord = rightEdge - padLeft - minDocWidth - gap - coordNeeded;
+
+                if (syncNaturalWidth <= budgetForSyncWithCoord)
+                {
+                    syncW = syncNaturalWidth;
+                    coordVisible = coordEligible;
+                    coordW = coordVisible ? coordNaturalWidth : 0;
+                }
+                else if (budgetForSyncWithCoord >= minSyncWidth)
+                {
+                    syncW = budgetForSyncWithCoord;
+                    coordVisible = coordEligible;
+                    coordW = coordVisible ? coordNaturalWidth : 0;
+                }
+                else
+                {
+                    coordVisible = false;
+                    coordW = 0;
+                    var budgetForSyncNoCoord = rightEdge - padLeft - minDocWidth - gap;
+                    syncW = Math.Min(syncNaturalWidth, Math.Max(minSyncWidth, budgetForSyncNoCoord));
+                    syncW = Math.Min(syncW, Math.Max(0, rightEdge - padLeft));
+                }
+            }
+            else if (coordEligible)
+            {
+                coordW = Math.Min(coordNaturalWidth, Math.Max(0, rightEdge - padLeft));
+                coordVisible = coordW > 0;
+            }
+
+            HeaderItemBounds syncBounds;
+            if (syncEligible && syncW > 0)
+            {
+                var syncX = Math.Max(padLeft, rightEdge - syncW);
+                var clampedSyncW = Math.Max(0, rightEdge - syncX);
+                syncBounds = new HeaderItemBounds(syncX, clampedSyncW, clampedSyncW > 0);
+                if (syncBounds.Visible)
+                {
+                    rightEdge = syncBounds.X - gap;
+                }
+            }
+            else
+            {
+                syncBounds = new HeaderItemBounds(rightEdge, 0, false);
+            }
+
+            HeaderItemBounds coordBounds;
+            if (coordVisible && coordW > 0)
+            {
+                var coordX = Math.Max(padLeft, rightEdge - coordW);
+                var clampedCoordW = Math.Max(0, rightEdge - coordX);
+                coordBounds = new HeaderItemBounds(coordX, clampedCoordW, clampedCoordW > 0);
+                if (coordBounds.Visible)
+                {
+                    rightEdge = coordBounds.X - gap;
+                }
+            }
+            else
+            {
+                coordBounds = new HeaderItemBounds(rightEdge, 0, false);
+            }
+
+            var docW = Math.Max(0, rightEdge - padLeft);
+            var docVisible = docW >= 24;
+            var docBounds = new HeaderItemBounds(padLeft, docVisible ? docW : 0, docVisible);
+
+            return new StatusRowHeaderLayout(docBounds, coordBounds, syncBounds);
         }
     }
 }

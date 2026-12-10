@@ -907,6 +907,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Tip.BatchClear"] = "ล้างการติ๊กเลือก\nยกเลิกการติ๊กเลือก Issue ทั้งหมดในตาราง",
                 ["Tip.BatchMore"] = "คำสั่งชุดเพิ่มเติม\nเปิดคำสั่ง Batch Action ที่ถูกซ่อนเมื่อหน้าต่าง DockPane แคบ",
 
+                ["Tip.Revit.DocName"] = "โมเดล Revit ที่เปิดอยู่\n{0}",
                 ["Tip.Revit.CoordBadge"] = "โหมดพิกัด (Coordinate Mode)\nแสดงโหมดพิกัดที่ใช้งานอยู่ (Shared Coordinates หรือ Internal Origin) ให้ตรงกับไฟล์จาก Navisworks\n💡 เปลี่ยนโหมดได้ใน Settings > Revit Coordinate Mode",
                 ["Tip.Revit.SyncBadge"] = "สถานะ OneDrive Sync\nแสดงสถานะการเชื่อมต่อโฟลเดอร์ .bimsync และเวลาที่ซิงก์สำเร็จล่าสุด",
                 ["Tip.Revit.SyncNow"] = "ซิงก์ทันที (Sync Now)\nดึงประเด็น คอมเมนต์ และรูปภาพล่าสุดจาก Navisworks พร้อมส่งอัปเดตจาก Revit ขึ้นทีมทันที\n💡 เมื่อเชื่อมต่อแล้วระบบจะซิงก์อัตโนมัติในเบื้องหลัง",

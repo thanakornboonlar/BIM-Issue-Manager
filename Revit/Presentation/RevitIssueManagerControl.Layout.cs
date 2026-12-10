@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Presentation;
 using BIMIssueManager.AddIn.Presentation.Localization;
@@ -11,10 +12,15 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
     {
         private ToolTip _toolTip = new ToolTip();
         private Panel _headerPanel;
+        private Panel _headerTopRow;
+        private Panel _headerStatusRow;
+        private Panel _brandMarkPanel;
         private Label _brandLabel;
         private Label _docNameLabel;
         private PillLabel _coordBadge;
         private PillLabel _syncBadge;
+        private string _accountFullText = string.Empty;
+        private string _accountCompactText = string.Empty;
 
         private Panel _toolbarPanel;
         private Button _newIssueButton;
@@ -135,9 +141,49 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _headerPanel = new Panel
             {
                 Dock = DockStyle.Top,
+                Height = 60,
+                BackColor = UiTheme.Ink,
+                Padding = Padding.Empty
+            };
+
+            _headerTopRow = new Panel
+            {
+                Dock = DockStyle.Top,
                 Height = 34,
                 BackColor = UiTheme.Ink,
-                Padding = new Padding(10, 2, 10, 2)
+                Padding = Padding.Empty
+            };
+
+            _brandMarkPanel = new Panel
+            {
+                Size = new Size(20, 20),
+                Location = new Point(10, 7),
+                BackColor = Color.Transparent
+            };
+            _brandMarkPanel.Paint += (s, e) =>
+            {
+                var prevSmoothing = e.Graphics.SmoothingMode;
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                try
+                {
+                    using (var path = UiTheme.CreateRoundedRectangle(new Rectangle(0, 0, 19, 19), 5))
+                    using (var brush = new SolidBrush(UiTheme.Brand))
+                    {
+                        e.Graphics.FillPath(brush, path);
+                    }
+
+                    TextRenderer.DrawText(
+                        e.Graphics,
+                        "B",
+                        UiTheme.SmallBoldFont,
+                        new Rectangle(0, 0, 20, 20),
+                        Color.White,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                }
+                finally
+                {
+                    e.Graphics.SmoothingMode = prevSmoothing;
+                }
             };
 
             _brandLabel = new Label
@@ -145,19 +191,94 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 Text = "BIM Issues",
                 Font = UiTheme.SmallBoldFont,
                 ForeColor = Color.White,
-                AutoSize = true,
-                Location = new Point(10, 9)
+                BackColor = Color.Transparent,
+                AutoSize = false,
+                AutoEllipsis = true,
+                Height = 18,
+                UseMnemonic = false,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+
+            _activityBellButton = new ActivityBellButton();
+            _activityBellButton.Click += (s, e) => ToggleActivityPopover();
+
+            _accountFullText = Loc.Get("Auth.HeaderSignInPill");
+            _accountCompactText = _accountFullText;
+
+            _accountButton = new Button
+            {
+                AutoSize = false,
+                AutoEllipsis = true,
+                Height = 22,
+                FlatStyle = FlatStyle.Flat,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.BrandDark,
+                BackColor = UiTheme.Surface,
+                Cursor = Cursors.Hand,
+                TabStop = false,
+                Padding = new Padding(6, 0, 6, 0),
+                Margin = new Padding(0),
+                TextAlign = ContentAlignment.MiddleCenter,
+                UseMnemonic = false,
+                Text = _accountFullText
+            };
+            _accountButton.FlatAppearance.BorderColor = UiTheme.LineStrong;
+            _accountButton.FlatAppearance.BorderSize = 1;
+            _accountButton.FlatAppearance.MouseOverBackColor = UiTheme.BrandSoft;
+            _accountButton.Click += (s, e) => OpenDesktopSignInDialog();
+
+            _languageToggleButton = new Button
+            {
+                AutoSize = false,
+                Size = new Size(34, 22),
+                FlatStyle = FlatStyle.Flat,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.BrandDark,
+                BackColor = UiTheme.Surface,
+                Cursor = Cursors.Hand,
+                TabStop = false,
+                Padding = new Padding(0),
+                Margin = new Padding(0),
+                TextAlign = ContentAlignment.MiddleCenter,
+                UseMnemonic = false,
+                Text = Loc.ShortLanguageCode
+            };
+            _languageToggleButton.FlatAppearance.BorderColor = UiTheme.LineStrong;
+            _languageToggleButton.FlatAppearance.BorderSize = 1;
+            _languageToggleButton.FlatAppearance.MouseOverBackColor = UiTheme.BrandSoft;
+            _languageToggleButton.Click += (s, e) => Loc.ToggleLanguage(true);
+
+            _headerTopRow.Controls.Add(_brandMarkPanel);
+            _headerTopRow.Controls.Add(_brandLabel);
+            _headerTopRow.Controls.Add(_activityBellButton);
+            _headerTopRow.Controls.Add(_accountButton);
+            _headerTopRow.Controls.Add(_languageToggleButton);
+
+            _headerStatusRow = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.SurfaceAlt,
+                Padding = Padding.Empty
+            };
+            _headerStatusRow.Paint += (s, e) =>
+            {
+                using (var borderPen = new Pen(UiTheme.Line))
+                {
+                    e.Graphics.DrawLine(borderPen, 0, _headerStatusRow.Height - 1, _headerStatusRow.Width, _headerStatusRow.Height - 1);
+                }
             };
 
             _docNameLabel = new Label
             {
                 Text = "—",
-                Font = UiTheme.SmallFont,
-                ForeColor = Color.FromArgb(0xCB, 0xD5, 0xE1),
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink2,
+                BackColor = Color.Transparent,
+                AutoSize = false,
                 AutoEllipsis = true,
                 Height = 18,
-                Location = new Point(84, 9),
-                UseMnemonic = false
+                UseMnemonic = false,
+                TextAlign = ContentAlignment.MiddleLeft
             };
 
             _coordBadge = new PillLabel
@@ -192,60 +313,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 }
             };
 
-            _activityBellButton = new ActivityBellButton();
-            _activityBellButton.Click += (s, e) => ToggleActivityPopover();
+            _headerStatusRow.Controls.Add(_docNameLabel);
+            _headerStatusRow.Controls.Add(_coordBadge);
+            _headerStatusRow.Controls.Add(_syncBadge);
 
-            _accountButton = new Button
-            {
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                MinimumSize = new Size(54, 22),
-                MaximumSize = new Size(150, 22),
-                FlatStyle = FlatStyle.Flat,
-                Font = UiTheme.SmallBoldFont,
-                ForeColor = UiTheme.BrandDark,
-                BackColor = UiTheme.Surface,
-                Cursor = Cursors.Hand,
-                TabStop = false,
-                Padding = new Padding(7, 0, 7, 0),
-                Margin = new Padding(0),
-                TextAlign = ContentAlignment.MiddleCenter,
-                UseMnemonic = false,
-                Text = Loc.Get("Auth.HeaderSignInPill")
-            };
-            _accountButton.FlatAppearance.BorderColor = UiTheme.LineStrong;
-            _accountButton.FlatAppearance.BorderSize = 1;
-            _accountButton.FlatAppearance.MouseOverBackColor = UiTheme.BrandSoft;
-            _accountButton.Click += (s, e) => OpenDesktopSignInDialog();
-
-            _languageToggleButton = new Button
-            {
-                AutoSize = false,
-                Size = new Size(34, 22),
-                FlatStyle = FlatStyle.Flat,
-                Font = UiTheme.SmallBoldFont,
-                ForeColor = UiTheme.BrandDark,
-                BackColor = UiTheme.Surface,
-                Cursor = Cursors.Hand,
-                TabStop = false,
-                Padding = new Padding(0),
-                Margin = new Padding(0),
-                TextAlign = ContentAlignment.MiddleCenter,
-                UseMnemonic = false,
-                Text = Loc.ShortLanguageCode
-            };
-            _languageToggleButton.FlatAppearance.BorderColor = UiTheme.LineStrong;
-            _languageToggleButton.FlatAppearance.BorderSize = 1;
-            _languageToggleButton.FlatAppearance.MouseOverBackColor = UiTheme.BrandSoft;
-            _languageToggleButton.Click += (s, e) => Loc.ToggleLanguage(true);
-
-            _headerPanel.Controls.Add(_brandLabel);
-            _headerPanel.Controls.Add(_docNameLabel);
-            _headerPanel.Controls.Add(_coordBadge);
-            _headerPanel.Controls.Add(_syncBadge);
-            _headerPanel.Controls.Add(_activityBellButton);
-            _headerPanel.Controls.Add(_accountButton);
-            _headerPanel.Controls.Add(_languageToggleButton);
+            // Add Fill control before Top control so WinForms docks _headerTopRow above _headerStatusRow.
+            _headerPanel.Controls.Add(_headerStatusRow);
+            _headerPanel.Controls.Add(_headerTopRow);
             _headerPanel.Resize += (s, e) => ArrangeHeaderBadges();
         }
 
@@ -878,42 +952,115 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void ArrangeHeaderBadges()
         {
-            if (_headerPanel == null)
+            if (_headerPanel == null || _headerTopRow == null || _headerStatusRow == null)
             {
                 return;
             }
 
             var width = _headerPanel.ClientSize.Width;
-            var rightEdge = width - 8;
-
-            if (_languageToggleButton != null)
+            if (width <= 0)
             {
-                _languageToggleButton.Location = new Point(Math.Max(216, rightEdge - _languageToggleButton.Width), 6);
-                rightEdge = _languageToggleButton.Left - 6;
+                return;
             }
 
-            if (_accountButton != null)
+            var brandNaturalW = _brandLabel != null
+                ? TextRenderer.MeasureText(_brandLabel.Text ?? string.Empty, _brandLabel.Font).Width + 2
+                : 0;
+            var bellW = _activityBellButton?.Width ?? 0;
+            var fullText = string.IsNullOrEmpty(_accountFullText)
+                ? (_accountButton?.Text ?? string.Empty)
+                : _accountFullText;
+            var compactText = string.IsNullOrEmpty(_accountCompactText)
+                ? fullText
+                : _accountCompactText;
+            var accountFullW = _accountButton != null
+                ? TextRenderer.MeasureText(fullText, _accountButton.Font).Width + 16
+                : 0;
+            var accountCompactW = _accountButton != null
+                ? TextRenderer.MeasureText(compactText, _accountButton.Font).Width + 16
+                : 0;
+            var langW = _languageToggleButton?.Width ?? 0;
+            var markW = _brandMarkPanel?.Width ?? 0;
+
+            var top = DockHeaderLayoutMath.ComputeTopRow(
+                width,
+                markW,
+                brandNaturalW,
+                bellW,
+                accountFullW,
+                accountCompactW,
+                langW);
+
+            if (_brandMarkPanel != null)
             {
-                _accountButton.Height = 22;
-                var accountWidth = Math.Max(54, Math.Min(150, _accountButton.PreferredSize.Width));
-                _accountButton.Width = accountWidth;
-                _accountButton.Location = new Point(Math.Max(150, rightEdge - accountWidth), 6);
-                rightEdge = _accountButton.Left - 6;
+                _brandMarkPanel.Visible = top.BrandMark.Visible;
+                _brandMarkPanel.Location = new Point(top.BrandMark.X, 7);
+            }
+
+            if (_brandLabel != null)
+            {
+                _brandLabel.Visible = top.BrandLabel.Visible;
+                _brandLabel.Bounds = new Rectangle(top.BrandLabel.X, 8, top.BrandLabel.Width, 18);
             }
 
             if (_activityBellButton != null)
             {
-                _activityBellButton.Location = new Point(Math.Max(180, rightEdge - _activityBellButton.Width), 2);
-                rightEdge = _activityBellButton.Left - 6;
+                _activityBellButton.Visible = top.ActivityBell.Visible;
+                _activityBellButton.Location = new Point(top.ActivityBell.X, 2);
             }
 
-            _syncBadge.Location = new Point(Math.Max(130, rightEdge - _syncBadge.Width), 7);
-            rightEdge = _syncBadge.Left - 6;
+            if (_accountButton != null)
+            {
+                var desiredText = top.UseCompactAccount ? compactText : fullText;
+                if (!string.Equals(_accountButton.Text, desiredText, StringComparison.Ordinal))
+                {
+                    _accountButton.Text = desiredText;
+                }
 
-            _coordBadge.Location = new Point(Math.Max(84, rightEdge - _coordBadge.Width), 7);
-            var docLeft = _brandLabel.Right + 6;
-            _docNameLabel.Location = new Point(docLeft, 9);
-            _docNameLabel.Width = Math.Max(40, _coordBadge.Left - docLeft - 6);
+                _accountButton.Visible = top.AccountButton.Visible;
+                _accountButton.Bounds = new Rectangle(top.AccountButton.X, 6, top.AccountButton.Width, 22);
+            }
+
+            if (_languageToggleButton != null)
+            {
+                _languageToggleButton.Visible = top.LanguageToggle.Visible;
+                _languageToggleButton.Location = new Point(top.LanguageToggle.X, 6);
+            }
+
+            var hasCoord = _coordBadge != null && !string.IsNullOrEmpty(_coordBadge.Text);
+            var hasSync = _syncBadge != null && !string.IsNullOrEmpty(_syncBadge.Text);
+            var status = DockHeaderLayoutMath.ComputeStatusRow(
+                width,
+                _coordBadge?.NaturalWidth ?? 0,
+                hasCoord,
+                _syncBadge?.NaturalWidth ?? 0,
+                hasSync);
+
+            if (_docNameLabel != null)
+            {
+                _docNameLabel.Visible = status.DocName.Visible;
+                _docNameLabel.Bounds = new Rectangle(status.DocName.X, 4, status.DocName.Width, 18);
+            }
+
+            if (_coordBadge != null)
+            {
+                _coordBadge.Visible = status.CoordBadge.Visible;
+                if (status.CoordBadge.Visible)
+                {
+                    _coordBadge.Bounds = new Rectangle(status.CoordBadge.X, 3, status.CoordBadge.Width, 20);
+                }
+            }
+
+            if (_syncBadge != null)
+            {
+                _syncBadge.Visible = status.SyncBadge.Visible;
+                if (status.SyncBadge.Visible)
+                {
+                    _syncBadge.Bounds = new Rectangle(status.SyncBadge.X, 3, status.SyncBadge.Width, 20);
+                }
+            }
+
+            _headerStatusRow.Invalidate();
         }
 
         private void PositionTitlePills(int headerWidth)

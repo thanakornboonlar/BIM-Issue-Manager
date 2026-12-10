@@ -182,6 +182,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             if (string.IsNullOrWhiteSpace(_modelKey))
             {
                 _docNameLabel.Text = string.IsNullOrWhiteSpace(_modelDisplayName) ? "—" : _modelDisplayName;
+                UpdateDocNameTooltip();
                 _connectBannerLabel.Text = Loc.Get("Revit.SaveModelHint");
                 _connectBannerButton.Visible = false;
                 _connectBannerPanel.Visible = true;
@@ -196,6 +197,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 _docNameLabel.Text = string.IsNullOrWhiteSpace(_modelDisplayName)
                     ? Path.GetFileName(_modelKey)
                     : _modelDisplayName;
+                UpdateDocNameTooltip();
 
                 _database = new IssueDatabase(_modelKey, DatabaseStorageMode.LocalAppData, null, true);
                 _imageService = new IssueImageService(_database);
@@ -3289,6 +3291,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             SetTip(_accountButton, "Tip.Auth.HeaderButton");
             SetTip(_languageToggleButton, "Header.LangToggleTooltip");
+            UpdateDocNameTooltip();
             SetTip(_coordBadge, ShouldShowLegacyOneDriveUi() ? "Tip.Revit.CoordBadge" : "Tip.Revit.CloudSync");
             SetTip(_syncBadge, _cloudSyncCoordinator != null ? "Tip.CloudDirectStatus" : "Tip.Revit.SyncBadge");
             SetTip(_newIssueButton, "RevitNew.ButtonTip");
@@ -3860,6 +3863,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             ArrangeHeaderBadges();
         }
 
+        private void UpdateDocNameTooltip()
+        {
+            if (_toolTip == null || _docNameLabel == null || _docNameLabel.IsDisposed || IsDisposed || Disposing)
+            {
+                return;
+            }
+
+            var docText = string.IsNullOrWhiteSpace(_docNameLabel.Text) ? "—" : _docNameLabel.Text;
+            _toolTip.SetToolTip(_docNameLabel, Loc.Format("Tip.Revit.DocName", docText));
+        }
+
         private void UpdateAccountBadge()
         {
             if (_accountButton == null || _accountButton.IsDisposed)
@@ -3877,16 +3891,20 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     labelSource = labelSource.Substring(0, 13) + "…";
                 }
 
+                var initials = DockHeaderLayoutMath.ExtractCompactInitials(session.DisplayName, session.Email);
+                var prefix = session.EffectiveIsSuperAdmin ? "★ " : "● ";
+                _accountFullText = prefix + labelSource;
+                _accountCompactText = prefix + initials;
+                _accountButton.Text = _accountFullText;
+
                 if (session.EffectiveIsSuperAdmin)
                 {
-                    _accountButton.Text = "★ " + labelSource;
                     _accountButton.BackColor = UiTheme.GoldSoft;
                     _accountButton.ForeColor = UiTheme.Gold;
                     _accountButton.FlatAppearance.BorderColor = UiTheme.Gold;
                 }
                 else
                 {
-                    _accountButton.Text = "● " + labelSource;
                     _accountButton.BackColor = UiTheme.BrandSoft;
                     _accountButton.ForeColor = UiTheme.BrandDark;
                     _accountButton.FlatAppearance.BorderColor = UiTheme.Brand;
@@ -3894,11 +3912,15 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
             else
             {
-                _accountButton.Text = Loc.Get("Auth.HeaderSignInPill");
+                _accountFullText = Loc.Get("Auth.HeaderSignInPill");
+                _accountCompactText = _accountFullText;
+                _accountButton.Text = _accountFullText;
                 _accountButton.BackColor = UiTheme.Surface;
                 _accountButton.ForeColor = UiTheme.BrandDark;
                 _accountButton.FlatAppearance.BorderColor = UiTheme.LineStrong;
             }
+
+            ArrangeHeaderBadges();
         }
 
         protected override void Dispose(bool disposing)

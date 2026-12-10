@@ -907,6 +907,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Tip.BatchClear"] = "Clear Selection\nUncheck all selected issues in the list.",
                 ["Tip.BatchMore"] = "More Batch Actions\nAccess overflow batch actions when the DockPane is narrow.",
 
+                ["Tip.Revit.DocName"] = "Active Revit Model\n{0}",
                 ["Tip.Revit.CoordBadge"] = "Coordinate Mode\nShows whether coordinates align with Revit Shared Coordinates or Internal Origin.\n💡 Match your Navisworks export mode in Settings",
                 ["Tip.Revit.SyncBadge"] = "OneDrive Sync Status\nDisplays live .bimsync folder connection state and last successful sync time.",
                 ["Tip.Revit.SyncNow"] = "Sync Now\nPull the latest issues, comments, and snapshots from Navisworks and push Revit updates immediately.\n💡 Background auto-sync runs automatically when connected",
