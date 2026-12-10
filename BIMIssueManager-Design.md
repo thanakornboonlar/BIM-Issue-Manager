@@ -199,6 +199,9 @@ tests/
 
 ### 4.4 UI theme และหน้าต่างที่ปรับใหม่
 
+> [!NOTE]
+> มาตรฐาน UI/UX กลางฉบับสมบูรณ์สำหรับทั้ง **Navisworks และ Revit (Desktop WinForms)** แยกจัดเก็บอย่างเป็นระบบใน [design-system/desktop/MASTER.md](./design-system/desktop/MASTER.md), [components.md](./design-system/desktop/components.md) และ [hosts/](./design-system/desktop/hosts/) (`navisworks.md`, `revit.md`, `dialogs.md`)
+
 - ใช้ธีมเดียวจาก [Presentation/UiTheme.cs](./Presentation/UiTheme.cs): canvas `#EEF2F7`, surface ขาว, brand `#0F6CBD`, ink `#0F172A`, success `#15803D`, warning `#B45309`, danger `#B42318`; ฟอนต์ Segoe UI (9 pt body, 8.25 pt meta, 10.5 pt section, 14 pt heading)
 - หน้าหลัก ([IssueManagerForm.Layout.cs](./Presentation/IssueManagerForm.Layout.cs)): header แสดงชื่อโปรแกรมและชื่อโมเดล, toolbar จัดกลุ่มด้วยเส้นคั่นและมีปุ่มหลักเดียว (`New issue`), แถบตัวกรองแบบ chip ที่แสดง `Status · All` หรือ `Status · 2` และเปลี่ยนเป็นสีแบรนด์เมื่อกรอง (chip, search box และ combo Grid/Rows สูง 30 px และ margin 12 px เท่ากัน จึงอยู่ในแนวเดียวกันเต็มแถว), ตารางแสดง Status/Priority เป็น pill, Assignee เป็น avatar+ชื่อ, Due date แดงหนาเมื่อ overdue, ช่องภาพว่างเป็นกรอบประ "No image", แผงรายละเอียดด้านล่างมีชื่อ issue + pill + แถวปุ่ม (Edit/History/Images/Save viewpoint/Go to viewpoint/Delete) ที่แสดงครบที่ความกว้างขั้นต่ำ 960 px
 - Manage images ([IssueImagesForm.cs](./Presentation/IssueImagesForm.cs)): การ์ดภาพแสดง "Primary" ที่ภาพแรก, caption เหนือ preview, hint การลากเรียง, ปุ่มครบ 5 ปุ่มและ wrap ได้

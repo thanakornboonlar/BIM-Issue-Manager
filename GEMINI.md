@@ -6,7 +6,7 @@ Always match the UI design system to the target platform:
 
 ### A. Desktop Add-ins (Navisworks `Presentation/` & Revit `Revit/Presentation/` — WinForms)
 
-When creating, updating, or prototyping **Desktop WinForms UI or WinForms mockups**, **always use the exact UI theme and design conventions from [BIMIssueManager-Design.md](./BIMIssueManager-Design.md) (Section 4.4) and [Presentation/UiTheme.cs](./Presentation/UiTheme.cs)**:
+When creating, updating, or prototyping **Desktop WinForms UI or Desktop mockups**, read and follow [design-system/desktop/MASTER.md](./design-system/desktop/MASTER.md), [design-system/desktop/components.md](./design-system/desktop/components.md), and the matching host spec under [design-system/desktop/hosts/](./design-system/desktop/hosts/) (`navisworks.md`, `revit.md`, or `dialogs.md`), grounded in [Presentation/UiTheme.cs](./Presentation/UiTheme.cs) and [BIMIssueManager-Design.md](./BIMIssueManager-Design.md) (§4.4):
 
 - **Color Tokens (`Presentation/UiTheme.cs`)**:
   - `Canvas`: `#EEF2F7`
@@ -23,12 +23,15 @@ When creating, updating, or prototyping **Desktop WinForms UI or WinForms mockup
   - `Gold` / `GoldSoft`: `#9A6700` / `#FEF9C3`
   - `NeutralSoft`: `#EEF1F5`
 - **Typography**: `Segoe UI` (`9pt` Body, `9pt Bold` Emphasized, `8.25pt` Small/Meta, `7.5pt Bold` Micro/Caption, `10.5pt Bold` Section Title, `14pt Bold` Heading, `20pt` Metric).
-- **Layout & Branding Conventions (`BIMIssueManager-Design.md` §4)**:
+- **5-Tier Desktop Height Scale & 4-Tier Responsive Breakpoints**:
+  - Heights: `20px` inline `PillLabel`, `22–24px` header pills (`Account`, `TH/EN`), `26px` pane toolbars / split buttons / filter pills / detail actions, `28px` `DataGridView` rows & Batch Action Bar (`StyleUniformBatchButton`), `30px` modal dialog inputs & footers (`UiTheme.AlignButtonRow`) / Navisworks filter chips / `ActivityBellButton`.
+  - Width tiers: `280–339px` (Ultra-Narrow Revit Dock — compact account initials via `DockHeaderLayoutMath`, Priority+ `More ▾` overflow), `340–559px` (Standard Dock / Card List), `560–899px` (Medium Panel), `≥ 900px` (`960px+` Wide Navisworks Workspace).
+- **Layout & Branding Conventions (`design-system/desktop/MASTER.md` & `BIMIssueManager-Design.md` §4)**:
   - Light-mode surface palette (`Canvas` `#EEF2F7` backdrop with crisp white `#FFFFFF` cards/panels and `1px` `#E2E8F0` borders) — do not invent off-theme dark palettes unless explicitly requested by the user.
   - Brand logo mark: white `"B"` inside `#0F6CBD` rounded square (`24%` radius).
   - Status, priority, and activity states must always pair color with clear pill/text labels (never color alone); overdue dates use `Danger` (`#B42318`) bold.
-  - Maintain consistent WinForms-compatible control proportions (`30px` filter/toolbar controls, `1px` flat borders, rounded pills, right-aligned primary action + Cancel).
-- Before building a new Desktop mockup, verify exact design rules and component patterns in [BIMIssueManager-Design.md](./BIMIssueManager-Design.md) and [Presentation/UiTheme.cs](./Presentation/UiTheme.cs).
+  - Keep one-shot actions neutral (`StyleActionButton`), reserve `BrandSoft` for ON toggles (`StyleFilterButton`), keep unified Split-Buttons (`Primary | ▾`) consistent (`26px` height, `22px` chevron, `1px` gap), enforce `UseMnemonic = false` / `&&` escaping, and dispose GDI+ objects cleanly.
+- Before building a new Desktop mockup or UI change, verify exact design rules and component patterns in [design-system/desktop/MASTER.md](./design-system/desktop/MASTER.md), [design-system/desktop/components.md](./design-system/desktop/components.md), and the target host file under [design-system/desktop/hosts/](./design-system/desktop/hosts/).
 
 ### B. Web Portal (`web-portal/` — Next.js + Tailwind CSS)
 
