@@ -67,6 +67,20 @@ import { ViewportNavHints } from "./ViewportNavHints";
 import { SplitButton } from "./ui/SplitButton";
 import { ViewportToolbarMenu } from "./ui/ViewportToolbarMenu";
 import {
+  SpotAnnotationsOverlay,
+  SpotCoordinateIcon,
+  SpotElevationIcon,
+  compositeSpotAnnotationsOnImage,
+} from "./SpotAnnotationsOverlay";
+import {
+  formatRelativeStoreyElevation,
+  formatSpotMainText,
+  type MeasureToolMode,
+  type SpotAnnotation,
+  type SpotCoordNotation,
+  type SpotUnit,
+} from "@/lib/spot-annotation-math";
+import {
   DEFAULT_WEB_PUSHPIN_SETTINGS,
   formatPushpinLabel,
   loadWebPushpinSettings,
@@ -352,6 +366,13 @@ export default function TrackAViewport({
   const hoverPinPendingClientRef = useRef<{ x: number; y: number } | null>(null);
   const hoverPinLastRaycastRef = useRef<{ x: number; y: number } | null>(null);
   const hoverPinHasHitRef = useRef(false);
+  const liveSpotElRef = useRef<HTMLDivElement | null>(null);
+  const liveSpotMainElRef = useRef<HTMLDivElement | null>(null);
+  const liveSpotSubElRef = useRef<HTMLDivElement | null>(null);
+  const liveSpotRafRef = useRef<number | null>(null);
+  const liveSpotPendingClientRef = useRef<{ x: number; y: number } | null>(null);
+  const liveSpotLastRaycastRef = useRef<{ x: number; y: number } | null>(null);
+  const spotElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const mountRectRef = useRef<DOMRect | null>(null);
   const placing=pinPlacementActive && isActive && !isReadOnly && Boolean(onPinDraft);
   const allowManageModels = canManageModels ?? !isReadOnly;
@@ -411,7 +432,22 @@ export default function TrackAViewport({
   const [highlightClashOn, setHighlightClashOn] = useState(true);
   const [isolateMode, setIsolateMode] = useState<"off" | "dim" | "hide">("off");
   const isolateOn = isolateMode !== "off";
-  const [measureOn, setMeasureOn] = useState(false);
+  const [measureTool, setMeasureTool] = useState<MeasureToolMode>("off");
+  const lastMeasureToolRef = useRef<Exclude<MeasureToolMode, "off">>("distance");
+  const measureToolRef = useRef<MeasureToolMode>(measureTool);
+  measureToolRef.current = measureTool;
+  const measureOn = measureTool === "distance";
+  const spotToolActive = measureTool === "elevation" || measureTool === "coordinate";
+  const anyMeasureActive = measureTool !== "off";
+  const [spotAnnotations, setSpotAnnotations] = useState<SpotAnnotation[]>([]);
+  const spotAnnotationsRef = useRef<SpotAnnotation[]>(spotAnnotations);
+  spotAnnotationsRef.current = spotAnnotations;
+  const [spotUnit, setSpotUnit] = useState<SpotUnit>("m");
+  const spotUnitRef = useRef<SpotUnit>(spotUnit);
+  spotUnitRef.current = spotUnit;
+  const [spotNotation, setSpotNotation] = useState<SpotCoordNotation>("NE");
+  const spotNotationRef = useRef<SpotCoordNotation>(spotNotation);
+  spotNotationRef.current = spotNotation;
   const [navMode, setNavMode] = useState<NavMode>("select");
   const [measurePts, setMeasurePts] = useState<THREE.Vector3[]>([]);
   const [measureDistM, setMeasureDistM] = useState<number | null>(null);
@@ -863,7 +899,9 @@ export default function TrackAViewport({
     clearAndDisposeGroup(measureGroupRef.current, getSharedSceneMaterials());
     setMeasurePts([]);
     setMeasureDistM(null);
-    setMeasureOn(false);
+    setMeasureTool("off");
+    setSpotAnnotations([]);
+    hideLiveSpotOverlay();
     setIsolateMode("off");
     setSectionBoxMode("off");
     setSectionBoxAnchor({ kind: "issue" });
@@ -1039,6 +1077,35 @@ export default function TrackAViewport({
       requestRender();
     }
   }, [requestRender]);
+
+  const hideLiveSpotOverlay = useCallback(() => {
+    if (liveSpotRafRef.current !== null) {
+      cancelAnimationFrame(liveSpotRafRef.current);
+      liveSpotRafRef.current = null;
+    }
+    liveSpotPendingClientRef.current = null;
+    liveSpotLastRaycastRef.current = null;
+    if (liveSpotElRef.current) {
+      liveSpotElRef.current.style.opacity = "0";
+    }
+    if (liveSpotMainElRef.current) {
+      liveSpotMainElRef.current.textContent = "";
+    }
+    if (liveSpotSubElRef.current) {
+      liveSpotSubElRef.current.textContent = "";
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!spotToolActive) {
+      hideLiveSpotOverlay();
+      return;
+    }
+    mountRectRef.current = mountRef.current?.getBoundingClientRect() ?? null;
+    return () => {
+      hideLiveSpotOverlay();
+    };
+  }, [spotToolActive, hideLiveSpotOverlay]);
 
   useEffect(() => {
     if (!isActive || isReadOnly) setPinPlacementActive(false);
@@ -1368,8 +1435,26 @@ export default function TrackAViewport({
         }
       }
     }
+    for (const ann of spotAnnotationsRef.current) {
+      const el = spotElsRef.current.get(ann.id);
+      if (!el) continue;
+      const p3 = toScenePoint(ann.bimMeters, originRef.current);
+      projVec.set(p3.x, p3.y, p3.z).project(cam);
+      if (projVec.z < -1 || projVec.z > 1) {
+        el.style.display = "none";
+        continue;
+      }
+      const sx = (projVec.x * 0.5 + 0.5) * width;
+      const sy = (-projVec.y * 0.5 + 0.5) * height;
+      el.style.display = "";
+      el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`;
+    }
     projectSectionHandlesToScreen();
   }, [projectSectionHandlesToScreen, toScenePoint]);
+
+  useEffect(() => {
+    projectPinsToScreen();
+  }, [spotAnnotations, projectPinsToScreen]);
 
   // Initialize Three.js WebGL2 Scene cleanly once (or after manual WebGL context recovery)
   useEffect(() => {
@@ -2372,6 +2457,14 @@ export default function TrackAViewport({
           setContextMenu(null);
           return;
         }
+        if (measureToolRef.current !== "off") {
+          clearAndDisposeGroup(measureGroupRef.current, getSharedSceneMaterials());
+          setMeasurePts([]);
+          setMeasureDistM(null);
+          setMeasureTool("off");
+          hideLiveSpotOverlay();
+          return;
+        }
         handleResetView();
         return;
       }
@@ -2388,13 +2481,16 @@ export default function TrackAViewport({
       } else if (keyLower === "i") {
         setIsolateMode((m) => (m === "off" ? "dim" : "off"));
       } else if (keyLower === "m") {
-        setMeasureOn((v) => {
-          if (v) {
+        lastMeasureToolRef.current = "distance";
+        setMeasureTool((prev) => {
+          if (prev === "distance") {
             clearAndDisposeGroup(measureGroupRef.current, getSharedSceneMaterials());
             setMeasurePts([]);
             setMeasureDistM(null);
+            return "off";
           }
-          return !v;
+          hideLiveSpotOverlay();
+          return "distance";
         });
       }
     };
@@ -3943,7 +4039,7 @@ export default function TrackAViewport({
   // Navigation Bar mode → left mouse button: Select (pick), Constrained/Free Orbit or Pan
   // (all 1:1 cursor/pivot driven in pointer capture listeners; OrbitControls retains touch pinch).
   useEffect(() => {
-    navInteractionRef.current = { navMode, placing, measureOn };
+    navInteractionRef.current = { navMode, placing, measureOn: anyMeasureActive };
     const ctrl = controlsRef.current;
     if (ctrl) {
       ctrl.mouseButtons = {
@@ -3953,7 +4049,7 @@ export default function TrackAViewport({
         RIGHT: null,
       };
     }
-  }, [navMode, placing, measureOn]);
+  }, [navMode, placing, anyMeasureActive]);
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -3966,11 +4062,11 @@ export default function TrackAViewport({
       if (moved > 5) return;
     }
     // Orbit / Pan modes use the left button for navigation only (no accidental re-selection).
-    if (navMode !== "select" && !placing && !measureOn) return;
+    if (navMode !== "select" && !placing && !anyMeasureActive) return;
 
     const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
     if (!hit) {
-      if (!measureOn) {
+      if (!anyMeasureActive) {
         setPickedElement(null);
         selectedMeshCenterRef.current = null;
       }
@@ -3998,6 +4094,38 @@ export default function TrackAViewport({
       }catch(err){setPinError(String(err));}
       return;
     }
+    if (spotToolActive) {
+      const bimPt = fromScenePoint(hit.point, originOffset);
+      const ud = hit.object.userData as {
+        isBatched?: boolean;
+        elementRanges?: BatchedElementRange[];
+        pickRanges?: BatchedElementRange[];
+        ifcType?: string;
+        name?: string;
+      };
+      let elementLabel: string | undefined;
+      if (ud.isBatched && ud.elementRanges && hit.faceIndex != null) {
+        const match = findElementRangeByFaceIndex(ud.pickRanges ?? ud.elementRanges, hit.faceIndex);
+        elementLabel = match?.name || match?.ifcType || undefined;
+      } else {
+        elementLabel = ud.name || ud.ifcType || undefined;
+      }
+      const storeyRelativeLabel = formatRelativeStoreyElevation(bimPt.z, ifcStoreys, spotUnit);
+      const { gridLocation } = spatialLocation(bimPt, ifcStoreys, ifcGridAxes);
+      setSpotAnnotations((prev) => [
+        ...prev,
+        {
+          id: `spot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: measureTool === "coordinate" ? "coordinate" : "elevation",
+          bimMeters: bimPt,
+          elementLabel,
+          storeyRelativeLabel,
+          gridLabel: gridLocation || undefined,
+        },
+      ]);
+      return;
+    }
+
     if (measureOn && measureGroupRef.current) {
       const pt = hit.point.clone();
       const nextPts = measurePts.length >= 2 ? [pt] : [...measurePts, pt];
@@ -4035,7 +4163,48 @@ export default function TrackAViewport({
     const cam = cameraRef.current;
     if (!renderer || !scene || !cam) return;
     renderer.render(scene, cam);
-    const dataUrl = renderer.domElement.toDataURL("image/png");
+    let dataUrl = renderer.domElement.toDataURL("image/png");
+    const spots = spotAnnotationsRef.current;
+    if (spots.length > 0) {
+      const width = renderer.domElement.clientWidth;
+      const height = renderer.domElement.clientHeight;
+      if (width > 0 && height > 0) {
+        const projVec = new THREE.Vector3();
+        const items: Array<{
+          x: number;
+          y: number;
+          kind: "elevation" | "coordinate";
+          mainText: string;
+          subText?: string;
+        }> = [];
+        for (const ann of spots) {
+          const p3 = toScenePoint(ann.bimMeters, originRef.current);
+          projVec.set(p3.x, p3.y, p3.z).project(cam);
+          if (projVec.z < -1 || projVec.z > 1) continue;
+          const relStorey =
+            formatRelativeStoreyElevation(ann.bimMeters.z, ifcStoreys, spotUnitRef.current) ??
+            ann.storeyRelativeLabel;
+          const subText = [ann.elementLabel, relStorey, ann.gridLabel]
+            .filter((part): part is string => Boolean(part && part.trim()))
+            .join(" · ");
+          items.push({
+            x: (projVec.x * 0.5 + 0.5) * width,
+            y: (-projVec.y * 0.5 + 0.5) * height,
+            kind: ann.kind,
+            mainText: formatSpotMainText(
+              ann.kind,
+              ann.bimMeters,
+              spotUnitRef.current,
+              spotNotationRef.current
+            ),
+            subText: subText || undefined,
+          });
+        }
+        if (items.length > 0) {
+          dataUrl = compositeSpotAnnotationsOnImage(renderer.domElement, items);
+        }
+      }
+    }
     onCaptureAfter(dataUrl);
   };
   handleCaptureSnapshotRef.current = handleCaptureSnapshot;
@@ -4360,36 +4529,106 @@ export default function TrackAViewport({
             onOffClick={() => setIsolateMode("off")}
           />
 
-          <RichTooltip
-            title={isTH ? "วัดระยะ 2 จุดบนโมเดล 3D" : "Measure Point-to-Point"}
-            description={
-              isTH
-                ? "คลิก 2 จุดบนพื้นผิวชิ้นงาน 3D เพื่อวัดระยะเคลียร์เป็นเมตร"
-                : "Click two points on 3D geometry to measure clearance in meters."
+          <SplitButton
+            lang={lang}
+            mainTooltip={{
+              title: isTH ? "เครื่องมือวัด & Spot 3D" : "3D Measure & Spot Tools",
+              description: isTH
+                ? "สลับใช้ วัดระยะ 2 จุด, Spot Elevation (ระดับ Z) หรือ Spot Coordinate (พิกัด N/E/EL)"
+                : "Switch between 2-point Distance, Spot Elevation (Z), and Spot Coordinate (N/E/EL).",
+              hint: isTH ? "คีย์ลัด: M (วัดระยะ) · Esc (ออก)" : "Shortcut: M (Distance) · Esc (Exit)",
+            }}
+            label={
+              measureTool === "elevation"
+                ? "Spot Elevation"
+                : measureTool === "coordinate"
+                  ? "Spot Coordinate"
+                  : isTH
+                    ? "วัด (M)"
+                    : "Measure"
             }
-            hint={isTH ? "คีย์ลัด: กด M" : "Shortcut: Press M"}
-          >
-            <button
-              type="button"
-              aria-label={isTH ? "วัดระยะ (M)" : "Measure (M)"}
-              onClick={() => {
-                const next = !measureOn;
-                setMeasureOn(next);
-                if (!next) {
-                  clearAndDisposeGroup(measureGroupRef.current, getSharedSceneMaterials());
-                  setMeasurePts([]);
-                  setMeasureDistM(null);
-                }
-              }}
-              className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border p-0 text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
-                measureOn
-                  ? "border-bim-warn bg-bim-warnSoft font-bold text-bim-warn"
-                  : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink"
-              }`}
-            >
-              <Ruler className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-            </button>
-          </RichTooltip>
+            icon={
+              measureTool === "elevation" ? (
+                <SpotElevationIcon className="h-3.5 w-3.5 shrink-0" />
+              ) : measureTool === "coordinate" ? (
+                <SpotCoordinateIcon className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Ruler className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+              )
+            }
+            active={anyMeasureActive}
+            selectedValue={anyMeasureActive ? measureTool : undefined}
+            items={[
+              {
+                value: "distance",
+                label: isTH ? "วัดระยะ 2 จุด (Distance · M)" : "Measure Distance (2-pt · M)",
+                icon: <Ruler className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />,
+                tooltip: {
+                  title: isTH ? "วัดระยะ 2 จุด" : "Measure Distance",
+                  description: isTH
+                    ? "คลิก 2 จุดบนพื้นผิวโมเดล 3D เพื่อวัดระยะเคลียร์เป็นเมตร"
+                    : "Click two points on 3D geometry to measure distance in meters.",
+                  hint: isTH ? "คีย์ลัด: กด M" : "Shortcut: Press M",
+                },
+              },
+              {
+                value: "elevation",
+                label: "Spot Elevation",
+                icon: <SpotElevationIcon className="h-3.5 w-3.5 shrink-0" />,
+                tooltip: {
+                  title: isTH ? "Spot Elevation (ระดับ Z)" : "Spot Elevation (Z Level)",
+                  description: isTH
+                    ? "วางเมาส์เพื่อดูระดับความสูง EL แบบเรียลไทม์ และคลิกเพื่อปักป้าย"
+                    : "Hover any 3D surface for live Elevation readout and click to pin tag.",
+                  hint: isTH ? "สลับหน่วย m/mm และคัดลอกค่าได้" : "Supports m/mm toggle and copy.",
+                },
+              },
+              {
+                value: "coordinate",
+                label: "Spot Coordinate",
+                icon: <SpotCoordinateIcon className="h-3.5 w-3.5 shrink-0" />,
+                tooltip: {
+                  title: isTH ? "Spot Coordinate (N/E/EL)" : "Spot Coordinate (N/E/EL)",
+                  description: isTH
+                    ? "วางเมาส์เพื่อดูค่าพิกัด 3 แกนบนโมเดล และคลิกเพื่อปักป้ายอ้างอิง"
+                    : "Hover any 3D surface for live N/E/EL coordinates and click to pin.",
+                  hint: isTH ? "สลับ N/E/EL ↔ X/Y/Z และคัดลอกค่าได้" : "Toggle N/E/EL ↔ X/Y/Z or copy.",
+                },
+              },
+            ]}
+            onMainClick={() => {
+              if (anyMeasureActive) {
+                clearAndDisposeGroup(measureGroupRef.current, getSharedSceneMaterials());
+                setMeasurePts([]);
+                setMeasureDistM(null);
+                setMeasureTool("off");
+                hideLiveSpotOverlay();
+              } else {
+                setMeasureTool(lastMeasureToolRef.current);
+              }
+            }}
+            onSelectItem={(v) => {
+              const next = v as Exclude<MeasureToolMode, "off">;
+              lastMeasureToolRef.current = next;
+              if (next !== "distance") {
+                clearAndDisposeGroup(measureGroupRef.current, getSharedSceneMaterials());
+                setMeasurePts([]);
+                setMeasureDistM(null);
+              }
+              if (next === "distance") {
+                hideLiveSpotOverlay();
+              }
+              setMeasureTool(next);
+            }}
+            offLabel={isTH ? "ปิดโหมดวัด (Esc)" : "Exit Measure Mode (Esc)"}
+            onOffClick={() => {
+              clearAndDisposeGroup(measureGroupRef.current, getSharedSceneMaterials());
+              setMeasurePts([]);
+              setMeasureDistM(null);
+              setMeasureTool("off");
+              hideLiveSpotOverlay();
+            }}
+          />
 
           <RichTooltip
             title={
@@ -4863,7 +5102,7 @@ export default function TrackAViewport({
             }
           }}
           onPointerEnter={
-            placing
+            placing || spotToolActive
               ? () => {
                   mountRectRef.current = mountRef.current?.getBoundingClientRect() ?? null;
                 }
@@ -4931,16 +5170,89 @@ export default function TrackAViewport({
                     }
                   });
                 }
-              : undefined
+              : spotToolActive
+                ? (e) => {
+                    liveSpotPendingClientRef.current = { x: e.clientX, y: e.clientY };
+                    if (liveSpotRafRef.current !== null) return;
+                    liveSpotRafRef.current = requestAnimationFrame(() => {
+                      liveSpotRafRef.current = null;
+                      const pt = liveSpotPendingClientRef.current;
+                      if (!pt) return;
+                      const prevPt = liveSpotLastRaycastRef.current;
+                      if (
+                        prevPt &&
+                        Math.abs(pt.x - prevPt.x) < 1.5 &&
+                        Math.abs(pt.y - prevPt.y) < 1.5
+                      ) {
+                        return;
+                      }
+                      liveSpotLastRaycastRef.current = pt;
+                      const h = raycastSurfaceAtClient(pt.x, pt.y);
+                      const boxRect =
+                        mountRectRef.current ??
+                        (mountRectRef.current = mountRef.current?.getBoundingClientRect() ?? null);
+                      if (h && boxRect) {
+                        const lx = pt.x - boxRect.left;
+                        const ly = pt.y - boxRect.top;
+                        const bimPt = fromScenePoint(h.point, originRef.current);
+                        const kind = measureToolRef.current === "coordinate" ? "coordinate" : "elevation";
+                        const mainTxt = formatSpotMainText(
+                          kind,
+                          bimPt,
+                          spotUnitRef.current,
+                          spotNotationRef.current
+                        );
+                        const ud = h.object.userData as {
+                          isBatched?: boolean;
+                          elementRanges?: BatchedElementRange[];
+                          pickRanges?: BatchedElementRange[];
+                          ifcType?: string;
+                          name?: string;
+                        };
+                        let elemLabel: string | undefined;
+                        if (ud.isBatched && ud.elementRanges && h.faceIndex != null) {
+                          const match = findElementRangeByFaceIndex(ud.pickRanges ?? ud.elementRanges, h.faceIndex);
+                          elemLabel = match?.name || match?.ifcType || undefined;
+                        } else {
+                          elemLabel = ud.name || ud.ifcType || undefined;
+                        }
+                        const relStorey = formatRelativeStoreyElevation(
+                          bimPt.z,
+                          ifcStoreys,
+                          spotUnitRef.current
+                        );
+                        const { gridLocation } = spatialLocation(bimPt, ifcStoreys, ifcGridAxes);
+                        const subTxt = [elemLabel, relStorey, gridLocation].filter(Boolean).join(" · ");
+
+                        if (liveSpotElRef.current) {
+                          liveSpotElRef.current.style.transform = `translate3d(${lx}px, ${ly}px, 0)`;
+                          liveSpotElRef.current.style.opacity = "1";
+                        }
+                        if (liveSpotMainElRef.current) {
+                          liveSpotMainElRef.current.textContent = mainTxt;
+                        }
+                        if (liveSpotSubElRef.current) {
+                          liveSpotSubElRef.current.textContent = subTxt;
+                        }
+                      } else if (liveSpotElRef.current) {
+                        liveSpotElRef.current.style.opacity = "0";
+                      }
+                    });
+                  }
+                : undefined
           }
           onPointerLeave={
             placing
               ? () => {
                   hideHoverPinOverlay();
                 }
-              : undefined
+              : spotToolActive
+                ? () => {
+                    hideLiveSpotOverlay();
+                  }
+                : undefined
           }
-          className={`h-full w-full ${placing || measureOn ? "cursor-crosshair" : "cursor-default"}`}
+          className={`h-full w-full ${placing || anyMeasureActive ? "cursor-crosshair" : "cursor-default"}`}
         />
 
         {webglContextLost && (
@@ -5070,6 +5382,24 @@ export default function TrackAViewport({
             <MapPin className="h-3 w-3 shrink-0" />
             <span>NEW</span>
           </div>
+        )}
+
+        {(spotAnnotations.length > 0 || spotToolActive) && (
+          <SpotAnnotationsOverlay
+            lang={lang}
+            annotations={spotAnnotations}
+            unit={spotUnit}
+            notation={spotNotation}
+            activeTool={measureTool}
+            storeys={ifcStoreys}
+            spotElsRef={spotElsRef}
+            liveSpotElRef={liveSpotElRef}
+            liveSpotMainElRef={liveSpotMainElRef}
+            liveSpotSubElRef={liveSpotSubElRef}
+            onRemove={(id) => {
+              setSpotAnnotations((prev) => prev.filter((item) => item.id !== id));
+            }}
+          />
         )}
 
         {sectionBoxOn && showSectionHandles &&
@@ -5265,12 +5595,101 @@ export default function TrackAViewport({
           />
         )}
 
-        {(measureDistM != null || loadingMsg) && (
+        {(measureDistM != null || loadingMsg || spotToolActive || spotAnnotations.length > 0) && (
           <div className="pointer-events-none absolute left-3 top-3 z-20 flex max-w-[calc(100%-76px)] flex-wrap items-center gap-2">
             {measureDistM != null && (
               <div className="inline-flex items-center gap-1.5 rounded-full border border-bim-warn/40 bg-white/85 px-3 py-1 text-xs font-bold text-bim-warn shadow backdrop-blur-md">
                 <Ruler className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
                 <span className="font-mono tabular-nums">{measureDistM} m</span>
+              </div>
+            )}
+            {(spotToolActive || spotAnnotations.length > 0) && (
+              <div className="pointer-events-auto inline-flex flex-wrap items-center gap-1.5 rounded-full border border-bim-lineStrong bg-white/90 px-2.5 py-1 text-[11px] font-bold text-bim-ink shadow backdrop-blur-md">
+                <span className={measureTool === "coordinate" ? "text-bim-brand" : "text-bim-warn"}>
+                  {measureTool === "coordinate" ? (
+                    <SpotCoordinateIcon className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <SpotElevationIcon className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                </span>
+                <span>
+                  {measureTool === "elevation"
+                    ? isTH
+                      ? "Spot Elevation: คลิกเพื่อปักระดับ"
+                      : "Spot Elevation: Click to pin"
+                    : measureTool === "coordinate"
+                      ? isTH
+                        ? "Spot Coordinate: คลิกเพื่อปักพิกัด"
+                        : "Spot Coordinate: Click to pin"
+                      : isTH
+                        ? "ป้าย Spot 3D"
+                        : "Spot Tags"}
+                </span>
+                <span className="rounded-full border border-bim-line bg-bim-surfaceAlt px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-bim-ink2">
+                  {spotAnnotations.length}
+                </span>
+                <RichTooltip
+                  layout="contents"
+                  title={isTH ? "สลับหน่วย m / mm" : "Toggle Unit m / mm"}
+                  description={isTH ? "สลับหน่วยแสดงผลระหว่างเมตร (m) และมิลลิเมตร (mm)" : "Switch unit between meters (m) and millimeters (mm)."}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSpotUnit((u) => (u === "m" ? "mm" : "m"))}
+                    className="h-5 cursor-pointer rounded-full border border-bim-lineStrong bg-bim-surface px-2 font-mono text-[10px] font-bold text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-brandSoft hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                  >
+                    {spotUnit === "m" ? "m → mm" : "mm → m"}
+                  </button>
+                </RichTooltip>
+                {(measureTool === "coordinate" || spotAnnotations.some((s) => s.kind === "coordinate")) && (
+                  <RichTooltip
+                    layout="contents"
+                    title={isTH ? "สลับรูปแบบพิกัด" : "Toggle Coordinate Format"}
+                    description={isTH ? "สลับการแสดงผลระหว่าง N/E/EL และ X/Y/Z" : "Switch between N/E/EL and X/Y/Z coordinate labels."}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSpotNotation((n) => (n === "NE" ? "XYZ" : "NE"))}
+                      className="h-5 cursor-pointer rounded-full border border-bim-lineStrong bg-bim-surface px-2 font-mono text-[10px] font-bold text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-brandSoft hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                    >
+                      {spotNotation === "NE" ? "N/E/EL" : "X/Y/Z"}
+                    </button>
+                  </RichTooltip>
+                )}
+                {spotAnnotations.length > 0 && (
+                  <RichTooltip
+                    layout="contents"
+                    title={isTH ? "ล้างป้ายทั้งหมด" : "Clear All Tags"}
+                    description={isTH ? "ลบป้าย Spot Elevation / Coordinate ทั้งหมดออกจากหน้าจอ 3D" : "Remove all pinned spot annotations from the 3D view."}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSpotAnnotations([])}
+                      className="h-5 cursor-pointer rounded-full border border-bim-lineStrong bg-bim-surface px-2 text-[10px] font-bold text-bim-danger transition-colors hover:border-bim-danger hover:bg-bim-dangerSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                    >
+                      {isTH ? "ล้างทั้งหมด" : "Clear"}
+                    </button>
+                  </RichTooltip>
+                )}
+                {spotToolActive && (
+                  <RichTooltip
+                    layout="contents"
+                    title={isTH ? "ออกจากโหมด Spot" : "Exit Spot Mode"}
+                    description={isTH ? "ปิดตัวชี้วัดและกลับสู่โหมดดูโมเดลปกติ (Esc)" : "Exit Spot tool mode and return to normal cursor (Esc)."}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMeasureTool("off");
+                        hideLiveSpotOverlay();
+                      }}
+                      aria-label={isTH ? "ปิดโหมด Spot" : "Exit Spot Mode"}
+                      className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:border-bim-danger hover:bg-bim-dangerSoft hover:text-bim-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                    >
+                      <X className="h-3 w-3" strokeWidth={2.2} />
+                    </button>
+                  </RichTooltip>
+                )}
               </div>
             )}
             {loadingMsg && (
@@ -5486,13 +5905,16 @@ export default function TrackAViewport({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setMeasureOn((v) => {
-                    if (v) {
+                  lastMeasureToolRef.current = "distance";
+                  setMeasureTool((prev) => {
+                    if (prev === "distance") {
                       clearAndDisposeGroup(measureGroupRef.current, getSharedSceneMaterials());
                       setMeasurePts([]);
                       setMeasureDistM(null);
+                      return "off";
                     }
-                    return !v;
+                    hideLiveSpotOverlay();
+                    return "distance";
                   });
                   setContextMenu(null);
                 }}

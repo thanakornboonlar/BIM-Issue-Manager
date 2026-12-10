@@ -12,8 +12,9 @@
 ## 3D Viewport Toolbar (`TrackAViewport.tsx`)
 
 - **Row 1 (Tools Left + Camera Right):**
-  - Tool group: `Load .ifc/.bimfrag`, `Section (Split ▾)`, `Highlight (H)`, `Isolate (Split ▾)`, `Measure (M)`, `Grids (N)`, plus Camera group on the right: `Focus Issue (F)` (neutral resting!), `Navis Cam` (when `cameraPose` exists), `Zoom All (Home)`, and primary CTA `Capture After` (`#0369A1`).
-  - All buttons use `h-8` (`32px`) + `14px` Lucide SVG icons + `<RichTooltip />`.
+  - Tool group: `Load .ifc/.bimfrag`, `Section (Split ▾)`, `Highlight (H)`, `Isolate (Split ▾)`, `Measure (Split ▾: Distance / Spot Elevation / Spot Coordinate)`, `Grids (N)`, plus Camera group on the right: `Focus Issue (F)` (neutral resting!), `Navis Cam` (when `cameraPose` exists), `Zoom All (Home)`.
+  - All buttons use `h-8` (`32px`) + `14px` Lucide SVG icons / Revit-style Spot SVG icons + `<RichTooltip />`.
+  - Pinned Spot Elevation & Spot Coordinate tags render in `SpotAnnotationsOverlay.tsx` (`m`/`mm` and `N/E/EL`↔`X/Y/Z` Frosted HUD toggles, click-to-copy, GPU `translate3d` live hover preview) and composite onto `Capture After` snapshots via `compositeSpotAnnotationsOnImage`.
 - **Row 2 (Model Visibility & Presets):**
   - Left: Only uploaded `.ifc` model visibility pills (`Eye` / `EyeOff` icon + filename). Hardcoded `AR/ST/MEP/HVAC/FP` pills are hidden when real `.ifc` files are loaded.
   - Right: `Iso`, `Top`, `Front`, `Origin`, `Index`.
