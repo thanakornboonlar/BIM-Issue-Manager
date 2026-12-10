@@ -125,8 +125,10 @@ function vectorToIds(vec: unknown): number[] {
 }
 
 function readVal(field: unknown): unknown {
-  if (field && typeof field === "object" && "value" in (field as Record<string, unknown>)) {
-    return (field as { value: unknown }).value;
+  if (field && typeof field === "object") {
+    const obj = field as Record<string, unknown>;
+    if ("value" in obj) return obj.value;
+    if ("_representationValue" in obj) return obj._representationValue;
   }
   return field;
 }
@@ -180,6 +182,20 @@ function readCoords3D(ptObj: Record<string, unknown> | null): Vec3 | null {
   const z = coords.length >= 3 ? Number(readVal(coords[2])) : 0;
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   return { x, y, z: Number.isFinite(z) ? z : 0 };
+}
+
+function readCoordTuple(tuple: unknown): Vec3 | null {
+  if (Array.isArray(tuple) && tuple.length >= 2) {
+    const x = Number(readVal(tuple[0]));
+    const y = Number(readVal(tuple[1]));
+    const z = tuple.length >= 3 ? Number(readVal(tuple[2])) : 0;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return { x, y, z: Number.isFinite(z) ? z : 0 };
+  }
+  if (tuple && typeof tuple === "object") {
+    return readCoords3D(tuple as Record<string, unknown>);
+  }
+  return null;
 }
 
 function readDirection3D(dirObj: Record<string, unknown> | null): Vec3 | null {
@@ -342,8 +358,10 @@ function detectLengthUnitScale(ifcApi: IfcApiLike, modelHandle: number, ifcSiUni
 function extractCurveEndpoints(
   ifcApi: IfcApiLike,
   modelHandle: number,
-  curveRef: unknown
+  curveRef: unknown,
+  depth = 0
 ): { p1: Vec3; p2: Vec3 } | null {
+  if (depth > 6) return null;
   const curve = resolveLine(ifcApi, modelHandle, curveRef);
   if (!curve) return null;
 
@@ -354,7 +372,38 @@ function extractCurveEndpoints(
     if (first && last) return { p1: first, p2: last };
   }
 
-  // 2. IfcTrimmedCurve wrapping IfcLine
+  // 2. IfcIndexedPolyCurve (IFC4 Revit Reference View grids: Points -> IfcCartesianPointList2D/3D)
+  if (curve.Points && !Array.isArray(curve.Points)) {
+    const pointList = resolveLine(ifcApi, modelHandle, curve.Points);
+    const coordList = pointList?.CoordList;
+    if (Array.isArray(coordList) && coordList.length >= 2) {
+      const pts = coordList.map((row) => readCoordTuple(row));
+      if (Array.isArray(curve.Segments) && curve.Segments.length > 0) {
+        const segIndices: number[] = [];
+        for (const seg of curve.Segments) {
+          const rawSeg = readVal(seg);
+          const arr = Array.isArray(rawSeg) ? rawSeg : [];
+          for (const item of arr) {
+            const idx = Number(readVal(item));
+            if (Number.isInteger(idx) && idx >= 1 && idx <= pts.length) {
+              segIndices.push(idx);
+            }
+          }
+        }
+        if (segIndices.length >= 2) {
+          const first = pts[segIndices[0] - 1];
+          const last = pts[segIndices[segIndices.length - 1] - 1];
+          if (first && last) return { p1: first, p2: last };
+        }
+      }
+      const validPts = pts.filter((p): p is Vec3 => p !== null);
+      if (validPts.length >= 2) {
+        return { p1: validPts[0], p2: validPts[validPts.length - 1] };
+      }
+    }
+  }
+
+  // 3. IfcTrimmedCurve wrapping IfcLine
   if (curve.BasisCurve) {
     const basis = resolveLine(ifcApi, modelHandle, curve.BasisCurve);
     const pnt = basis ? readCoords3D(resolveLine(ifcApi, modelHandle, basis.Pnt)) : null;
@@ -387,6 +436,28 @@ function extractCurveEndpoints(
         return { x: pnt.x + vx * tr.val, y: pnt.y + vy * tr.val, z: pnt.z + vz * tr.val };
       };
       return { p1: resolveTrim(tr1, 0), p2: resolveTrim(tr2, 10) };
+    }
+  }
+
+  // 4. IfcCompositeCurve
+  if (Array.isArray(curve.Segments) && curve.Segments.length > 0) {
+    const resolvedSegments: Array<{ p1: Vec3; p2: Vec3 }> = [];
+    for (const seg of curve.Segments) {
+      const segObj = resolveLine(ifcApi, modelHandle, seg);
+      if (!segObj?.ParentCurve) continue;
+      const ep = extractCurveEndpoints(ifcApi, modelHandle, segObj.ParentCurve, depth + 1);
+      if (!ep) continue;
+      if (readVal(segObj.SameSense) === false) {
+        resolvedSegments.push({ p1: ep.p2, p2: ep.p1 });
+      } else {
+        resolvedSegments.push(ep);
+      }
+    }
+    if (resolvedSegments.length > 0) {
+      return {
+        p1: resolvedSegments[0].p1,
+        p2: resolvedSegments[resolvedSegments.length - 1].p2,
+      };
     }
   }
 

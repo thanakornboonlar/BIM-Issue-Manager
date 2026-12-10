@@ -2632,6 +2632,67 @@ END-ISO-10303-21;`;
   assert.ok(Math.abs(axis1.p2.x - colWorldBimXY.x) < 1e-3);
 });
 
+test("extractIfcGridsAndStoreys extracts IFC4 IfcIndexedPolyCurve grids (IfcCartesianPointList2D/3D with null and explicit Segments)", async () => {
+  const WebIFC = require("web-ifc");
+  const api = new WebIFC.IfcAPI();
+  await api.Init(undefined, true);
+  const ifc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');
+FILE_NAME('PSC-B14-ST-ALL.ifc','2026-12-10T00:00:00',(''),(''),'Revit','Revit','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0001',$,'IndexedGridProj',$,$,$,$,(#10),#15);
+#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);
+#11=IFCAXIS2PLACEMENT3D(#12,$,$);
+#12=IFCCARTESIANPOINT((0.,0.,0.));
+#15=IFCUNITASSIGNMENT((#16));
+#16=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#20=IFCLOCALPLACEMENT($,#21);
+#21=IFCAXIS2PLACEMENT3D(#22,$,$);
+#22=IFCCARTESIANPOINT((1000.,2000.,0.));
+#30=IFCCARTESIANPOINTLIST2D(((63410.,-108225.28),(63410.,32336.74)));
+#31=IFCINDEXEDPOLYCURVE(#30,$,.F.);
+#32=IFCGRIDAXIS('12',#31,.T.);
+#40=IFCCARTESIANPOINTLIST3D(((0.,5000.,0.),(20000.,5000.,0.),(80000.,5000.,0.)));
+#41=IFCINDEXEDPOLYCURVE(#40,(IFCLINEINDEX((1,3))),.F.);
+#42=IFCGRIDAXIS('A',#41,.T.);
+#50=IFCGRID('2iJiUBsDu0Qf2qL7GBS$B8',$,'Default Grid',$,$,#20,$,(#32),(#42),$,$);
+ENDSEC;
+END-ISO-10303-21;`;
+
+  const mid = api.OpenModel(new TextEncoder().encode(ifc), { COORDINATE_TO_ORIGIN: false });
+  let gridRes = null;
+  try {
+    gridRes = ifcGridPlan.extractIfcGridsAndStoreys(api, mid, {
+      IFCGRID: WebIFC.IFCGRID,
+      IFCBUILDINGSTOREY: WebIFC.IFCBUILDINGSTOREY,
+      IFCSIUNIT: WebIFC.IFCSIUNIT,
+    });
+  } finally {
+    api.CloseModel(mid);
+    api.Dispose();
+  }
+
+  assert.ok(gridRes);
+  assert.equal(gridRes.unitScale, 0.001);
+  assert.equal(gridRes.gridAxes.length, 2);
+  const axis12 = gridRes.gridAxes.find((a) => a.tag === "12");
+  const axisA = gridRes.gridAxes.find((a) => a.tag === "A");
+  assert.ok(axis12 && axisA);
+
+  // Axis 12: (63410 + 1000)mm = 64.41m, Y: -106.2253m .. 34.3367m
+  assert.ok(Math.abs(axis12.p1.x - 64.41) < 1e-3);
+  assert.ok(Math.abs(axis12.p1.y - -106.22528) < 1e-3);
+  assert.ok(Math.abs(axis12.p2.y - 34.33674) < 1e-3);
+
+  // Axis A: (0 + 1000)mm = 1m .. (80000 + 1000)mm = 81m, Y = 7m
+  assert.ok(Math.abs(axisA.p1.x - 1) < 1e-3);
+  assert.ok(Math.abs(axisA.p2.x - 81) < 1e-3);
+  assert.ok(Math.abs(axisA.p1.y - 7) < 1e-3);
+});
+
 test("element-refs groups 15 refs by Revit model, deduplicates IDs, infers discipline badges, and formats Revit Select-by-ID string", () => {
   assert.deepEqual(elementRefsHelper.inferModelDisciplineBadge("02-ST_For Shop Drawing.rvt"), { badge: "ST", tone: "st" });
   assert.deepEqual(elementRefsHelper.inferModelDisciplineBadge("01-SN-FP_For Shop Drawing.rvt"), { badge: "SN-FP", tone: "mep" });
