@@ -1447,7 +1447,8 @@ export default function TrackAViewport({
       const sx = (projVec.x * 0.5 + 0.5) * width;
       const sy = (-projVec.y * 0.5 + 0.5) * height;
       el.style.display = "";
-      el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`;
+      el.style.left = `${Math.round(sx)}px`;
+      el.style.top = `${Math.round(sy)}px`;
     }
     projectSectionHandlesToScreen();
   }, [projectSectionHandlesToScreen, toScenePoint]);
@@ -5225,7 +5226,8 @@ export default function TrackAViewport({
                         const subTxt = [elemLabel, relStorey, gridLocation].filter(Boolean).join(" · ");
 
                         if (liveSpotElRef.current) {
-                          liveSpotElRef.current.style.transform = `translate3d(${lx}px, ${ly}px, 0)`;
+                          liveSpotElRef.current.style.left = `${Math.round(lx)}px`;
+                          liveSpotElRef.current.style.top = `${Math.round(ly)}px`;
                           liveSpotElRef.current.style.opacity = "1";
                         }
                         if (liveSpotMainElRef.current) {

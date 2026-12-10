@@ -126,7 +126,7 @@ export function SpotAnnotationsOverlay({
               else spotElsRef.current.delete(ann.id);
             }}
             style={{ left: 0, top: 0, display: "none" }}
-            className="pointer-events-auto absolute will-change-transform"
+            className="pointer-events-auto absolute"
           >
             {/* 8px Anchor Dot on 3D hit point */}
             <span
@@ -150,9 +150,9 @@ export function SpotAnnotationsOverlay({
                 strokeLinejoin="round"
               />
             </svg>
-            {/* Frosted Callout Card */}
+            {/* Crisp Solid Callout Card (avoids backdrop-blur / GPU subpixel text blur) */}
             <div
-              className={`absolute -top-[46px] left-5 inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-bim-lineStrong border-l-[3px] bg-white/95 py-1 pl-2 pr-1.5 shadow-md backdrop-blur-md transition-colors hover:border-bim-brand ${
+              className={`absolute -top-[46px] left-5 inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-bim-lineStrong border-l-[3px] bg-white py-1 pl-2 pr-1.5 shadow-md transition-colors hover:border-bim-brand ${
                 isElev ? "border-l-bim-warn" : "border-l-bim-brand"
               }`}
             >
@@ -164,11 +164,11 @@ export function SpotAnnotationsOverlay({
                 )}
               </span>
               <div className="flex flex-col leading-tight">
-                <span className="font-mono text-[11px] font-bold tabular-nums text-bim-ink">
+                <span className="font-mono text-xs font-bold tabular-nums text-bim-ink">
                   {mainText}
                 </span>
                 {subText && (
-                  <span className="whitespace-nowrap text-[10.5px] font-semibold text-bim-ink2">
+                  <span className="whitespace-nowrap text-[11px] font-medium text-bim-ink2">
                     {subText}
                   </span>
                 )}
@@ -223,19 +223,19 @@ export function SpotAnnotationsOverlay({
         );
       })}
 
-      {/* 60fps GPU Live Hover Preview Cursor */}
+      {/* Crisp Live Hover Preview Cursor */}
       {spotToolActive && (
         <div
           ref={liveSpotElRef}
-          className="pointer-events-none absolute left-0 top-0 z-30 will-change-transform"
-          style={{ opacity: 0, transform: "translate3d(-9999px, -9999px, 0)" }}
+          className="pointer-events-none absolute z-30"
+          style={{ opacity: 0, left: -9999, top: -9999 }}
         >
           <span
             className={`absolute -left-1 -top-1 h-2 w-2 rounded-full border border-white shadow ${
               activeTool === "elevation" ? "bg-amber-400" : "bg-sky-400"
             }`}
           />
-          <div className="inline-flex translate-x-3 -translate-y-9 items-center gap-1.5 whitespace-nowrap rounded-md bg-slate-900/90 px-2.5 py-1 text-white shadow-lg backdrop-blur-md">
+          <div className="inline-flex translate-x-3 -translate-y-9 items-center gap-1.5 whitespace-nowrap rounded-md bg-slate-900 px-2.5 py-1 text-white shadow-lg">
             <span className={activeTool === "elevation" ? "text-amber-400" : "text-sky-400"}>
               {activeTool === "elevation" ? (
                 <SpotElevationIcon className="h-4 w-4 shrink-0" />
@@ -246,11 +246,11 @@ export function SpotAnnotationsOverlay({
             <div className="flex flex-col leading-tight">
               <div
                 ref={liveSpotMainElRef}
-                className="font-mono text-[11px] font-bold tabular-nums text-white"
+                className="font-mono text-xs font-bold tabular-nums text-white"
               />
               <div
                 ref={liveSpotSubElRef}
-                className="whitespace-nowrap text-[10.5px] font-medium text-slate-100"
+                className="whitespace-nowrap text-[11px] font-medium text-slate-100"
               />
             </div>
           </div>
