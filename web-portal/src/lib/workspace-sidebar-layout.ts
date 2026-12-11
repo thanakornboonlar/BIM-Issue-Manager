@@ -8,7 +8,7 @@
  * *open* flag stays session state (it auto-opens whenever an issue is selected).
  *
  * Tailwind note: `resolveWorkspaceGridColumns()` returns COMPLETE static class
- * strings (e.g. `lg:grid-cols-[270px_minmax(0,1fr)_410px]`). Never interpolate the
+ * strings (e.g. `lg:grid-cols-[320px_minmax(0,1fr)_410px]`). Never interpolate the
  * column sizes at runtime — the Tailwind JIT scanner only sees literal text, so a
  * template string would silently drop the rule from the generated CSS.
  */
@@ -51,7 +51,7 @@ export function resolveEffectiveRightSidebarOpen(rightOpen: boolean, rightLocked
  * - Clash Detective (`reviewing`) keeps its own 2-column split, or a single column
  *   when no clash test is loaded yet — both sidebars disappear in that mode.
  * - Otherwise the three tracks are `left | viewport (flex) | right`, where each
- *   sidebar is either its full width (`270px` / `410px`) or its `36px` rail.
+ *   sidebar is either its full width (`320px` / `410px`) or its `36px` rail.
  */
 export function resolveWorkspaceGridColumns(params: {
   reviewing: boolean;
@@ -64,8 +64,8 @@ export function resolveWorkspaceGridColumns(params: {
       ? "lg:grid-cols-[minmax(0,52fr)_minmax(0,48fr)]"
       : "lg:grid-cols-1";
   }
-  if (params.leftOpen && params.rightOpen) return "lg:grid-cols-[270px_minmax(0,1fr)_410px]";
-  if (params.leftOpen) return "lg:grid-cols-[270px_minmax(0,1fr)_36px]";
+  if (params.leftOpen && params.rightOpen) return "lg:grid-cols-[320px_minmax(0,1fr)_410px]";
+  if (params.leftOpen) return "lg:grid-cols-[320px_minmax(0,1fr)_36px]";
   if (params.rightOpen) return "lg:grid-cols-[36px_minmax(0,1fr)_410px]";
   return "lg:grid-cols-[36px_minmax(0,1fr)_36px]";
 }

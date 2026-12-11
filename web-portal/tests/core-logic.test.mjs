@@ -7425,10 +7425,10 @@ test("resolveWorkspaceGridColumns keeps every sidebar permutation on static Tail
       rightOpen,
     });
 
-  // Both sidebars expanded → full 270px list + viewport + full 410px detail panel.
-  assert.equal(columns(true, true), "lg:grid-cols-[270px_minmax(0,1fr)_410px]");
+  // Both sidebars expanded → full 320px list + viewport + full 410px detail panel.
+  assert.equal(columns(true, true), "lg:grid-cols-[320px_minmax(0,1fr)_410px]");
   // Left expanded, right collapsed to its 36px rail.
-  assert.equal(columns(true, false), "lg:grid-cols-[270px_minmax(0,1fr)_36px]");
+  assert.equal(columns(true, false), "lg:grid-cols-[320px_minmax(0,1fr)_36px]");
   // Left collapsed to its 36px rail, right expanded.
   assert.equal(columns(false, true), "lg:grid-cols-[36px_minmax(0,1fr)_410px]");
   // Both collapsed → viewport takes everything except the two rails.
@@ -8633,6 +8633,7 @@ test("getPriorityTheme returns dotClass and badgeClass with Normal fallback", ()
   assert.ok(statusIdx > priorityIdx, "Sidebar issue card should render Priority badge before Status badge");
   assert.ok(workspaceSrc.includes("pickIssueBeforeThumbnail(iss.images)"), "Sidebar issue card should select Before thumbnail");
   assert.ok(workspaceSrc.includes("h-12 w-16"), "Sidebar issue card should render 64x48 (4:3) Option B thumbnail");
+  assert.ok(workspaceSrc.includes("lg:w-[320px]"), "Left sidebar should widen to 320px so Critical and InProgress fit on one row");
   assert.ok(workspaceSrc.includes("IssueMediaImage"), "Sidebar issue card should use IssueMediaImage");
 });
 

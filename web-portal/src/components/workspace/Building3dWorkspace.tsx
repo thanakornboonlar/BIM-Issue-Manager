@@ -73,7 +73,7 @@ function WorkspaceSidebar({ side, open, isDesktop, display, rail, children }: {
   children: ReactNode;
 }) {
   const desktopRail = side === "left" ? "lg:left-0" : "lg:right-0";
-  const desktopPanel = side === "left" ? "lg:left-0 lg:w-[270px]" : "lg:right-0 lg:w-[410px]";
+  const desktopPanel = side === "left" ? "lg:left-0 lg:w-[320px]" : "lg:right-0 lg:w-[410px]";
   const panelTranslation = open ? "lg:transform-none" : side === "left" ? "lg:-translate-x-full" : "lg:translate-x-full";
   return (
     <div className={`${display} relative min-h-0 min-w-0 flex-col overflow-hidden lg:h-full`}>
@@ -981,17 +981,17 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                               </span>
                             )}
                           </div>
-                          <div className="flex min-w-0 flex-wrap items-center justify-end gap-0.5">
+                          <div className="flex shrink-0 items-center justify-end gap-1 whitespace-nowrap">
                             {iss.isPublished === false && (
-                              <span className="rounded-full bg-bim-neutralSoft px-1.5 py-px text-[9px] font-bold text-bim-ink2">{draftLabel}</span>
+                              <span className="shrink-0 whitespace-nowrap rounded-full bg-bim-neutralSoft px-1.5 py-px text-[9px] font-bold text-bim-ink2">{draftLabel}</span>
                             )}
                             <span
-                              className={`inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[9px] ${priorityTheme.badgeClass}`}
+                              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-px text-[9px] ${priorityTheme.badgeClass}`}
                             >
                               <span className={`h-[5px] w-[5px] shrink-0 rounded-full ${priorityTheme.dotClass}`} aria-hidden />
                               <span>{priorityLabel}</span>
                             </span>
-                            <span className={`rounded-full px-1.5 py-px text-[9px] font-bold ${getStatusBadgeClass(iss.status)}`}>
+                            <span className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-px text-[9px] font-bold ${getStatusBadgeClass(iss.status)}`}>
                               {iss.status}
                             </span>
                           </div>
