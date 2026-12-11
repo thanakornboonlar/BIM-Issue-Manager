@@ -231,7 +231,7 @@ export function SectionBoxHud({
                     <button
                       type="button"
                       onClick={() => onChangeStep(opt)}
-                      className={`h-[22px] cursor-pointer rounded-md px-2 font-mono text-[10.5px] font-bold tabular-nums transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                      className={`h-[22px] cursor-pointer rounded-md px-1.5 font-mono text-[10px] font-bold tabular-nums transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
                         active
                           ? "bg-bim-brand text-white shadow-xs"
                           : "text-bim-ink2 hover:bg-white/80 hover:text-bim-ink"

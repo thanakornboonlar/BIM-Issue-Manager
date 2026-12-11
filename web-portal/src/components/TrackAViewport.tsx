@@ -105,6 +105,7 @@ import {
 } from "@/lib/clash-marker-math";
 import {
   applySectionBoxOffsets,
+  computeSectionHandleScreenProjection,
   formatSectionBoxToolbarSuffix,
   getSectionBoxDimensions,
   getSectionBoxFaceCenterAndNormal,
@@ -114,6 +115,7 @@ import {
   SECTION_BOX_BUILDING_MARGIN_M,
   SECTION_BOX_DEFAULT_STEP,
   SECTION_BOX_FACES,
+  SECTION_BOX_MIN_DRAG_PIXELS_PER_METER,
   stepAllSectionBoxFaces,
   stepSectionBoxFace,
   ZERO_SECTION_BOX_OFFSETS,
@@ -836,15 +838,23 @@ export default function TrackAViewport({
       resetSectionBoxOffsetsState();
 
       if (nextMode === "off") {
+        if (sectionBoxModeRef.current === "building") {
+          setSectionBoxStep(SECTION_BOX_DEFAULT_STEP);
+        }
         setSectionBoxMode("off");
         setSectionBoxAnchor({ kind: "issue" });
         return;
       }
 
       if (nextMode === "building") {
+        setSectionBoxStep(5);
         setSectionBoxAnchor({ kind: "issue" });
         setSectionBoxMode("building");
         return;
+      }
+
+      if (sectionBoxModeRef.current === "building") {
+        setSectionBoxStep(SECTION_BOX_DEFAULT_STEP);
       }
 
       if (opts?.preferPoint) {
@@ -1328,49 +1338,43 @@ export default function TrackAViewport({
     if (width <= 0 || height <= 0) return;
 
     const cVec = new THREE.Vector3();
-    const tVec = new THREE.Vector3();
+    const camPos = { x: cam.position.x, y: cam.position.y, z: cam.position.z };
+    const projectToNdc = (pt: { x: number; y: number; z: number }) => {
+      cVec.set(pt.x, pt.y, pt.z).project(cam);
+      return { x: cVec.x, y: cVec.y, z: cVec.z };
+    };
 
     for (const face of SECTION_BOX_FACES) {
       const el = sectionHandleElsRef.current.get(face);
       if (!el) continue;
 
-      const { center, normal } = getSectionBoxFaceCenterAndNormal(activeBox, face);
-      cVec.set(center.x, center.y, center.z).project(cam);
-      if (cVec.z < -1 || cVec.z > 1) {
+      const proj = computeSectionHandleScreenProjection({
+        box: activeBox,
+        face,
+        cameraPosition: camPos,
+        cameraFovDeg: cam.fov,
+        viewportWidth: width,
+        viewportHeight: height,
+        projectToNdc,
+      });
+
+      if (!proj.visible) {
         el.style.display = "none";
         continue;
       }
 
-      const cx = (cVec.x * 0.5 + 0.5) * width;
-      const cy = (-cVec.y * 0.5 + 0.5) * height;
-
-      tVec.set(center.x + normal.x, center.y + normal.y, center.z + normal.z).project(cam);
-      const tx = (tVec.x * 0.5 + 0.5) * width;
-      const ty = (-tVec.y * 0.5 + 0.5) * height;
-
-      const dx = tx - cx;
-      const dy = ty - cy;
-      const rawLen = Math.hypot(dx, dy);
-      const isHeadOn = rawLen < 4;
-      const snx = isHeadOn ? 0 : dx / rawLen;
-      const sny = isHeadOn ? -1 : dy / rawLen;
-      const angleDeg = (Math.atan2(sny, snx) * 180) / Math.PI;
-      const offsetPx = isHeadOn ? 0 : 14;
-
       sectionHandleProjRef.current.set(face, {
-        snx,
-        sny,
-        pixelsPerMeter: rawLen,
+        snx: proj.snx,
+        sny: proj.sny,
+        pixelsPerMeter: proj.pixelsPerMeter,
       });
 
-      const hx = cx + snx * offsetPx;
-      const hy = cy + sny * offsetPx;
       el.style.display = "";
-      el.style.transform = `translate3d(${hx.toFixed(1)}px, ${hy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      el.style.transform = `translate3d(${proj.hx.toFixed(1)}px, ${proj.hy.toFixed(1)}px, 0) translate(-50%, -50%)`;
 
       const arrowEl = el.querySelector<HTMLElement>("[data-handle-arrow]");
       if (arrowEl) {
-        arrowEl.style.transform = `rotate(${angleDeg.toFixed(1)}deg)`;
+        arrowEl.style.transform = `rotate(${proj.angleDeg.toFixed(1)}deg)`;
       }
     }
   }, []);
@@ -5509,7 +5513,13 @@ export default function TrackAViewport({
                     if (!drag.moved && Math.hypot(dx, dy) > 4) {
                       drag.moved = true;
                     }
-                    if (!drag.moved || drag.pixelsPerMeter < 8) return;
+                    if (
+                      !drag.moved ||
+                      !Number.isFinite(drag.pixelsPerMeter) ||
+                      drag.pixelsPerMeter < SECTION_BOX_MIN_DRAG_PIXELS_PER_METER
+                    ) {
+                      return;
+                    }
                     const base = sectionBaseBoxRef.current;
                     if (!base) return;
                     const projPx = dx * drag.snx + dy * drag.sny;

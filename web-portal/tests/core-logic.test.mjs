@@ -5131,6 +5131,131 @@ test("6-direction Section Box utilities adjust each face independently, clamp mi
   assert.equal(sectionBoxUtils.getSectionBoxFaceSignedOffsetFromBaseCenter(baseBox, eff, "back"), 3.5);
 });
 
+test("whole-building Section Box supports 3D X/Y/Z handle dragging, head-on fallback, and >100m inward cuts", () => {
+  const buildingBox = {
+    min: { x: -100, y: 0, z: -75 },
+    max: { x: 100, y: 40, z: 75 },
+  };
+
+  // Far isometric camera framing a 200x150x40m building (where 1m < 8px on screen)
+  const isoCam = new Three.PerspectiveCamera(45, 1280 / 720, 0.1, 2000);
+  isoCam.position.set(240, 180, 220);
+  isoCam.lookAt(0, 20, 0);
+  isoCam.updateMatrixWorld();
+  isoCam.updateProjectionMatrix();
+
+  const scratch = new Three.Vector3();
+  const projectWith = (cam) => (pt) => {
+    scratch.set(pt.x, pt.y, pt.z).project(cam);
+    return { x: scratch.x, y: scratch.y, z: scratch.z };
+  };
+
+  const rightProj = sectionBoxUtils.computeSectionHandleScreenProjection({
+    box: buildingBox,
+    face: "right",
+    cameraPosition: isoCam.position,
+    cameraFovDeg: isoCam.fov,
+    viewportWidth: 1280,
+    viewportHeight: 720,
+    projectToNdc: projectWith(isoCam),
+  });
+  const frontProj = sectionBoxUtils.computeSectionHandleScreenProjection({
+    box: buildingBox,
+    face: "front",
+    cameraPosition: isoCam.position,
+    cameraFovDeg: isoCam.fov,
+    viewportWidth: 1280,
+    viewportHeight: 720,
+    projectToNdc: projectWith(isoCam),
+  });
+  const topProj = sectionBoxUtils.computeSectionHandleScreenProjection({
+    box: buildingBox,
+    face: "top",
+    cameraPosition: isoCam.position,
+    cameraFovDeg: isoCam.fov,
+    viewportWidth: 1280,
+    viewportHeight: 720,
+    projectToNdc: projectWith(isoCam),
+  });
+
+  for (const [label, proj] of [["right", rightProj], ["front", frontProj], ["top", topProj]]) {
+    assert.equal(proj.visible, true, `${label} handle must be visible`);
+    assert.equal(proj.isHeadOn, false, `${label} handle must not falsely trigger head-on at building zoom`);
+    assert.ok(
+      proj.pixelsPerMeter >= sectionBoxUtils.SECTION_BOX_MIN_DRAG_PIXELS_PER_METER,
+      `${label} pixelsPerMeter (${proj.pixelsPerMeter}) must pass drag threshold`
+    );
+    assert.ok(proj.pixelsPerMeter < 8, `${label} proves old <8px guard blocked building drag`);
+    assert.ok(Math.abs(Math.hypot(proj.snx, proj.sny) - 1) < 1e-4, `${label} screen vector must be unit length`);
+  }
+  assert.ok(topProj.sny < -0.5, "top face normal must point upward on screen");
+  assert.ok(rightProj.snx > 0.3, "right (+X) face normal must point rightward from (+X,+Z) iso camera");
+
+  // Strictly head-on Top View camera looking straight down at the top face
+  const topCam = new Three.PerspectiveCamera(45, 1280 / 720, 0.1, 2000);
+  topCam.position.set(0, 400, 0.001);
+  topCam.lookAt(0, 20, 0);
+  topCam.updateMatrixWorld();
+  topCam.updateProjectionMatrix();
+
+  const headOnTop = sectionBoxUtils.computeSectionHandleScreenProjection({
+    box: buildingBox,
+    face: "top",
+    cameraPosition: topCam.position,
+    cameraFovDeg: topCam.fov,
+    viewportWidth: 1280,
+    viewportHeight: 720,
+    projectToNdc: projectWith(topCam),
+  });
+  assert.equal(headOnTop.visible, true);
+  assert.equal(headOnTop.isHeadOn, true);
+  assert.equal(headOnTop.snx, 0);
+  assert.equal(headOnTop.sny, -1);
+  assert.ok(
+    headOnTop.pixelsPerMeter >= sectionBoxUtils.SECTION_BOX_MIN_DRAG_PIXELS_PER_METER,
+    "head-on fallback pixelsPerMeter must still allow dragging"
+  );
+
+  // Inward cuts > 100m on 200m-wide building are not clipped by SECTION_BOX_MAX_DELTA=100
+  const deepCut = sectionBoxUtils.stepSectionBoxFace(
+    buildingBox,
+    sectionBoxUtils.ZERO_SECTION_BOX_OFFSETS,
+    "right",
+    -180
+  );
+  assert.equal(deepCut.right, -180);
+  const deepCutEff = sectionBoxUtils.applySectionBoxOffsets(buildingBox, deepCut);
+  assert.equal(deepCutEff.max.x - deepCutEff.min.x, 20);
+
+  const clampedCut = sectionBoxUtils.stepSectionBoxFace(
+    buildingBox,
+    sectionBoxUtils.ZERO_SECTION_BOX_OFFSETS,
+    "right",
+    -250
+  );
+  const clampedEff = sectionBoxUtils.applySectionBoxOffsets(buildingBox, clampedCut);
+  assert.equal(clampedEff.max.x - clampedEff.min.x, sectionBoxUtils.SECTION_BOX_MIN_SPAN);
+
+  const shrunkAll = sectionBoxUtils.stepAllSectionBoxFaces(
+    buildingBox,
+    sectionBoxUtils.ZERO_SECTION_BOX_OFFSETS,
+    -120
+  );
+  const shrunkAllEff = sectionBoxUtils.applySectionBoxOffsets(buildingBox, shrunkAll);
+  assert.deepEqual(sectionBoxUtils.getSectionBoxDimensions(shrunkAllEff), {
+    widthX: 0.5,
+    depthY: 0.5,
+    heightZ: 0.5,
+  });
+
+  assert.equal(sectionBoxUtils.SECTION_BOX_STEP_OPTIONS.includes(10), true);
+
+  const viewportSrc = fs.readFileSync(path.join(rootDir, "src/components/TrackAViewport.tsx"), "utf8");
+  assert.equal(viewportSrc.includes("computeSectionHandleScreenProjection"), true);
+  assert.equal(viewportSrc.includes("SECTION_BOX_MIN_DRAG_PIXELS_PER_METER"), true);
+  assert.equal(viewportSrc.includes("drag.pixelsPerMeter < 8"), false);
+});
+
 test("parseUserProfileMetadata prioritizes app-owned bim_display_name over OAuth full_name and profile endpoints stay uncached", () => {
   const parsed = authRbac.parseUserProfileMetadata({
     bim_display_name: "Thanakorn Boonlar",
