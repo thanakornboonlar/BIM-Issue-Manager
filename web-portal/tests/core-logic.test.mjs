@@ -10328,3 +10328,10 @@ test("Option 1 After photo Split-Button & Icon Zoom live inside BeforeAfterWipe 
   assert.ok(vpSrc.includes('viewportCommand.action === "captureAfter"'),
     "TrackAViewport must preserve viewportCommand captureAfter handling for Viewpoint card & context menu");
 });
+
+test("TrackAViewport renders 3D IFC grid bubbles at both axis endpoints (4 sides)", () => {
+  const vpSrc = fs.readFileSync(path.join(rootDir, "src/components/TrackAViewport.tsx"), "utf8");
+  assert.ok(vpSrc.includes("makeBubbleSprite(ax.tag, p1)"), "3D grid must render bubble sprite at p1");
+  assert.ok(vpSrc.includes("makeBubbleSprite(ax.tag, p2)"), "3D grid must render bubble sprite at p2");
+  assert.ok(vpSrc.includes("p1.distanceToSquared(p2) > 1e-4"), "Degenerate zero-length grid line guard must avoid duplicate overlapping sprites");
+});

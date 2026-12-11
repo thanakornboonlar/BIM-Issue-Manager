@@ -2979,22 +2979,22 @@ export default function TrackAViewport({
     const yGrid = Math.max(-0.2, ifcStoreys[0]?.elevationMeters ?? 0);
     const makeBubbleSprite = (tag: string, pos: THREE.Vector3) => {
       const canvas = document.createElement("canvas");
-      canvas.width = 64;
-      canvas.height = 64;
+      canvas.width = 128;
+      canvas.height = 128;
       const ctx = canvas.getContext("2d");
       if (!ctx) return null;
       ctx.beginPath();
-      ctx.arc(32, 32, 26, 0, Math.PI * 2);
+      ctx.arc(64, 64, 52, 0, Math.PI * 2);
       ctx.fillStyle = "#FFFFFF";
       ctx.fill();
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 8;
       ctx.strokeStyle = "#0369A1";
       ctx.stroke();
       ctx.fillStyle = "#075985";
-      ctx.font = "bold 28px Segoe UI, sans-serif";
+      ctx.font = "bold 56px Segoe UI, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(tag.slice(0, 4), 32, 33);
+      ctx.fillText(tag.slice(0, 4), 64, 66);
 
       const tex = new THREE.CanvasTexture(canvas);
       const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false });
@@ -3025,6 +3025,10 @@ export default function TrackAViewport({
 
       const sp1 = makeBubbleSprite(ax.tag, p1);
       if (sp1) grp.add(sp1);
+      if (p1.distanceToSquared(p2) > 1e-4) {
+        const sp2 = makeBubbleSprite(ax.tag, p2);
+        if (sp2) grp.add(sp2);
+      }
     }
     requestRender();
   }, [show3dGrids, ifcGridAxes, ifcStoreys, originOffset, sceneAnchorVersion, toScenePoint, requestRender]);
