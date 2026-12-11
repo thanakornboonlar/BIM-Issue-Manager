@@ -33,12 +33,15 @@ import {
 } from "@/lib/issue-sort";
 import {
   DEFAULT_MOBILE_WORKSPACE_TAB,
+  DEFAULT_WORKSPACE_FILTERS_OPEN,
   DEFAULT_WORKSPACE_SIDEBAR_PREFS,
+  loadWorkspaceFiltersOpen,
   loadWorkspaceSidebarPrefs,
   MOBILE_WORKSPACE_TABS,
   resolveEffectiveRightSidebarOpen,
   resolveWorkspaceGridColumns,
   resolveWorkspacePanelDisplay,
+  saveWorkspaceFiltersOpen,
   saveWorkspaceSidebarPrefs,
   type MobileWorkspaceTab,
 } from "@/lib/workspace-sidebar-layout";
@@ -322,7 +325,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   const [rightSidebarLocked, setRightSidebarLocked] = useState(DEFAULT_WORKSPACE_SIDEBAR_PREFS.rightLocked);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(Boolean(urlIssueParam));
   const [mobileTab, setMobileTab] = useState<MobileWorkspaceTab>(DEFAULT_MOBILE_WORKSPACE_TAB);
-  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(DEFAULT_WORKSPACE_FILTERS_OPEN);
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== "undefined" && window.matchMedia(DESKTOP_WORKSPACE_QUERY).matches,
   );
@@ -351,6 +354,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     setLeftSidebarOpen(saved.leftOpen);
     setRightSidebarLocked(saved.rightLocked);
     if (saved.rightLocked) setRightSidebarOpen(true);
+    setFiltersOpen(loadWorkspaceFiltersOpen());
     prefsLoadedRef.current = true;
   }, []);
 
@@ -359,6 +363,11 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     if (!prefsLoadedRef.current) return;
     saveWorkspaceSidebarPrefs({ leftOpen: leftSidebarOpen, rightLocked: rightSidebarLocked });
   }, [leftSidebarOpen, rightSidebarLocked]);
+
+  useEffect(() => {
+    if (!prefsLoadedRef.current) return;
+    saveWorkspaceFiltersOpen(filtersOpen);
+  }, [filtersOpen]);
 
   // Deep links (`?issue=...` from the notification bell / report "Inspect in 3D")
   // must reveal the detail panel. `selectedIssue` starts unselected (`null`) until
@@ -441,6 +450,60 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   const mobileQuickFilters = [
     quickViews[0], quickViews[1], ["open", "Open", statusCounts.Open], quickViews[2], quickViews[3],
   ] as const;
+  const activeFilterChips: Array<{ key: string; label: string; dotClass?: string; onClear: () => void }> = [];
+  if (quickView !== "all") {
+    const qvLabel = quickViews.find(([k]) => k === quickView)?.[1] ?? quickView;
+    activeFilterChips.push({
+      key: `qv:${quickView}`,
+      label: qvLabel,
+      onClear: () => setQuickView("all"),
+    });
+  }
+  for (const st of statusFilters) {
+    activeFilterChips.push({
+      key: `st:${st}`,
+      label: st,
+      dotClass: ISSUE_STATUS_THEME[st].dotClass,
+      onClear: () => setStatusFilters(toggleStatusFilter(statusFilters, st)),
+    });
+  }
+  if (floorId !== "__all__") {
+    const floorLabel = floorFilterOptions.find((opt) => opt.value === floorId)?.label ?? floorId;
+    activeFilterChips.push({
+      key: "floor",
+      label: floorLabel,
+      onClear: () => setFloorId("__all__"),
+    });
+  }
+  if (assigneeFilter !== "ALL") {
+    activeFilterChips.push({
+      key: "assignee",
+      label: assigneeFilter,
+      onClear: () => setAssigneeFilter("ALL"),
+    });
+  }
+  if (priorityFilter !== "ALL") {
+    activeFilterChips.push({
+      key: "priority",
+      label: priorityFilter,
+      dotClass: getPriorityTheme(priorityFilter).dotClass,
+      onClear: () => setPriorityFilter("ALL"),
+    });
+  }
+  if (rootCauseFilter !== "ALL") {
+    activeFilterChips.push({
+      key: "rootCause",
+      label: rootCauseFilter,
+      onClear: () => setRootCauseFilter("ALL"),
+    });
+  }
+  if (!isReadOnly && publicationFilter !== "all") {
+    activeFilterChips.push({
+      key: "publication",
+      label: publicationFilter === "published" ? (isTH ? "เผยแพร่แล้ว" : "Published") : draftLabel,
+      onClear: () => setPublicationFilter("all"),
+    });
+  }
   /**
    * Every user-driven issue selection (list card, 3D pin, linked clash, saved
    * manual pin) also reveals the right detail panel — even when that same issue
@@ -644,29 +707,66 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                 </RichTooltip>
               </div>
             </div>
-            <div className="max-lg:flex max-lg:items-center max-lg:gap-2">
+            <div className="flex items-center gap-1.5">
               <input
                 type="text"
                 aria-label={isTH ? "ค้นหาประเด็น" : "Search issues"}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={isTH ? "ค้นหา ID, หัวข้อ, ผู้รับผิดชอบ..." : "Search ID, title, assignee..."}
-                className="h-8 w-full min-w-0 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+                className="h-8 w-full min-w-0 flex-1 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
               />
-              <RichTooltip layout="contents" title={isTH ? "ตัวกรอง" : "Filters"}
-                description={isTH ? "แสดงหรือซ่อนตัวกรองและการเรียงลำดับ" : "Show or hide filters and sorting."}
-                hint={isTH ? "ใช้ร่วมกับการค้นหาและตัวกรองด่วนได้" : "Combine these filters with search and quick filters."}>
-                <button type="button" aria-controls={advancedFiltersId} aria-expanded={mobileFiltersOpen}
-                  onClick={() => setMobileFiltersOpen((open) => !open)}
-                  className={`${issueActionClass} shrink-0 whitespace-nowrap border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:text-bim-brandDark aria-expanded:border-sky-200 aria-expanded:bg-bim-brandSoft aria-expanded:text-bim-brandDark lg:hidden`}>
-                  <SlidersHorizontal size={14} aria-hidden />
-                  {isTH ? "ตัวกรอง" : "Filters"}
+              <RichTooltip layout="contents" title={isTH ? "ตัวกรองและเรียงลำดับ" : "Filters & Sorting"}
+                description={isTH ? "พับหรือกางมุมมอง สถานะ ตัวกรอง และการเรียงลำดับ" : "Collapse or expand View, Status, Filter, and Sort controls."}
+                hint={isTH ? "พับเก็บไว้เพื่อเพิ่มพื้นที่แสดงการ์ดประเด็น" : "Collapse filters to show more issue cards."}>
+                <button type="button" aria-controls={advancedFiltersId} aria-expanded={filtersOpen}
+                  onClick={() => setFiltersOpen((open) => !open)}
+                  className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border px-2 text-[11px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                    filtersOpen
+                      ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                      : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:text-bim-brandDark"
+                  }`}>
+                  <SlidersHorizontal size={13} strokeWidth={2} aria-hidden />
+                  <span>{isTH ? "ตัวกรอง" : "Filters"}</span>
                   {hasActiveIssueFilters && (
-                    <span className="rounded-full bg-bim-brandSoft px-1.5 font-mono text-[10px] tabular-nums text-bim-brandDark">{activeIssueFilterCount}</span>
+                    <span className={`rounded-full px-1.5 font-mono text-[9.5px] font-bold tabular-nums leading-tight ${
+                      filtersOpen ? "bg-bim-brand text-white" : "bg-bim-brandSoft text-bim-brandDark"
+                    }`}>
+                      {activeIssueFilterCount}
+                    </span>
                   )}
+                  <ChevronDown
+                    size={13}
+                    strokeWidth={2.2}
+                    aria-hidden
+                    className={`transition-transform duration-150 motion-reduce:transition-none ${filtersOpen ? "rotate-180" : ""}`}
+                  />
                 </button>
               </RichTooltip>
             </div>
+            {!filtersOpen && activeFilterChips.length > 0 && (
+              <div
+                className="mt-1.5 flex flex-wrap items-center gap-1"
+                role="region"
+                aria-label={isTH ? "ตัวกรองที่ใช้งานอยู่" : "Active filters"}
+              >
+                {activeFilterChips.map((chip) => (
+                  <button
+                    key={chip.key}
+                    type="button"
+                    onClick={chip.onClear}
+                    aria-label={isTH ? `ลบตัวกรอง ${chip.label}` : `Remove filter ${chip.label}`}
+                    className="inline-flex h-[22px] max-w-full cursor-pointer items-center gap-1 rounded-full border border-bim-brand/25 bg-bim-brandSoft px-1.5 text-[10px] font-bold text-bim-brandDark transition-colors hover:bg-sky-200/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                  >
+                    {chip.dotClass && (
+                      <span className={`h-[5px] w-[5px] shrink-0 rounded-full ${chip.dotClass}`} aria-hidden />
+                    )}
+                    <span className="max-w-[140px] truncate">{chip.label}</span>
+                    <X size={10} strokeWidth={2.4} className="shrink-0" aria-hidden />
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="mt-2 flex gap-1.5 overflow-x-auto px-0.5 pb-0.5 [scrollbar-width:none] lg:hidden" aria-label={isTH ? "ตัวกรองด่วน" : "Quick filters"} role="group">
               {mobileQuickFilters.map(([key, label, count]) => {
                 const active = key === "open" ? statusFilters.includes("Open") : quickView === key && (key !== "all" || statusFilters.length === 0);
@@ -689,7 +789,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
               })}
             </div>
 
-            <div id={advancedFiltersId} className={mobileFiltersOpen ? "block" : "hidden lg:block"}>
+            <div id={advancedFiltersId} className={filtersOpen ? "block" : "hidden"}>
             {/* Group 1: View */}
             <div className="mt-2">
               <div className="mb-1 text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
@@ -917,14 +1017,14 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                           y: e.clientY,
                         });
                       }}
-                      className={`flex w-full cursor-pointer items-start gap-2 px-2.5 py-2 text-left transition-colors ${isSel
+                      className={`flex min-h-[90px] w-full cursor-pointer items-start gap-[7px] px-1.5 py-1 text-left transition-colors ${isSel
                           ? "bg-bim-brandSoft/55 ring-1 ring-inset ring-bim-brand/40"
                           : isMenuTarget
                             ? "bg-bim-surfaceAlt ring-1 ring-inset ring-bim-brand/30"
                             : "hover:bg-bim-surfaceAlt"
                         }`}
                     >
-                      <div className="relative h-12 w-16 shrink-0 overflow-hidden rounded-md border border-bim-line bg-bim-surfaceAlt">
+                      <div className="relative h-20 w-[92px] shrink-0 overflow-hidden rounded-md border border-bim-line bg-bim-surfaceAlt">
                         {beforeThumbSrc ? (
                           <>
                             <IssueMediaImage
@@ -959,7 +1059,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                         )}
                       </div>
 
-                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <div className="flex min-h-20 min-w-0 flex-1 flex-col justify-between gap-0.5">
                         <div className="flex items-center justify-between gap-1">
                           <div className="flex shrink-0 items-center gap-1">
                             <span className="font-mono text-[10.5px] font-bold tabular-nums text-bim-brandDark">
@@ -996,7 +1096,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                             </span>
                           </div>
                         </div>
-                        <div className="line-clamp-2 text-xs font-semibold leading-[1.35] text-bim-ink">{iss.title}</div>
+                        <div className="line-clamp-2 text-[12.5px] font-semibold leading-[1.38] text-bim-ink">{iss.title}</div>
                         <div className="flex items-center justify-between gap-1 text-[10px] text-bim-ink3">
                           <span className="min-w-0 truncate">{iss.assignee || "Unassigned"}</span>
                           {iss.level && (

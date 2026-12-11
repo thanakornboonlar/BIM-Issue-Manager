@@ -7526,6 +7526,36 @@ test("load/saveWorkspaceSidebarPrefs are SSR-safe and validate persisted boolean
   assert.equal(typeof globalThis.window, "undefined");
 });
 
+test("load/saveWorkspaceFiltersOpen are SSR-safe, default collapsed, and validate stored values", () => {
+  assert.equal(workspaceSidebarLayout.WORKSPACE_FILTERS_STORAGE_KEY, "bim_3d_sidebar_filters_open_v1");
+  assert.equal(workspaceSidebarLayout.DEFAULT_WORKSPACE_FILTERS_OPEN, false);
+  assert.equal(typeof globalThis.window, "undefined");
+  assert.equal(workspaceSidebarLayout.loadWorkspaceFiltersOpen(), false);
+  assert.doesNotThrow(() => workspaceSidebarLayout.saveWorkspaceFiltersOpen(true));
+
+  const store = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => store.set(key, String(value)),
+    },
+  };
+  try {
+    workspaceSidebarLayout.saveWorkspaceFiltersOpen(true);
+    assert.equal(store.get("bim_3d_sidebar_filters_open_v1"), "1");
+    assert.equal(workspaceSidebarLayout.loadWorkspaceFiltersOpen(), true);
+
+    workspaceSidebarLayout.saveWorkspaceFiltersOpen(false);
+    assert.equal(store.get("bim_3d_sidebar_filters_open_v1"), "0");
+    assert.equal(workspaceSidebarLayout.loadWorkspaceFiltersOpen(), false);
+
+    store.set("bim_3d_sidebar_filters_open_v1", "invalid");
+    assert.equal(workspaceSidebarLayout.loadWorkspaceFiltersOpen(), false);
+  } finally {
+    delete globalThis.window;
+  }
+});
+
 test("canEditIssueParticipantsOnWeb gates reassignment to Admins and the current Assignee", () => {
   const tokens = issuePermissions.buildUserIdentityTokens({
     displayName: "Somchai MEP",
@@ -8632,8 +8662,12 @@ test("getPriorityTheme returns dotClass and badgeClass with Normal fallback", ()
   assert.ok(workspaceSrc.includes("priorityTheme.dotClass"), "Sidebar issue card should pair Priority color with dot");
   assert.ok(statusIdx > priorityIdx, "Sidebar issue card should render Priority badge before Status badge");
   assert.ok(workspaceSrc.includes("pickIssueBeforeThumbnail(iss.images)"), "Sidebar issue card should select Before thumbnail");
-  assert.ok(workspaceSrc.includes("h-12 w-16"), "Sidebar issue card should render 64x48 (4:3) Option B thumbnail");
+  assert.ok(workspaceSrc.includes("h-20 w-[92px]"), "Sidebar issue card should render 92x80 Before thumbnail");
+  assert.ok(workspaceSrc.includes("min-h-[90px]"), "Sidebar issue card should have 1.5x (~90px) min height");
+  assert.ok(workspaceSrc.includes("px-1.5 py-1"), "Sidebar issue card should use halved 4x6px (py-1 px-1.5) padding");
   assert.ok(workspaceSrc.includes("lg:w-[320px]"), "Left sidebar should widen to 320px so Critical and InProgress fit on one row");
+  assert.ok(workspaceSrc.includes("loadWorkspaceFiltersOpen") && workspaceSrc.includes("saveWorkspaceFiltersOpen"), "Sidebar should persist collapsible filter panel state");
+  assert.ok(workspaceSrc.includes("activeFilterChips") && workspaceSrc.includes("aria-expanded={filtersOpen}"), "Option 1 filter toggle and active filter chips should be wired");
   assert.ok(workspaceSrc.includes("IssueMediaImage"), "Sidebar issue card should use IssueMediaImage");
 });
 

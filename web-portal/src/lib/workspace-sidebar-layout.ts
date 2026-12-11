@@ -24,6 +24,8 @@ export const DEFAULT_WORKSPACE_SIDEBAR_PREFS: WorkspaceSidebarPrefs = {
 };
 
 export const WORKSPACE_SIDEBAR_STORAGE_KEY = "bim_3d_sidebar_prefs_v1";
+export const WORKSPACE_FILTERS_STORAGE_KEY = "bim_3d_sidebar_filters_open_v1";
+export const DEFAULT_WORKSPACE_FILTERS_OPEN = false;
 
 export const MOBILE_WORKSPACE_TABS = ["list", "3d", "detail"] as const;
 export type MobileWorkspaceTab = (typeof MOBILE_WORKSPACE_TABS)[number];
@@ -101,6 +103,29 @@ export function saveWorkspaceSidebarPrefs(prefs: WorkspaceSidebarPrefs): void {
       WORKSPACE_SIDEBAR_STORAGE_KEY,
       JSON.stringify({ leftOpen: Boolean(prefs.leftOpen), rightLocked: Boolean(prefs.rightLocked) })
     );
+  } catch {
+    // Private-mode / quota failures must never break the 3D workspace.
+  }
+}
+
+/** SSR-safe read of the persisted filter-panel collapse state (defaults collapsed). */
+export function loadWorkspaceFiltersOpen(): boolean {
+  if (typeof window === "undefined") return DEFAULT_WORKSPACE_FILTERS_OPEN;
+  try {
+    const raw = window.localStorage.getItem(WORKSPACE_FILTERS_STORAGE_KEY);
+    if (raw === "1" || raw === "true") return true;
+    if (raw === "0" || raw === "false") return false;
+    return DEFAULT_WORKSPACE_FILTERS_OPEN;
+  } catch {
+    return DEFAULT_WORKSPACE_FILTERS_OPEN;
+  }
+}
+
+/** SSR-safe write of the persisted filter-panel collapse state (never throws). */
+export function saveWorkspaceFiltersOpen(open: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(WORKSPACE_FILTERS_STORAGE_KEY, open ? "1" : "0");
   } catch {
     // Private-mode / quota failures must never break the 3D workspace.
   }
