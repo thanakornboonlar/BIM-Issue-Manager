@@ -8593,6 +8593,16 @@ test("getPriorityTheme returns dotClass and badgeClass with Normal fallback", ()
   assert.deepEqual(statusTheme.getPriorityTheme(undefined), statusTheme.ISSUE_PRIORITY_THEME.Normal);
   assert.deepEqual(statusTheme.getPriorityTheme(null), statusTheme.ISSUE_PRIORITY_THEME.Normal);
   assert.deepEqual(statusTheme.getPriorityTheme("Unknown"), statusTheme.ISSUE_PRIORITY_THEME.Normal);
+
+  const workspaceSrc = fs.readFileSync(
+    path.join(rootDir, "src/components/workspace/Building3dWorkspace.tsx"),
+    "utf8"
+  );
+  const priorityIdx = workspaceSrc.indexOf("priorityTheme.badgeClass");
+  const statusIdx = workspaceSrc.indexOf("getStatusBadgeClass(iss.status)");
+  assert.ok(priorityIdx > 0, "Sidebar issue card should render Priority badge");
+  assert.ok(workspaceSrc.includes("priorityTheme.dotClass"), "Sidebar issue card should pair Priority color with dot");
+  assert.ok(statusIdx > priorityIdx, "Sidebar issue card should render Priority badge before Status badge");
 });
 
 test("parseClashDescription parses Navisworks clash summary and returns null for plain text", () => {

@@ -881,6 +881,8 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                 const isMenuTarget = cardContextMenu?.issueId === iss.id;
                 const pRole = resolveIssueParticipantRole(iss, userIdentityTokens);
                 const overdue = isIssueOverdue(iss);
+                const priorityLabel = iss.priority || "Normal";
+                const priorityTheme = getPriorityTheme(priorityLabel);
                 return (
                   <RichTooltip layout="contents" key={iss.id} title={`${iss.displayId || iss.id.slice(0, 8)} · ${iss.title}`}
                     description={
@@ -921,7 +923,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                         }`}
                     >
                       <div className="flex items-center justify-between gap-1.5">
-                        <div className="flex items-center gap-1">
+                        <div className="flex shrink-0 items-center gap-1">
                           <span className="font-mono text-[11px] font-bold tabular-nums text-bim-brandDark">
                             {iss.displayId || iss.id.slice(0, 8)}
                           </span>
@@ -941,10 +943,16 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                             </span>
                           )}
                         </div>
-                        <div className="flex flex-wrap justify-end gap-1">
+                        <div className="flex flex-wrap items-center justify-end gap-1">
                           {iss.isPublished === false && (
                             <span className="rounded-full bg-bim-neutralSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-ink2">{draftLabel}</span>
                           )}
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9.5px] ${priorityTheme.badgeClass}`}
+                          >
+                            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${priorityTheme.dotClass}`} aria-hidden />
+                            <span>{priorityLabel}</span>
+                          </span>
                           <span className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${getStatusBadgeClass(iss.status)}`}>
                             {iss.status}
                           </span>
