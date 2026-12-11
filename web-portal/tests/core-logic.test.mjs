@@ -1677,6 +1677,34 @@ test("buildProxiedIssueMediaUrl and hydrateIssueMediaDataUrls force proxy=1 and 
   assert.equal(calls[0].cache, "no-store");
   assert.match(hydrated[0].images[0].dataUrl, /^data:image\/png;base64,/);
 });
+
+test("pickIssueBeforeThumbnail prefers earliest Before image, falls back to non-After, and ignores After-only or sourceless entries", () => {
+  assert.equal(issueMediaClient.pickIssueBeforeThumbnail([]), null);
+  assert.equal(issueMediaClient.pickIssueBeforeThumbnail(undefined), null);
+  assert.equal(
+    issueMediaClient.pickIssueBeforeThumbnail([
+      { id: "a1", imageRole: "After", displayOrder: 0, dataUrl: "data:image/png;base64,AA==" },
+      { id: "b-empty", imageRole: "Before", displayOrder: 1 },
+    ]),
+    null
+  );
+  assert.equal(
+    issueMediaClient.pickIssueBeforeThumbnail([
+      { id: "ref2", imageRole: "Reference", displayOrder: 2, mediaUrl: "/ref2" },
+      { id: "after0", imageRole: "After", displayOrder: 0, dataUrl: "data:image/png;base64,AA==" },
+      { id: "ref1", imageRole: "Reference", displayOrder: 1, mediaUrl: "/ref1" },
+    ])?.id,
+    "ref1"
+  );
+  assert.equal(
+    issueMediaClient.pickIssueBeforeThumbnail([
+      { id: "ref0", imageRole: "Reference", displayOrder: 0, mediaUrl: "/ref0" },
+      { id: "before2", imageRole: "Before", displayOrder: 2, mediaUrl: "/before2" },
+      { id: "before1", imageRole: "Before", displayOrder: 1, dataUrl: "data:image/png;base64,AA==" },
+    ])?.id,
+    "before1"
+  );
+});
 const serverAuth = loadTsModule("src/lib/server-auth.ts", {
   "./auth-rbac": authRbac,
   "./supabase": { createServiceSupabase: () => null, isSupabaseConfigured: () => false },
@@ -8603,6 +8631,9 @@ test("getPriorityTheme returns dotClass and badgeClass with Normal fallback", ()
   assert.ok(priorityIdx > 0, "Sidebar issue card should render Priority badge");
   assert.ok(workspaceSrc.includes("priorityTheme.dotClass"), "Sidebar issue card should pair Priority color with dot");
   assert.ok(statusIdx > priorityIdx, "Sidebar issue card should render Priority badge before Status badge");
+  assert.ok(workspaceSrc.includes("pickIssueBeforeThumbnail(iss.images)"), "Sidebar issue card should select Before thumbnail");
+  assert.ok(workspaceSrc.includes("h-12 w-16"), "Sidebar issue card should render 64x48 (4:3) Option B thumbnail");
+  assert.ok(workspaceSrc.includes("IssueMediaImage"), "Sidebar issue card should use IssueMediaImage");
 });
 
 test("parseClashDescription parses Navisworks clash summary and returns null for plain text", () => {

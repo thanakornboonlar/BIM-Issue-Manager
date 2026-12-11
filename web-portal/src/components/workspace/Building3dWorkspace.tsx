@@ -9,10 +9,10 @@ import { buildMentionDirectory } from "@/lib/mention-directory";
 import type { ProjectMemberRecord } from "@/lib/auth-rbac";
 import { clashGuard } from "@/lib/clash-dedup";
 import type { BimIssueModel } from "@/lib/types";
-import { issueMediaSource } from "@/lib/issue-media-client";
+import { issueMediaSource, pickIssueBeforeThumbnail } from "@/lib/issue-media-client";
 import { IssueMediaImage } from "@/components/ui/IssueMediaImage";
 import {
-  ArrowDown, ArrowUp, Box, FileText, List, SlidersHorizontal,
+  ArrowDown, ArrowUp, Box, FileText, ImageOff, List, SlidersHorizontal,
   Check, ChevronDown, ChevronLeft,
   ChevronRight, ChevronUp, RotateCcw, X, Clock, Eye, EyeOff, Layers, MapPin, Pencil, Plus, Target, User, UserPlus, Users, AlertTriangle, Camera, Lock, ShieldCheck,
   PanelLeftClose, PanelLeftOpen, PanelRightOpen, Send, Trash2, Unlock
@@ -883,6 +883,8 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                 const overdue = isIssueOverdue(iss);
                 const priorityLabel = iss.priority || "Normal";
                 const priorityTheme = getPriorityTheme(priorityLabel);
+                const beforeThumb = pickIssueBeforeThumbnail(iss.images);
+                const beforeThumbSrc = issueMediaSource(beforeThumb);
                 return (
                   <RichTooltip layout="contents" key={iss.id} title={`${iss.displayId || iss.id.slice(0, 8)} · ${iss.title}`}
                     description={
@@ -915,56 +917,92 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                           y: e.clientY,
                         });
                       }}
-                      className={`flex w-full cursor-pointer flex-col gap-1 px-2.5 py-2 text-left transition-colors ${isSel
+                      className={`flex w-full cursor-pointer items-start gap-2 px-2.5 py-2 text-left transition-colors ${isSel
                           ? "bg-bim-brandSoft/55 ring-1 ring-inset ring-bim-brand/40"
                           : isMenuTarget
                             ? "bg-bim-surfaceAlt ring-1 ring-inset ring-bim-brand/30"
                             : "hover:bg-bim-surfaceAlt"
                         }`}
                     >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <div className="flex shrink-0 items-center gap-1">
-                          <span className="font-mono text-[11px] font-bold tabular-nums text-bim-brandDark">
-                            {iss.displayId || iss.id.slice(0, 8)}
+                      <div className="relative h-12 w-16 shrink-0 overflow-hidden rounded-md border border-bim-line bg-bim-surfaceAlt">
+                        {beforeThumbSrc ? (
+                          <>
+                            <IssueMediaImage
+                              compact
+                              loading="lazy"
+                              src={beforeThumbSrc}
+                              accessToken={isReadOnly ? null : authAccessToken}
+                              lang={lang}
+                              alt={`${iss.displayId || iss.id.slice(0, 8)} Before`}
+                              className="h-full w-full object-cover"
+                            />
+                            {beforeThumb?.imageRole === "Before" && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute left-0.5 top-0.5 rounded bg-bim-brand/85 px-1 text-[7.5px] font-bold leading-[1.35] text-white"
+                              >
+                                B
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 text-bim-ink3">
+                            <ImageOff size={14} strokeWidth={1.8} aria-hidden />
+                            <span className="text-[8px] font-semibold leading-none">{isTH ? "ไม่มีรูป" : "No img"}</span>
+                          </div>
+                        )}
+                        {iss.images.length > 0 && (
+                          <span className="absolute bottom-0.5 right-0.5 inline-flex items-center gap-0.5 rounded bg-slate-900/75 px-1 py-px font-mono text-[8.5px] font-bold leading-tight tabular-nums text-white backdrop-blur-[2px]">
+                            <Camera size={9} strokeWidth={2} aria-hidden />
+                            {iss.images.length}
                           </span>
-                          {pRole === "Assignee" && (
-                            <span className="rounded bg-bim-brandSoft px-1 text-[8.5px] font-bold text-bim-brandDark">
-                              <Target size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                            </span>
-                          )}
-                          {pRole === "Watcher" && (
-                            <span className="rounded bg-bim-infoSoft px-1 text-[8.5px] font-bold text-bim-info">
-                              <Eye size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                            </span>
-                          )}
-                          {overdue && (
-                            <span className="rounded bg-bim-dangerSoft px-1 text-[8.5px] font-bold text-bim-danger">
-                              <Clock size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center justify-end gap-1">
-                          {iss.isPublished === false && (
-                            <span className="rounded-full bg-bim-neutralSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-ink2">{draftLabel}</span>
-                          )}
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9.5px] ${priorityTheme.badgeClass}`}
-                          >
-                            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${priorityTheme.dotClass}`} aria-hidden />
-                            <span>{priorityLabel}</span>
-                          </span>
-                          <span className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${getStatusBadgeClass(iss.status)}`}>
-                            {iss.status}
-                          </span>
-                        </div>
+                        )}
                       </div>
-                      <div className="line-clamp-2 text-xs font-semibold text-bim-ink">{iss.title}</div>
-                      <div className="flex items-center justify-between gap-1 text-[10px] text-bim-ink3">
-                        <span className="truncate">{iss.assignee || "Unassigned"}</span>
-                        <span className="shrink-0">
-                          {iss.images.length > 0 && <><Camera size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> <span className="tabular-nums">{iss.images.length}</span></>}
-                          {iss.level ? ` · ${iss.level}` : ""}
-                        </span>
+
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <div className="flex shrink-0 items-center gap-1">
+                            <span className="font-mono text-[10.5px] font-bold tabular-nums text-bim-brandDark">
+                              {iss.displayId || iss.id.slice(0, 8)}
+                            </span>
+                            {pRole === "Assignee" && (
+                              <span className="rounded bg-bim-brandSoft px-0.5 text-[8.5px] font-bold text-bim-brandDark">
+                                <Target size={11} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                              </span>
+                            )}
+                            {pRole === "Watcher" && (
+                              <span className="rounded bg-bim-infoSoft px-0.5 text-[8.5px] font-bold text-bim-info">
+                                <Eye size={11} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                              </span>
+                            )}
+                            {overdue && (
+                              <span className="rounded bg-bim-dangerSoft px-0.5 text-[8.5px] font-bold text-bim-danger">
+                                <Clock size={11} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex min-w-0 flex-wrap items-center justify-end gap-0.5">
+                            {iss.isPublished === false && (
+                              <span className="rounded-full bg-bim-neutralSoft px-1.5 py-px text-[9px] font-bold text-bim-ink2">{draftLabel}</span>
+                            )}
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[9px] ${priorityTheme.badgeClass}`}
+                            >
+                              <span className={`h-[5px] w-[5px] shrink-0 rounded-full ${priorityTheme.dotClass}`} aria-hidden />
+                              <span>{priorityLabel}</span>
+                            </span>
+                            <span className={`rounded-full px-1.5 py-px text-[9px] font-bold ${getStatusBadgeClass(iss.status)}`}>
+                              {iss.status}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="line-clamp-2 text-xs font-semibold leading-[1.35] text-bim-ink">{iss.title}</div>
+                        <div className="flex items-center justify-between gap-1 text-[10px] text-bim-ink3">
+                          <span className="min-w-0 truncate">{iss.assignee || "Unassigned"}</span>
+                          {iss.level && (
+                            <span className="max-w-[55%] shrink-0 truncate">{iss.level}</span>
+                          )}
+                        </div>
                       </div>
                     </button>
                   </RichTooltip>

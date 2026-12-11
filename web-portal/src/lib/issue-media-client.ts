@@ -1,8 +1,21 @@
 import { mapWithConcurrency } from "./building-issue-cache";
-import type { BimIssueModel, IssueMediaReference } from "./types";
+import type { BimIssueModel, IssueImageEntry, IssueMediaReference } from "./types";
 
 export function issueMediaSource(media?: IssueMediaReference | null): string | undefined {
   return media?.dataUrl || media?.mediaUrl;
+}
+
+export function pickIssueBeforeThumbnail(
+  images?: readonly IssueImageEntry[] | null
+): IssueImageEntry | null {
+  if (!images?.length) return null;
+  const withSrc = images
+    .filter((img) => Boolean(issueMediaSource(img)))
+    .sort((a, b) => a.displayOrder - b.displayOrder);
+  if (withSrc.length === 0) return null;
+  const before = withSrc.find((img) => img.imageRole === "Before");
+  if (before) return before;
+  return withSrc.find((img) => img.imageRole !== "After") ?? null;
 }
 
 type MediaKind = "image" | "attachment";

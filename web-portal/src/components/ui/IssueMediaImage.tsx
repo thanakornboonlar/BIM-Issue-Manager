@@ -10,13 +10,14 @@ type IssueMediaImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src" | "a
   alt: string;
   lang: "th" | "en";
   accessToken?: string | null;
+  compact?: boolean;
 };
 
 export function IssueMediaImage(props: IssueMediaImageProps) {
   return <ImageRequest key={JSON.stringify([props.src, Boolean(props.accessToken)])} {...props} />;
 }
 
-function ImageRequest({ src, alt, lang, accessToken, className, onLoad, ...imgProps }: IssueMediaImageProps) {
+function ImageRequest({ src, alt, lang, accessToken, compact, className, onLoad, ...imgProps }: IssueMediaImageProps) {
   const [objectUrl, setObjectUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -75,6 +76,14 @@ function ImageRequest({ src, alt, lang, accessToken, className, onLoad, ...imgPr
   }, [currentSrc, handleError]);
 
   if (!currentSrc || failed) {
+    if (compact) {
+      return (
+        <span role="status" aria-label={alt}
+          className={`${className ?? ""} flex items-center justify-center bg-bim-surfaceAlt text-bim-ink3`}>
+          <ImageOff size={14} aria-hidden="true" className="shrink-0" />
+        </span>
+      );
+    }
     return (
       <span role="status" aria-label={alt}
         className={`${className ?? ""} flex min-h-8 items-center justify-center gap-1.5 overflow-hidden rounded bg-bim-surfaceAlt px-1.5 text-center text-[10px] text-bim-ink2`}>
