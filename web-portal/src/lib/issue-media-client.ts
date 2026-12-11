@@ -13,6 +13,13 @@ export function buildAuthorizedIssueMediaUrl(scope: MediaScope, issueId: string,
   return `${mediaEndpoint}?${new URLSearchParams({ ...scope, issueId, mediaId, kind })}`;
 }
 
+export function buildProxiedIssueMediaUrl(src: string): string {
+  if (!src.startsWith(mediaEndpoint + "?")) return src;
+  const query = new URLSearchParams(src.slice(mediaEndpoint.length + 1));
+  if (query.get("proxy") !== "1") query.set("proxy", "1");
+  return `${mediaEndpoint}?${query}`;
+}
+
 export function authorizedIssueMediaUrlFromSource(src?: string): string | null {
   if (!src?.startsWith(mediaEndpoint + "?")) return null;
   const source = new URLSearchParams(src.slice(mediaEndpoint.length + 1));
@@ -65,13 +72,14 @@ export async function hydrateIssueMediaDataUrls(
     images: issue.images.map((image) => ({ ...image })),
     attachments: issue.attachments?.map((attachment) => ({ ...attachment })),
   }));
+  const fetcher = options.fetcher ?? fetch;
   const media = result.flatMap((issue) => [...issue.images, ...(options.imagesOnly ? [] : issue.attachments ?? [])]);
   await mapWithConcurrency(media, 6, async (item) => {
     if (item.dataUrl || !item.mediaUrl) return;
-    let response = await fetch(item.mediaUrl);
+    let response = await fetcher(buildProxiedIssueMediaUrl(item.mediaUrl), { cache: "no-store" });
     if (!response.ok && options.accessToken && (response.status === 401 || response.status === 403)) {
       const authorizedUrl = authorizedIssueMediaUrlFromSource(item.mediaUrl);
-      if (authorizedUrl) response = await fetchAuthorizedMedia(authorizedUrl, options.accessToken, undefined, options.fetcher);
+      if (authorizedUrl) response = await fetchAuthorizedMedia(authorizedUrl, options.accessToken, undefined, fetcher);
     }
     if (!response.ok) throw new Error(`Failed to download issue media (HTTP ${response.status}).`);
     const blob = await response.blob();

@@ -777,6 +777,76 @@ test("signed media route bounds private cache lifetime and rejects tampered requ
   assert.equal(resolved, 1);
 });
 
+test("media route streams same-origin bytes for proxy=1, CORS fetch, and Authorization requests instead of 302 R2 redirects", async (t) => {
+  const { NextRequest, NextResponse } = require("next/server");
+  const now = Math.floor(Date.now() / 1000);
+  const ref = { ...projectionScope, issueId: projectionIssueId, mediaId: projectionImageId, kind: "image",
+    pkgId: "pkg-1", path: "images/issue/sample.png" };
+  const calls = [];
+  let forceRedirectEvenOnPreferBytes = false;
+  const route = loadTsModule("src/app/api/issues/media/route.ts", {
+    "next/server": { NextResponse, after: () => {} },
+    "@/lib/cloud-issues-store": {
+      ...cloudIssuesStore,
+      findIssueMediaScope: async () => ref,
+      resolveIssueMediaBytes: async (_scope, opts) => {
+        calls.push(Boolean(opts?.preferBytes));
+        if (opts?.preferBytes && !forceRedirectEvenOnPreferBytes) {
+          return {
+            bytes: Uint8Array.of(1, 2, 3),
+            headers: { "Content-Type": "image/png", "X-Content-Type-Options": "nosniff" },
+          };
+        }
+        return { redirect: "https://r2.example.invalid/asset" };
+      },
+    },
+    "@/lib/bimsync-parser": bimsyncParser,
+    "@/lib/r2-storage": { verifyIssueMediaToken: (scope, exp, sig) => r2Storage.verifyIssueMediaToken(scope, exp, sig, now, "test-secret") },
+    "@/lib/server-auth": { authenticateWebRequest: async () => ({ ok: true, user: { id: "u1" } }) },
+  });
+  const signedParams = { ...ref, exp: now + 30, sig: r2Storage.signIssueMediaToken(ref, now + 30, "test-secret") };
+  const req = (params, headers = {}) => new NextRequest(
+    "https://portal.example.invalid/api/issues/media?" + new URLSearchParams(params),
+    { headers }
+  );
+
+  // Plain no-cors img navigation retains 302 redirect + Vary
+  const imgResp = await route.GET(req(signedParams));
+  assert.equal(imgResp.status, 302);
+  assert.equal(imgResp.headers.get("vary"), "Authorization, Sec-Fetch-Mode");
+  assert.equal(calls.at(-1), false);
+
+  // Explicit proxy=1 streams bytes (no cross-origin redirect)
+  const proxyResp = await route.GET(req({ ...signedParams, proxy: "1" }));
+  assert.equal(proxyResp.status, 200);
+  assert.equal(proxyResp.headers.get("vary"), "Authorization, Sec-Fetch-Mode");
+  assert.equal(proxyResp.headers.get("x-content-type-options"), "nosniff");
+  assert.deepEqual(new Uint8Array(await proxyResp.arrayBuffer()), Uint8Array.of(1, 2, 3));
+  assert.equal(calls.at(-1), true);
+
+  // CORS fetch() without proxy param streams bytes automatically
+  const corsResp = await route.GET(req(signedParams, { "sec-fetch-mode": "cors" }));
+  assert.equal(corsResp.status, 200);
+  assert.equal(calls.at(-1), true);
+
+  // Authenticated Authorization header streams bytes automatically
+  const authResp = await route.GET(req(ref, { authorization: "Bearer token" }));
+  assert.equal(authResp.status, 200);
+  assert.equal(calls.at(-1), true);
+
+  // Server-side fallback if upstream helper still returns { redirect } under preferBytes
+  forceRedirectEvenOnPreferBytes = true;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "https://r2.example.invalid/asset");
+    assert.equal(init.cache, "no-store");
+    return new Response(Uint8Array.of(9, 8), { status: 200, headers: { "content-type": "image/webp" } });
+  });
+  const fallbackResp = await route.GET(req({ ...signedParams, proxy: "1" }));
+  assert.equal(fallbackResp.status, 200);
+  assert.equal(fallbackResp.headers.get("content-type"), "image/webp");
+  assert.deepEqual(new Uint8Array(await fallbackResp.arrayBuffer()), Uint8Array.of(9, 8));
+});
+
 test("authorized media R2 hit skips the package table", async (t) => {
   const store = loadTsModule("src/lib/cloud-issues-store.ts", {
     "./cloud-issues-relational": cloudIssuesRelational,
@@ -940,6 +1010,42 @@ test("R5 hashed media resolves before legacy and reads ZIP only on cache miss", 
   assert.equal(snapshot.issues_json[0].images[0].contentSha256, sha256);
   const { sha256: _omitted, ...oldRef } = ref;
   assert.deepEqual(await store.resolveIssueMediaBytes(oldRef), { redirect: `https://r2.test/GET/${address}` });
+});
+
+test("resolveIssueMediaBytes returns image bytes directly instead of redirect when preferBytes is true", async (t) => {
+  const hash = "b".repeat(64);
+  const raw = Uint8Array.of(137, 80, 78, 71);
+  const addressKey = r2Storage.buildContentAddressedMediaR2Key(projectionScope.projectId, hash, "png");
+  const ref = { ...projectionScope, issueId: projectionIssueId, mediaId: projectionImageId, kind: "image",
+    pkgId: "pkg-1", path: "images/issue/sample.png", sha256: hash };
+  const store = loadTsModule("src/lib/cloud-issues-store.ts", {
+    "./cloud-issues-relational": cloudIssuesRelational,
+    "./building-issue-cache": buildingIssueCache, "./bimsync-parser": bimsyncParser, "./issue-snapshot-merge": issueSnapshotMerge,
+    "./r2-storage": { ...r2Storage, isR2Configured: () => true, createR2PresignedUrl: ({ method, key }) => `https://r2.test/${method}/${key}` },
+    "./supabase": { createServiceSupabase: () => { throw new Error("Should not hit package table"); } },
+  });
+  const fetched = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    fetched.push({ url, method: init?.method ?? "GET", cache: init?.cache });
+    return new Response(raw, { status: 200 });
+  });
+
+  // Content-addressed image with preferBytes=true returns bytes instead of { redirect }
+  const addressedBytes = await store.resolveIssueMediaBytes(ref, { preferBytes: true });
+  assert.ok("bytes" in addressedBytes);
+  assert.deepEqual(addressedBytes.bytes, raw);
+  assert.equal(addressedBytes.headers["Content-Type"], "image/png");
+  assert.equal(fetched[0].url, `https://r2.test/GET/${addressKey}`);
+  assert.equal(fetched[0].cache, "no-store");
+
+  // Legacy key without sha256 with preferBytes=true also fetches GET directly (no HEAD redirect)
+  const legacyKey = r2Storage.buildIssueMediaR2Key(ref);
+  const { sha256: _noHash, ...legacyRef } = ref;
+  const legacyBytes = await store.resolveIssueMediaBytes(legacyRef, { preferBytes: true });
+  assert.ok("bytes" in legacyBytes);
+  assert.deepEqual(legacyBytes.bytes, raw);
+  assert.equal(fetched[1].url, `https://r2.test/GET/${legacyKey}`);
+  assert.equal(fetched[1].method, "GET");
 });
 
 test("R5 compaction keeps recent and unprojected archives, requires both image and attachment, and protects rebuild", async (t) => {
@@ -1534,6 +1640,42 @@ test("manual export hydrates deferred image and attachment bytes and leaves the 
   assert.deepEqual(await exported.file(`images/${projectionIssueId}/${projectionImageId}.png`).async("uint8array"), image);
   const file = Object.values(exported.files).find((entry) => !entry.dir && entry.name.startsWith("files/"));
   assert.deepEqual(await file.async("uint8array"), attachment);
+});
+
+test("buildProxiedIssueMediaUrl and hydrateIssueMediaDataUrls force proxy=1 and no-store for signed media URLs only", async (t) => {
+  const signedUrl = `/api/issues/media?projectId=p1&buildingId=b1&issueId=${projectionIssueId}&mediaId=${projectionImageId}&kind=image&exp=9999&sig=abc`;
+  const proxiedUrl = issueMediaClient.buildProxiedIssueMediaUrl(signedUrl);
+  assert.equal(new URLSearchParams(proxiedUrl.split("?")[1]).get("proxy"), "1");
+  assert.equal(new URLSearchParams(proxiedUrl.split("?")[1]).get("sig"), "abc");
+  assert.equal(issueMediaClient.buildProxiedIssueMediaUrl(proxiedUrl), proxiedUrl);
+  assert.equal(issueMediaClient.buildProxiedIssueMediaUrl("/image"), "/image");
+  assert.equal(issueMediaClient.buildProxiedIssueMediaUrl("data:image/png;base64,AA=="), "data:image/png;base64,AA==");
+
+  const previousReader = Object.getOwnPropertyDescriptor(globalThis, "FileReader");
+  Object.defineProperty(globalThis, "FileReader", { configurable: true, value: class {
+    async readAsDataURL(blob) {
+      this.result = `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString("base64")}`;
+      this.onload();
+    }
+  } });
+  t.after(() => {
+    if (previousReader) Object.defineProperty(globalThis, "FileReader", previousReader);
+    else delete globalThis.FileReader;
+  });
+
+  const calls = [];
+  const fetcher = async (url, init) => {
+    calls.push({ url, cache: init?.cache });
+    return new Response(Uint8Array.of(137, 80, 78, 71), { headers: { "Content-Type": "image/png" } });
+  };
+  const hydrated = await issueMediaClient.hydrateIssueMediaDataUrls(
+    [{ id: projectionIssueId, images: [{ id: projectionImageId, mediaUrl: signedUrl, imageRole: "Before", displayOrder: 0 }], attachments: [] }],
+    { imagesOnly: true, fetcher }
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, proxiedUrl);
+  assert.equal(calls[0].cache, "no-store");
+  assert.match(hydrated[0].images[0].dataUrl, /^data:image\/png;base64,/);
 });
 const serverAuth = loadTsModule("src/lib/server-auth.ts", {
   "./auth-rbac": authRbac,

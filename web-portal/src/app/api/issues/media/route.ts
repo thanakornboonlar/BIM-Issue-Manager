@@ -33,19 +33,41 @@ export async function GET(req: NextRequest) {
       if (!auth.ok) return fail(auth.error, auth.status);
       ref = await findIssueMediaScope({ projectId, buildingId }, issueId, mediaId, kind);
     }
-    const media = ref ? await resolveIssueMediaBytes(ref) : null;
+    const preferBytes =
+      params.get("proxy") === "1" ||
+      req.headers.get("sec-fetch-mode") === "cors" ||
+      req.headers.has("authorization");
+    const media = ref
+      ? await resolveIssueMediaBytes(ref, preferBytes ? { preferBytes: true } : undefined)
+      : null;
     if (!media) return fail("Media not found.", 404);
     const remaining = signedExpiresAt === undefined ? 0 : Math.floor(signedExpiresAt - Date.now() / 1000);
     const cacheControl = remaining > 0 ? `private, max-age=${Math.min(60, remaining)}` : "private, no-store";
-    if ("redirect" in media) return NextResponse.redirect(media.redirect, {
-      status: 302, headers: { "Cache-Control": cacheControl, Vary: "Authorization" },
-    });
+    const varyHeader = "Authorization, Sec-Fetch-Mode";
+    if ("redirect" in media) {
+      if (!preferBytes) {
+        return NextResponse.redirect(media.redirect, {
+          status: 302,
+          headers: { "Cache-Control": cacheControl, Vary: varyHeader },
+        });
+      }
+      const proxied = await fetch(media.redirect, { cache: "no-store", signal: AbortSignal.timeout(10000) }).catch(() => null);
+      if (!proxied?.ok) return fail("Unable to load issue media.", 502);
+      return new NextResponse(new Uint8Array(await proxied.arrayBuffer()), {
+        headers: {
+          "Content-Type": proxied.headers.get("content-type") || "application/octet-stream",
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": cacheControl,
+          Vary: varyHeader,
+        },
+      });
+    }
     const backfill = media.backfill;
     if (backfill) after(async () => {
       try { await backfill(); } catch { /* Next request can retry the optional cache fill. */ }
     });
     return new NextResponse(new Uint8Array(media.bytes), {
-      headers: { ...media.headers, "Cache-Control": cacheControl, Vary: "Authorization" },
+      headers: { ...media.headers, "Cache-Control": cacheControl, Vary: varyHeader },
     });
   } catch {
     return fail("Unable to load issue media.", 502);

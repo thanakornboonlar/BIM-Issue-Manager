@@ -507,7 +507,10 @@ export async function preparePackageCompaction(svc: SupabaseClient, scope: Build
   return false;
 }
 
-export async function resolveIssueMediaBytes(ref: IssueMediaTokenScope): Promise<
+export async function resolveIssueMediaBytes(
+  ref: IssueMediaTokenScope,
+  options?: { preferBytes?: boolean }
+): Promise<
   | { redirect: string }
   | { bytes: Uint8Array; headers: Record<string, string>; backfill?: () => Promise<boolean> }
   | null
@@ -515,6 +518,7 @@ export async function resolveIssueMediaBytes(ref: IssueMediaTokenScope): Promise
   if (!isIssueMediaArchivePath(ref.path, ref.kind)) return null;
   const type = contentTypeForMedia(ref);
   if (!type) return null;
+  const preferBytes = Boolean(options?.preferBytes);
   const fileName = (ref.fileName || "attachment").replace(/[\x00-\x1f\x7f/\\]/g, "_");
   const disposition = ref.kind === "attachment" ? `attachment; filename*=UTF-8''${encodeURIComponent(fileName).replace(/'/g, "%27")}` : undefined;
   const headers = { "Content-Type": type, "X-Content-Type-Options": "nosniff",
@@ -524,8 +528,8 @@ export async function resolveIssueMediaBytes(ref: IssueMediaTokenScope): Promise
     if (!key || !isR2Configured()) return null;
     const url = createR2PresignedUrl({ method: "GET", key, expiresInSeconds: 120 });
     if (!url) return null;
-    if (scope.kind === "image") return (await verifyR2ObjectExists(key)).ok ? { redirect: url } : null;
-    // Identical attachments can have different names. Use the authorized reference's filename.
+    if (scope.kind === "image" && !preferBytes) return (await verifyR2ObjectExists(key)).ok ? { redirect: url } : null;
+    // Identical attachments can have different names, and fetch()/CORS callers need same-origin bytes instead of cross-origin R2 redirects.
     try {
       const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10000) });
       return response.ok ? { bytes: new Uint8Array(await response.arrayBuffer()), headers } : null;
@@ -538,7 +542,10 @@ export async function resolveIssueMediaBytes(ref: IssueMediaTokenScope): Promise
   if (cacheReady) {
     const head = createR2PresignedUrl({ method: "HEAD", key, expiresInSeconds: 120 });
     const redirect = createR2PresignedUrl({ method: "GET", key, expiresInSeconds: 120 });
-    if (head && redirect) {
+    if (preferBytes && redirect) {
+      const cached = await fetch(redirect, { cache: "no-store", signal: AbortSignal.timeout(10000) }).catch(() => null);
+      if (cached?.ok) return { bytes: new Uint8Array(await cached.arrayBuffer()), headers };
+    } else if (head && redirect) {
       const cached = await fetch(head, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(3500) }).catch(() => null);
       if (cached?.ok) return { redirect };
     }
