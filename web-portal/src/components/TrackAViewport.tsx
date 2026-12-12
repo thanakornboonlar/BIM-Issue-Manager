@@ -2997,11 +2997,15 @@ export default function TrackAViewport({
       ctx.fillText(tag.slice(0, 4), 64, 66);
 
       const tex = new THREE.CanvasTexture(canvas);
-      const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false });
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        depthTest: true,
+        depthWrite: false,
+      });
       const sp = new THREE.Sprite(mat);
       sp.position.copy(pos);
       sp.scale.set(1.2, 1.2, 1.2);
-      sp.renderOrder = 990;
       return sp;
     };
 
