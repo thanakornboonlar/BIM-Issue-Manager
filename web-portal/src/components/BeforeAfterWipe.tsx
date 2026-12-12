@@ -201,19 +201,6 @@ export function BeforeAfterWipe({
               : `Viewpoint (${images.length})`}
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
-          {beforeSrc && (
-            <RichTooltip layout="contents" title={isTH ? "ขยายดูภาพเต็มจอ" : "Zoom full image"}
-              description={isTH ? "ตรวจภาพที่เลือกแบบเต็มจอ" : "Inspect the selected snapshot at full size."} hint={isTH ? "กด Esc เพื่อกลับไปดูภาพเปรียบเทียบ" : "Press Esc to return to the comparison."}>
-              <button
-                type="button"
-                onClick={() => setLightboxUrl(beforeSrc ?? null)}
-                className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-                aria-label={isTH ? "ขยายดูภาพเต็มจอ" : "Zoom full image"}
-              >
-                <ZoomIn size={14} strokeWidth={1.85} aria-hidden />
-              </button>
-            </RichTooltip>
-          )}
           {afterImg && (
             <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-bim-successSoft px-1.5 py-0.5 text-[10px] font-bold text-bim-success">
               <Check size={12} strokeWidth={2.2} className="inline-block shrink-0" aria-hidden /> B/A Ready
@@ -388,6 +375,20 @@ export function BeforeAfterWipe({
                 onClick={() => setLightboxUrl(beforeSrc ?? null)}
                 className="h-full w-full cursor-zoom-in object-contain"
               />
+              <RichTooltip layout="contents" side="top" align="left"
+                title={isTH ? "ขยายดูภาพนี้เต็มจอ" : "Zoom image"}
+                description={isTH ? "เปิดดูภาพมุมกล้องนี้แบบขยายเต็มหน้าจอ" : "Inspect this snapshot at full screen."}
+                hint={isTH ? "กด Esc เพื่อปิดภาพขยาย" : "Press Esc to close the lightbox."}>
+                <button
+                  type="button"
+                  onClick={() => setLightboxUrl(beforeSrc)}
+                  aria-label={isTH ? (beforeImg?.imageRole === "Before" ? "ขยาย Before" : "ขยายรูป") : (beforeImg?.imageRole === "Before" ? "Zoom Before" : "Zoom image")}
+                  className="absolute bottom-2 left-2 z-20 inline-flex h-[26px] cursor-pointer items-center gap-1 rounded-md border border-white/60 bg-white/90 px-2 text-[10px] font-bold text-bim-ink shadow-sm backdrop-blur-md transition-colors hover:border-bim-brand hover:bg-white hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                >
+                  <ZoomIn size={12} strokeWidth={2.1} aria-hidden />
+                  <span>{isTH ? (beforeImg?.imageRole === "Before" ? "ขยาย Before" : "ขยายรูป") : (beforeImg?.imageRole === "Before" ? "Zoom Before" : "Zoom")}</span>
+                </button>
+              </RichTooltip>
             </>
           ) : isDemo ? (
             <>
@@ -480,6 +481,40 @@ export function BeforeAfterWipe({
             >
               ⇄
             </div>
+
+            {beforeSrc && (
+              <RichTooltip layout="contents" side="top" align="left"
+                title={isTH ? "ขยายดูภาพ Before เต็มจอ" : "Zoom Before snapshot"}
+                description={isTH ? "เปิดดูภาพก่อนแก้ไข (Before) แบบขยายเต็มจอ" : "Inspect the Before snapshot at full size."}
+                hint={isTH ? "กด Esc เพื่อกลับไปเปรียบเทียบ" : "Press Esc to return to comparison."}>
+                <button
+                  type="button"
+                  onClick={() => setLightboxUrl(beforeSrc)}
+                  aria-label={isTH ? "ขยาย Before" : "Zoom Before"}
+                  className="absolute bottom-2 left-2 z-20 inline-flex h-[26px] cursor-pointer items-center gap-1 rounded-md border border-white/60 bg-white/90 px-2 text-[10px] font-bold text-bim-ink shadow-sm backdrop-blur-md transition-colors hover:border-bim-brand hover:bg-white hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                >
+                  <ZoomIn size={12} strokeWidth={2.1} aria-hidden />
+                  <span>{isTH ? "ขยาย Before" : "Zoom Before"}</span>
+                </button>
+              </RichTooltip>
+            )}
+
+            {afterSrc && (
+              <RichTooltip layout="contents" side="top" align="right"
+                title={isTH ? "ขยายดูภาพ After เต็มจอ" : "Zoom After snapshot"}
+                description={isTH ? "เปิดดูภาพหลังแก้ไข (After) แบบขยายเต็มจอ" : "Inspect the After snapshot at full size."}
+                hint={isTH ? "กด Esc เพื่อกลับไปเปรียบเทียบ" : "Press Esc to return to comparison."}>
+                <button
+                  type="button"
+                  onClick={() => setLightboxUrl(afterSrc)}
+                  aria-label={isTH ? "ขยาย After" : "Zoom After"}
+                  className="absolute bottom-2 right-2 z-20 inline-flex h-[26px] cursor-pointer items-center gap-1 rounded-md border border-white/60 bg-white/90 px-2 text-[10px] font-bold text-bim-ink shadow-sm backdrop-blur-md transition-colors hover:border-bim-brand hover:bg-white hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                >
+                  <ZoomIn size={12} strokeWidth={2.1} aria-hidden />
+                  <span>{isTH ? "ขยาย After" : "Zoom After"}</span>
+                </button>
+              </RichTooltip>
+            )}
           </div>
 
           <input
@@ -506,35 +541,56 @@ export function BeforeAfterWipe({
                     ? { label: "AFTER", cls: "bg-bim-successSoft text-bim-success" }
                     : { label: "REF", cls: "bg-bim-neutralSoft text-bim-ink2" };
               const beforePos = beforeCandidates.findIndex((c) => c.id === img.id);
+              const thumbSrc = issueMediaSource(img);
 
               return (
-                <RichTooltip layout="contents" key={img.id} title={isTH ? `เลือกภาพที่ ${i + 1}` : `Select snapshot ${i + 1}`}
-                  description={isTH ? "เลือกภาพนี้เพื่อเปรียบเทียบหรือแก้ไข" : "Select this snapshot for comparison or editing."}
-                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedThumbId(img.id);
-                      if (beforePos >= 0) setActiveIdx(beforePos);
-                    }}
-                    className={`flex w-[74px] flex-col gap-0.5 overflow-hidden rounded border p-0.5 text-left ${
-                      isSelected
-                        ? "border-bim-brand bg-bim-brandSoft/40 ring-1 ring-bim-brand"
-                        : "border-bim-lineStrong bg-bim-surfaceAlt opacity-85 hover:opacity-100"
-                    }`}
-                  >
-                    <span className={`block w-full rounded px-1 py-0.2 text-center text-[8.5px] font-bold ${roleBadge.cls}`}>
-                      {img.imageRole === "After" && <Check size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}{roleBadge.label}
-                    </span>
-                    {issueMediaSource(img) ? (
-                      <IssueMediaImage lang={lang} accessToken={accessToken} loading="lazy" src={issueMediaSource(img)} alt={`Shot ${i + 1}`} className="h-9 w-full rounded object-cover" />
-                    ) : (
-                      <span className="flex h-9 w-full items-center justify-center rounded bg-bim-ink text-[10px] font-semibold text-white">
-                        #{i + 1}
+                <div key={img.id} className="group relative">
+                  <RichTooltip layout="contents" title={isTH ? `เลือกภาพที่ ${i + 1}` : `Select snapshot ${i + 1}`}
+                    description={isTH ? "เลือกภาพนี้เพื่อเปรียบเทียบหรือแก้ไข" : "Select this snapshot for comparison or editing."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedThumbId(img.id);
+                        if (beforePos >= 0) setActiveIdx(beforePos);
+                      }}
+                      className={`flex w-[74px] cursor-pointer flex-col gap-0.5 overflow-hidden rounded border p-0.5 text-left ${
+                        isSelected
+                          ? "border-bim-brand bg-bim-brandSoft/40 ring-1 ring-bim-brand"
+                          : "border-bim-lineStrong bg-bim-surfaceAlt opacity-85 hover:opacity-100"
+                      }`}
+                    >
+                      <span className={`block w-full rounded px-1 py-0.2 text-center text-[8.5px] font-bold ${roleBadge.cls}`}>
+                        {img.imageRole === "After" && <Check size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}{roleBadge.label}
                       </span>
-                    )}
-                  </button>
-                </RichTooltip>
+                      {thumbSrc ? (
+                        <IssueMediaImage lang={lang} accessToken={accessToken} loading="lazy" src={thumbSrc} alt={`Shot ${i + 1}`} className="h-9 w-full rounded object-cover" />
+                      ) : (
+                        <span className="flex h-9 w-full items-center justify-center rounded bg-bim-ink text-[10px] font-semibold text-white">
+                          #{i + 1}
+                        </span>
+                      )}
+                    </button>
+                  </RichTooltip>
+                  {thumbSrc && (
+                    <RichTooltip layout="contents" side="top"
+                      title={isTH ? `ขยายดูภาพ ${roleBadge.label}` : `Zoom ${roleBadge.label}`}
+                      description={isTH ? "เปิดดูภาพนี้แบบเต็มจอทันที" : "Open this thumbnail image at full screen."}
+                      hint={isTH ? "กด Esc เพื่อปิดภาพขยาย" : "Press Esc to close."}>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setLightboxUrl(thumbSrc);
+                        }}
+                        aria-label={isTH ? `ขยายภาพ ${roleBadge.label} ที่ ${i + 1}` : `Zoom ${roleBadge.label} snapshot ${i + 1}`}
+                        className="absolute bottom-1 right-1 z-10 inline-flex h-[18px] w-[18px] cursor-pointer items-center justify-center rounded border border-white/50 bg-slate-900/75 text-white opacity-0 transition-opacity hover:bg-bim-brand focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 group-hover:opacity-100 motion-reduce:transition-none"
+                      >
+                        <ZoomIn size={10} strokeWidth={2.1} aria-hidden />
+                      </button>
+                    </RichTooltip>
+                  )}
+                </div>
               );
             })}
           </div>

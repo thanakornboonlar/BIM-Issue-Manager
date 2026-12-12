@@ -10344,7 +10344,13 @@ test("Option 1 After photo Split-Button & Icon Zoom live inside BeforeAfterWipe 
     "Split-Button menu must provide both file upload and clipboard paste options");
   assert.ok(wipeSrc.includes("แคป After") && wipeSrc.includes("แคปใหม่"),
     "Primary Split-Button label must switch between แคป After and แคปใหม่");
-  assert.ok(wipeSrc.includes("h-7 w-7"), "Zoom button in Viewpoint header must use compact 28x28 icon-only size");
+  assert.equal(wipeSrc.includes("h-7 w-7"), false, "Single Viewpoint header Zoom button must be removed");
+  assert.ok(wipeSrc.includes("ขยาย Before") && wipeSrc.includes("setLightboxUrl(beforeSrc)"),
+    "Option 2 Before Frosted HUD Zoom button must zoom beforeSrc");
+  assert.ok(wipeSrc.includes("ขยาย After") && wipeSrc.includes("setLightboxUrl(afterSrc)"),
+    "Option 2 After Frosted HUD Zoom button must zoom afterSrc");
+  assert.ok(wipeSrc.includes("setLightboxUrl(thumbSrc)") && wipeSrc.includes("group-hover:opacity-100"),
+    "Thumbnail strip must provide per-thumbnail hover Zoom button");
 
   assert.ok(wsSrc.includes('dispatchViewportCommand(selectedIssue.id, "captureAfter")'),
     "Building3dWorkspace must wire BeforeAfterWipe onCaptureAfter to viewport captureAfter command");
