@@ -31,6 +31,7 @@ import {
   Box,
   Building2,
   Camera,
+  ChevronDown,
   Compass,
   Crosshair,
   Database,
@@ -125,6 +126,11 @@ import {
   type SectionBoxMode,
   type SectionBoxOffsets,
 } from "@/lib/section-box-utils";
+import {
+  build3dGridLayout,
+  type GridDimensionMode,
+  type GridDimensionUnit,
+} from "@/lib/grid-3d-math";
 import type {
   BimIssueModel,
   FederatedModelEntry,
@@ -502,6 +508,28 @@ export default function TrackAViewport({
     needsRenderRef.current = true;
   }, []);
   const [show3dGrids, setShow3dGrids] = useState(true);
+  const [gridDimMode, setGridDimMode] = useState<GridDimensionMode>("both");
+  const [gridDimUnit, setGridDimUnit] = useState<GridDimensionUnit>("m");
+  const [gridElevationOverride, setGridElevationOverride] = useState<number | null>(null);
+  const [gridMenuOpen, setGridMenuOpen] = useState(false);
+  const gridMenuRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!gridMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (gridMenuRef.current && !gridMenuRef.current.contains(e.target as Node)) {
+        setGridMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setGridMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [gridMenuOpen]);
   const [pinSettings, setPinSettings] = useState<WebPushpinSettings>(DEFAULT_WEB_PUSHPIN_SETTINGS);
   const [showPushpins, setShowPushpins] = useState<boolean>(DEFAULT_WEB_PUSHPIN_SETTINGS.defaultShowPushpins);
   const [pinSettingsModalOpen, setPinSettingsModalOpen] = useState(false);
@@ -2967,75 +2995,265 @@ export default function TrackAViewport({
     requestRender,
   ]);
 
-  // Render 3D IfcGrid lines + canvas-sprite AxisTag bubbles (A, B, 1, 2)
+  // Render Revit/CAD-style Flat 3D IFC Grid Datum (4-sided flat bubbles + bay & total dimension chains)
   useEffect(() => {
     const grp = gridLinesGroupRef.current;
     if (!grp) return;
 
     clearAndDisposeGroup(grp, getSharedSceneMaterials());
 
-    if (!show3dGrids || ifcGridAxes.length === 0) return;
+    if (!show3dGrids || ifcGridAxes.length === 0) {
+      requestRender();
+      return;
+    }
 
-    const yGrid = Math.max(-0.2, ifcStoreys[0]?.elevationMeters ?? 0);
-    const makeBubbleSprite = (tag: string, pos: THREE.Vector3) => {
+    const lowestStoreyElev = ifcStoreys.length > 0
+      ? Math.min(...ifcStoreys.map((s) => s.elevationMeters))
+      : 0;
+    const yBase = gridElevationOverride ?? lowestStoreyElev;
+    const zBim = yBase + 0.05;
+
+    const layout = build3dGridLayout(ifcGridAxes, {
+      dimMode: gridDimMode,
+      unit: gridDimUnit,
+      totalPrefix: isTH ? "รวม" : "TOTAL",
+    });
+    const R = layout.bubbleRadiusMeters;
+
+    const makeFlatBubbleMesh = (tag: string, posScene: THREE.Vector3) => {
       const canvas = document.createElement("canvas");
-      canvas.width = 128;
-      canvas.height = 128;
+      canvas.width = 256;
+      canvas.height = 256;
       const ctx = canvas.getContext("2d");
       if (!ctx) return null;
+
+      ctx.clearRect(0, 0, 256, 256);
       ctx.beginPath();
-      ctx.arc(64, 64, 52, 0, Math.PI * 2);
-      ctx.fillStyle = "#FFFFFF";
+      ctx.arc(128, 128, 108, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.97)";
       ctx.fill();
-      ctx.lineWidth = 8;
+      ctx.lineWidth = 14;
       ctx.strokeStyle = "#0369A1";
       ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(128, 128, 93, 0, Math.PI * 2);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#BAE6FD";
+      ctx.stroke();
+
+      const label = tag.slice(0, 5);
+      const fontSize = label.length >= 4 ? 68 : label.length >= 3 ? 82 : 102;
       ctx.fillStyle = "#075985";
-      ctx.font = "bold 56px Segoe UI, sans-serif";
+      ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", "Segoe UI", sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(tag.slice(0, 4), 64, 66);
+      ctx.fillText(label, 128, 130);
 
       const tex = new THREE.CanvasTexture(canvas);
-      const mat = new THREE.SpriteMaterial({
+      tex.anisotropy = 4;
+      const geom = new THREE.PlaneGeometry(R * 2, R * 2);
+      geom.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
+        side: THREE.DoubleSide,
         depthTest: true,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       });
-      const sp = new THREE.Sprite(mat);
-      sp.position.copy(pos);
-      sp.scale.set(1.2, 1.2, 1.2);
-      return sp;
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.position.set(posScene.x, posScene.y + 0.015, posScene.z);
+      return mesh;
     };
 
-    for (const ax of ifcGridAxes) {
-      const a = toScenePoint({ x: ax.p1.x, y: ax.p1.y, z: yGrid }, originOffset);
-      const b = toScenePoint({ x: ax.p2.x, y: ax.p2.y, z: yGrid }, originOffset);
+    const makeFlatDimPillMesh = (
+      label: string,
+      midScene: THREE.Vector3,
+      dirX: number,
+      dirZ: number,
+      maxSpanMeters: number,
+      isTotal: boolean
+    ) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = isTotal ? 384 : 256;
+      canvas.height = 72;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const pad = 4;
+      const w = canvas.width - pad * 2;
+      const h = canvas.height - pad * 2;
+      const rad = 18;
+      ctx.beginPath();
+      ctx.roundRect(pad, pad, w, h, rad);
+      ctx.fillStyle = isTotal ? "#0369A1" : "rgba(255, 255, 255, 0.96)";
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "#0369A1";
+      ctx.stroke();
+
+      ctx.fillStyle = isTotal ? "#FFFFFF" : "#075985";
+      ctx.font = `700 ${isTotal ? 34 : 32}px "JetBrains Mono", Consolas, monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 1);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.anisotropy = 4;
+      const baseH = Math.max(0.58, Math.min(0.95, R * 0.78)) * (isTotal ? 1.12 : 1);
+      const idealW = baseH * (canvas.width / canvas.height);
+      const maxAllowedW = Math.max(0.65, maxSpanMeters * 0.84);
+      const scaleFit = idealW > maxAllowedW ? maxAllowedW / idealW : 1;
+      const planeW = idealW * scaleFit;
+      const planeH = baseH * scaleFit;
+
+      const geom = new THREE.PlaneGeometry(planeW, planeH);
+      geom.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        side: THREE.DoubleSide,
+        depthTest: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      const mesh = new THREE.Mesh(geom, mat);
+      let yaw = -Math.atan2(dirZ, dirX);
+      if (yaw > Math.PI / 2) yaw -= Math.PI;
+      if (yaw < -Math.PI / 2) yaw += Math.PI;
+      mesh.rotation.y = yaw;
+      mesh.position.set(midScene.x, midScene.y + (isTotal ? 0.03 : 0.024), midScene.z);
+      return mesh;
+    };
+
+    const leaderVerts: THREE.Vector3[] = [];
+    const dimVerts: THREE.Vector3[] = [];
+
+    for (const ax of layout.lines) {
+      const a = toScenePoint({ x: ax.p1.x, y: ax.p1.y, z: zBim }, originOffset);
+      const b = toScenePoint({ x: ax.p2.x, y: ax.p2.y, z: zBim }, originOffset);
       const p1 = new THREE.Vector3(a.x, a.y, a.z);
       const p2 = new THREE.Vector3(b.x, b.y, b.z);
 
       const geom = new THREE.BufferGeometry().setFromPoints([p1, p2]);
       const mat = new THREE.LineDashedMaterial({
         color: 0x0f6cbd,
-        dashSize: 0.8,
-        gapSize: 0.4,
+        dashSize: 0.9,
+        gapSize: 0.45,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.7,
+        depthTest: true,
       });
       const line = new THREE.Line(geom, mat);
       line.computeLineDistances();
       grp.add(line);
+    }
 
-      const sp1 = makeBubbleSprite(ax.tag, p1);
-      if (sp1) grp.add(sp1);
-      if (p1.distanceToSquared(p2) > 1e-4) {
-        const sp2 = makeBubbleSprite(ax.tag, p2);
-        if (sp2) grp.add(sp2);
+    for (const bbl of layout.bubbles) {
+      const rimPt = {
+        x: bbl.lineEnd.x + bbl.dirOut.x * (0.75 * R),
+        y: bbl.lineEnd.y + bbl.dirOut.y * (0.75 * R),
+      };
+      const endScene = toScenePoint({ x: bbl.lineEnd.x, y: bbl.lineEnd.y, z: zBim }, originOffset);
+      const rimScene = toScenePoint({ x: rimPt.x, y: rimPt.y, z: zBim }, originOffset);
+      leaderVerts.push(
+        new THREE.Vector3(endScene.x, endScene.y, endScene.z),
+        new THREE.Vector3(rimScene.x, rimScene.y, rimScene.z)
+      );
+
+      const bPos = toScenePoint({ x: bbl.pos.x, y: bbl.pos.y, z: zBim }, originOffset);
+      const bubbleMesh = makeFlatBubbleMesh(bbl.tag, new THREE.Vector3(bPos.x, bPos.y, bPos.z));
+      if (bubbleMesh) grp.add(bubbleMesh);
+    }
+
+    if (leaderVerts.length > 0) {
+      const leaderGeom = new THREE.BufferGeometry().setFromPoints(leaderVerts);
+      const leaderMat = new THREE.LineBasicMaterial({
+        color: 0x0369a1,
+        transparent: true,
+        opacity: 0.78,
+        depthTest: true,
+      });
+      grp.add(new THREE.LineSegments(leaderGeom, leaderMat));
+    }
+
+    const tickLen = Math.min(0.45 * R, 0.42);
+    for (const dim of layout.dimensions) {
+      const s1 = toScenePoint({ x: dim.p1.x, y: dim.p1.y, z: zBim }, originOffset);
+      const s2 = toScenePoint({ x: dim.p2.x, y: dim.p2.y, z: zBim }, originOffset);
+      const e1a = toScenePoint({ x: dim.ext1A.x, y: dim.ext1A.y, z: zBim }, originOffset);
+      const e1b = toScenePoint({ x: dim.ext1B.x, y: dim.ext1B.y, z: zBim }, originOffset);
+      const e2a = toScenePoint({ x: dim.ext2A.x, y: dim.ext2A.y, z: zBim }, originOffset);
+      const e2b = toScenePoint({ x: dim.ext2B.x, y: dim.ext2B.y, z: zBim }, originOffset);
+
+      const p1Vec = new THREE.Vector3(s1.x, s1.y + 0.008, s1.z);
+      const p2Vec = new THREE.Vector3(s2.x, s2.y + 0.008, s2.z);
+      dimVerts.push(
+        p1Vec,
+        p2Vec,
+        new THREE.Vector3(e1a.x, e1a.y + 0.008, e1a.z),
+        new THREE.Vector3(e1b.x, e1b.y + 0.008, e1b.z),
+        new THREE.Vector3(e2a.x, e2a.y + 0.008, e2a.z),
+        new THREE.Vector3(e2b.x, e2b.y + 0.008, e2b.z)
+      );
+
+      // 45° diagonal architectural CAD ticks at both dimension endpoints
+      const dx = s2.x - s1.x;
+      const dz = s2.z - s1.z;
+      const segLen = Math.hypot(dx, dz);
+      if (segLen > 1e-4) {
+        const vx = dx / segLen;
+        const vz = dz / segLen;
+        const px = -vz;
+        const pz = vx;
+        const tx = (vx + px) * Math.SQRT1_2 * tickLen;
+        const tz = (vz + pz) * Math.SQRT1_2 * tickLen;
+        for (const end of [p1Vec, p2Vec]) {
+          dimVerts.push(
+            new THREE.Vector3(end.x - tx, end.y + 0.002, end.z - tz),
+            new THREE.Vector3(end.x + tx, end.y + 0.002, end.z + tz)
+          );
+        }
+
+        if (dim.distanceMeters >= 0.75 || dim.isTotal) {
+          const midVec = new THREE.Vector3((s1.x + s2.x) * 0.5, (s1.y + s2.y) * 0.5, (s1.z + s2.z) * 0.5);
+          const pillMesh = makeFlatDimPillMesh(dim.label, midVec, dx, dz, segLen, dim.isTotal);
+          if (pillMesh) grp.add(pillMesh);
+        }
       }
     }
+
+    if (dimVerts.length > 0) {
+      const dimGeom = new THREE.BufferGeometry().setFromPoints(dimVerts);
+      const dimMat = new THREE.LineBasicMaterial({
+        color: 0x0369a1,
+        transparent: true,
+        opacity: 0.9,
+        depthTest: true,
+      });
+      grp.add(new THREE.LineSegments(dimGeom, dimMat));
+    }
+
     requestRender();
-  }, [show3dGrids, ifcGridAxes, ifcStoreys, originOffset, sceneAnchorVersion, toScenePoint, requestRender]);
+  }, [
+    show3dGrids,
+    ifcGridAxes,
+    ifcStoreys,
+    gridDimMode,
+    gridDimUnit,
+    gridElevationOverride,
+    isTH,
+    originOffset,
+    sceneAnchorVersion,
+    toScenePoint,
+    requestRender,
+  ]);
 
   useEffect(() => {
     requestRender();
@@ -4643,30 +4861,178 @@ export default function TrackAViewport({
             }}
           />
 
-          <RichTooltip
-            title={
-              isTH
-                ? `แสดง/ซ่อนเส้น Grid Line 3D (${ifcGridAxes.length} เส้น)`
-                : `Toggle 3D IFC Grid Lines (${ifcGridAxes.length})`
-            }
-            description={
-              isTH
-                ? "เปิดหรือปิดเส้นกริตและป้ายอ้างอิงแกนเสาจากไฟล์ .ifc"
-                : "Show or hide extracted IFC structural grid axes in 3D space."
-            }
-            hint={isTH ? "ใช้ป้ายกริดเพื่ออ้างอิงตำแหน่งในโมเดล" : "Use grid labels to orient yourself in the model."}
-          >
-            <Button
-              variant="toggle"
-              active={show3dGrids}
-              size="sm"
-              className="w-8 !px-0"
-              aria-label={isTH ? `Grids (${ifcGridAxes.length})` : `Grids (${ifcGridAxes.length})`}
-              onClick={() => setShow3dGrids((v) => !v)}
+          <div ref={gridMenuRef} className="relative inline-flex h-8 items-center">
+            <RichTooltip
+              layout="contents"
+              title={
+                isTH
+                  ? `แสดง/ซ่อน Grid & Dimension 3D (${ifcGridAxes.length} เส้น)`
+                  : `Toggle 3D IFC Grid & Dimensions (${ifcGridAxes.length})`
+              }
+              description={
+                isTH
+                  ? "เปิดหรือปิดเส้นกริต หัวกริตแบบระนาบ CAD และระยะช่วงเสาจากไฟล์ .ifc"
+                  : "Show or hide flat CAD IFC grid axes, 4-sided bubbles, and bay dimensions."
+              }
+              hint={isTH ? "กดปุ่ม ▾ ด้านขวาเพื่อปรับระยะช่วง หน่วย และระดับชั้นของ Grid" : "Click ▾ to configure dimensions, unit (m/mm), and datum level."}
             >
-              <Grid3x3 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-            </Button>
-          </RichTooltip>
+              <button
+                type="button"
+                aria-pressed={show3dGrids}
+                aria-label={isTH ? `Grids (${ifcGridAxes.length})` : `Grids (${ifcGridAxes.length})`}
+                onClick={() => setShow3dGrids((v) => !v)}
+                className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-l-md border border-r-0 px-2 text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                  show3dGrids
+                    ? "border-bim-brand bg-bim-brandSoft font-bold text-bim-brandDark"
+                    : "border-bim-lineStrong bg-bim-surface font-semibold text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink"
+                }`}
+              >
+                <Grid3x3 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} aria-hidden />
+                <span className="hidden xl:inline">Grids</span>
+              </button>
+            </RichTooltip>
+            <RichTooltip
+              layout="contents"
+              align="right"
+              title={isTH ? "ตั้งค่า Grid & Dimension 3D" : "3D Grid & Dimension Settings"}
+              description={isTH ? "เลือกการแสดงระยะช่วงเสา หน่วย m/mm และระดับความสูงของระนาบ Grid" : "Configure bay/total dimensions, m/mm unit, and Grid datum level."}
+              hint={isTH ? "กด Esc เพื่อปิดเมนู" : "Press Esc to close."}
+            >
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={gridMenuOpen}
+                aria-label={isTH ? "ตัวเลือก Grid และ Dimension" : "Grid & Dimension options"}
+                onClick={() => setGridMenuOpen((v) => !v)}
+                className={`inline-flex h-8 w-5 cursor-pointer items-center justify-center rounded-r-md border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                  show3dGrids
+                    ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark hover:bg-sky-200/60"
+                    : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink"
+                }`}
+              >
+                <ChevronDown
+                  size={12}
+                  strokeWidth={2.2}
+                  aria-hidden
+                  className={`transition-transform duration-150 ${gridMenuOpen ? "rotate-180" : ""}`}
+                />
+              </button>
+            </RichTooltip>
+
+            {gridMenuOpen && (
+              <div
+                role="dialog"
+                aria-label={isTH ? "ตั้งค่า Grid 3D" : "3D Grid Settings"}
+                className="absolute right-0 top-[calc(100%+6px)] z-40 w-64 rounded-lg border border-bim-lineStrong bg-white/95 p-2.5 text-xs shadow-xl backdrop-blur-md"
+              >
+                <div className="space-y-2.5">
+                  <div>
+                    <div className="mb-1 text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
+                      {isTH ? "ระยะช่วงเสา (Dimensions)" : "Grid Dimensions"}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {(
+                        [
+                          ["both", isTH ? "ช่วง + รวม" : "Bay + Total"],
+                          ["bay", isTH ? "ช่วงเสา" : "Bay Only"],
+                          ["off", isTH ? "ปิด" : "Off"],
+                        ] as const
+                      ).map(([modeKey, modeLbl]) => {
+                        const active = gridDimMode === modeKey;
+                        return (
+                          <button
+                            key={modeKey}
+                            type="button"
+                            onClick={() => setGridDimMode(modeKey)}
+                            className={`h-7 cursor-pointer rounded-md border px-2 text-[11px] font-semibold transition-colors ${
+                              active
+                                ? "border-bim-brand bg-bim-brandSoft font-bold text-bim-brandDark"
+                                : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt"
+                            }`}
+                          >
+                            {modeLbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1 text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
+                      {isTH ? "หน่วยระยะ (Unit)" : "Dimension Unit"}
+                    </div>
+                    <div className="flex gap-1">
+                      {(
+                        [
+                          ["m", "m (8.00 m)"],
+                          ["mm", "mm (8,000)"],
+                        ] as const
+                      ).map(([unitKey, unitLbl]) => {
+                        const active = gridDimUnit === unitKey;
+                        return (
+                          <button
+                            key={unitKey}
+                            type="button"
+                            onClick={() => setGridDimUnit(unitKey)}
+                            className={`h-7 cursor-pointer rounded-md border px-2 font-mono text-[11px] font-semibold tabular-nums transition-colors ${
+                              active
+                                ? "border-bim-brand bg-bim-brandSoft font-bold text-bim-brandDark"
+                                : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt"
+                            }`}
+                          >
+                            {unitLbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {ifcStoreys.length > 0 && (
+                    <div>
+                      <div className="mb-1 text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
+                        {isTH ? "ระดับอ้างอิง Grid (Level)" : "Grid Datum Level"}
+                      </div>
+                      <div className="flex max-h-32 flex-wrap gap-1 overflow-y-auto pr-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setGridElevationOverride(null)}
+                          className={`h-7 cursor-pointer rounded-md border px-2 text-[10.5px] font-semibold transition-colors ${
+                            gridElevationOverride === null
+                              ? "border-bim-brand bg-bim-brandSoft font-bold text-bim-brandDark"
+                              : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt"
+                          }`}
+                        >
+                          {isTH ? "อัตโนมัติ" : "Auto"}
+                        </button>
+                        {[...ifcStoreys]
+                          .sort((a, b) => a.elevationMeters - b.elevationMeters)
+                          .map((st) => {
+                            const active =
+                              gridElevationOverride !== null &&
+                              Math.abs(gridElevationOverride - st.elevationMeters) < 1e-4;
+                            const sign = st.elevationMeters >= 0 ? "+" : "";
+                            return (
+                              <button
+                                key={st.expressId}
+                                type="button"
+                                onClick={() => setGridElevationOverride(st.elevationMeters)}
+                                className={`h-7 cursor-pointer rounded-md border px-2 text-[10.5px] font-semibold transition-colors ${
+                                  active
+                                    ? "border-bim-brand bg-bim-brandSoft font-bold text-bim-brandDark"
+                                    : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt"
+                                }`}
+                              >
+                                {st.name} ({sign}{st.elevationMeters.toFixed(2)}m)
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
 
           <div className={`inline-flex h-8 items-center overflow-hidden rounded-md border text-xs font-semibold transition-colors ${
             showPushpins

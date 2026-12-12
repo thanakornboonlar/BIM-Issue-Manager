@@ -10360,16 +10360,76 @@ test("Option 1 After photo Split-Button & Icon Zoom live inside BeforeAfterWipe 
     "TrackAViewport must preserve viewportCommand captureAfter handling for Viewpoint card & context menu");
 });
 
-test("TrackAViewport renders 3D IFC grid bubbles at both axis endpoints (4 sides)", () => {
+test("grid-3d-math builds 4-sided CAD bubbles, rotated bays, deduplicates coincident axes, and formats m/mm", () => {
+  const grid3d = loadTsModule("src/lib/grid-3d-math.ts", { "./types": {} });
+  const orthoAxes = [
+    { id: "u-a", tag: "A", axisGroup: "U", p1: { x: 0, y: -4 }, p2: { x: 0, y: 22 } },
+    { id: "u-b", tag: "B", axisGroup: "U", p1: { x: 8, y: -4 }, p2: { x: 8, y: 22 } },
+    { id: "u-b-dup", tag: "B2", axisGroup: "U", p1: { x: 8.01, y: -4 }, p2: { x: 8.01, y: 10 } },
+    { id: "u-c", tag: "C", axisGroup: "U", p1: { x: 14, y: -4 }, p2: { x: 14, y: 22 } },
+    { id: "v-1", tag: "1", axisGroup: "V", p1: { x: -4, y: 0 }, p2: { x: 18, y: 0 } },
+    { id: "v-2", tag: "2", axisGroup: "V", p1: { x: -4, y: 6 }, p2: { x: 18, y: 6 } },
+    { id: "zero", tag: "Z", axisGroup: "W", p1: { x: 1, y: 1 }, p2: { x: 1, y: 1 } },
+  ];
+
+  const bothM = grid3d.build3dGridLayout(orthoAxes, { dimMode: "both", unit: "m", totalPrefix: "รวม" });
+  assert.equal(bothM.lines.length, 5, "Coincident (<5cm) and zero-length axes must be filtered");
+  assert.equal(bothM.bubbles.length, 10, "Each remaining axis places flat bubbles at both ends (4 sides)");
+  for (const b of bothM.bubbles) {
+    assert.ok(Math.hypot(b.pos.x - b.lineEnd.x, b.pos.y - b.lineEnd.y) > bothM.bubbleRadiusMeters);
+  }
+  const bays = bothM.dimensions.filter((d) => !d.isTotal);
+  const totals = bothM.dimensions.filter((d) => d.isTotal);
+  assert.equal(bays.length, 6, "2 U bays x 2 sides + 1 V bay x 2 sides = 6 bay spans");
+  assert.equal(totals.length, 4, "1 U total x 2 sides + 1 V total x 2 sides = 4 total spans");
+  assert.ok(bays.some((d) => d.label === "8.00 m"));
+  assert.ok(bays.some((d) => d.label === "6.00 m"));
+  assert.ok(totals.some((d) => d.label === "รวม 14.00 m"));
+  assert.ok(totals.some((d) => d.label === "รวม 6.00 m"));
+
+  const mmBayOnly = grid3d.build3dGridLayout(orthoAxes, { dimMode: "bay", unit: "mm" });
+  assert.equal(mmBayOnly.dimensions.filter((d) => d.isTotal).length, 0);
+  assert.ok(mmBayOnly.dimensions.some((d) => d.label === "8,000"));
+  assert.ok(mmBayOnly.dimensions.some((d) => d.label === "6,000"));
+
+  const dimOff = grid3d.build3dGridLayout(orthoAxes, { dimMode: "off" });
+  assert.equal(dimOff.dimensions.length, 0);
+  assert.equal(dimOff.bubbles.length, 10);
+
+  // Rotated 30-deg grid spaced 5.00m apart along normal (-sin30, cos30)
+  const rad = Math.PI / 6;
+  const u = { x: Math.cos(rad), y: Math.sin(rad) };
+  const n = { x: -Math.sin(rad), y: Math.cos(rad) };
+  const rotAxes = [
+    { id: "r1", tag: "R1", axisGroup: "U", p1: { x: 0, y: 0 }, p2: { x: u.x * 20, y: u.y * 20 } },
+    {
+      id: "r2",
+      tag: "R2",
+      axisGroup: "U",
+      p1: { x: n.x * 5, y: n.y * 5 },
+      p2: { x: u.x * 20 + n.x * 5, y: u.y * 20 + n.y * 5 },
+    },
+  ];
+  const rotLayout = grid3d.build3dGridLayout(rotAxes, { dimMode: "bay", unit: "m" });
+  assert.equal(rotLayout.dimensions.length, 2);
+  assert.equal(rotLayout.dimensions[0].label, "5.00 m");
+});
+
+test("TrackAViewport renders Flat CAD 3D IFC Grid Datum on 4 sides with dimensions and Grids popover", () => {
   const vpSrc = fs.readFileSync(path.join(rootDir, "src/components/TrackAViewport.tsx"), "utf8");
-  assert.ok(vpSrc.includes("makeBubbleSprite(ax.tag, p1)"), "3D grid must render bubble sprite at p1");
-  assert.ok(vpSrc.includes("makeBubbleSprite(ax.tag, p2)"), "3D grid must render bubble sprite at p2");
-  assert.ok(vpSrc.includes("p1.distanceToSquared(p2) > 1e-4"), "Degenerate zero-length grid line guard must avoid duplicate overlapping sprites");
-  const bubbleStart = vpSrc.indexOf("const makeBubbleSprite =");
-  const bubbleEnd = vpSrc.indexOf("for (const ax of ifcGridAxes)", bubbleStart);
-  assert.ok(bubbleStart > 0 && bubbleEnd > bubbleStart, "makeBubbleSprite block must exist");
-  const bubbleBlock = vpSrc.slice(bubbleStart, bubbleEnd);
-  assert.ok(bubbleBlock.includes("depthTest: true"), "Grid bubble sprites must enable depthTest so building geometry occludes them");
-  assert.equal(bubbleBlock.includes("depthTest: false"), false, "Grid bubble sprites must not X-ray through walls");
-  assert.equal(bubbleBlock.includes("renderOrder = 990"), false, "Grid bubble sprites must not force foreground renderOrder=990");
+  assert.ok(vpSrc.includes("build3dGridLayout("), "TrackAViewport must delegate 4-sided grid + dim layout to build3dGridLayout");
+  assert.ok(vpSrc.includes("makeFlatBubbleMesh("), "3D grid bubbles must render flat on the CAD datum plane (no half-sunk upright sprites)");
+  assert.ok(vpSrc.includes("makeFlatDimPillMesh("), "3D grid must render flat bay & total dimension labels");
+  assert.ok(vpSrc.includes("geom.rotateX(-Math.PI / 2)"), "Flat grid CAD planes must lie horizontal in XZ plane");
+  assert.ok(vpSrc.includes("polygonOffset: true"), "Flat grid CAD planes must avoid z-fighting on floor slabs");
+  assert.ok(
+    vpSrc.includes("gridDimMode") && vpSrc.includes("gridDimUnit") && vpSrc.includes("gridElevationOverride"),
+    "TrackAViewport must expose Grids Split-Button controls for Dimensions, Unit, and Level datum"
+  );
+  const gridEffectStart = vpSrc.indexOf("const makeFlatBubbleMesh =");
+  const gridEffectEnd = vpSrc.indexOf("requestRender();", gridEffectStart);
+  assert.ok(gridEffectStart > 0 && gridEffectEnd > gridEffectStart, "Flat 3D grid effect block must exist");
+  const gridEffectBlock = vpSrc.slice(gridEffectStart, gridEffectEnd);
+  assert.ok(gridEffectBlock.includes("depthTest: true"), "3D grid meshes and lines must enable depthTest so building walls occlude them");
+  assert.equal(gridEffectBlock.includes("depthTest: false"), false, "3D grid must not X-ray through building walls");
 });
