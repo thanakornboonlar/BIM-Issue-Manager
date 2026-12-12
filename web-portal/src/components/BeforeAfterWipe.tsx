@@ -4,7 +4,7 @@ import { RichTooltip } from "@/components/ui/RichTooltip";
 import { IssueMediaImage } from "@/components/ui/IssueMediaImage";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, Check, ChevronDown, ClipboardPaste, Eye, ImageIcon, MapPin, Trash2, Upload, X, ZoomIn } from "lucide-react";
-import { issueMediaSource } from "@/lib/issue-media-client";
+import { issueMediaSource, sortIssueImagesBeforeFirst } from "@/lib/issue-media-client";
 import type { ImageRole, IssueImageEntry } from "@/lib/types";
 
 interface BeforeAfterWipeProps {
@@ -47,7 +47,7 @@ export function BeforeAfterWipe({
   const isTH = lang === "th";
 
   const orderedImages = useMemo(
-    () => [...images].sort((a, b) => a.displayOrder - b.displayOrder),
+    () => sortIssueImagesBeforeFirst(images),
     [images]
   );
 

@@ -1705,6 +1705,31 @@ test("pickIssueBeforeThumbnail prefers earliest Before image, falls back to non-
     "before1"
   );
 });
+
+test("sortIssueImagesBeforeFirst keeps Before photos first on the left in BeforeAfterWipe regardless of displayOrder", () => {
+  const input = [
+    { id: "after-new", imageRole: "After", displayOrder: 0 },
+    { id: "ref-0", imageRole: "Reference", displayOrder: 0 },
+    { id: "before-2", imageRole: "Before", displayOrder: 2 },
+    { id: "before-1", imageRole: "Before", displayOrder: 1 },
+    { id: "after-2", imageRole: "After", displayOrder: 3 },
+  ];
+  const snapshot = input.map((x) => x.id);
+  const sorted = issueMediaClient.sortIssueImagesBeforeFirst(input);
+  assert.deepEqual(
+    sorted.map((x) => x.id),
+    ["before-1", "before-2", "after-new", "after-2", "ref-0"]
+  );
+  assert.deepEqual(input.map((x) => x.id), snapshot, "input array must not be mutated");
+  assert.deepEqual(issueMediaClient.sortIssueImagesBeforeFirst([]), []);
+  assert.deepEqual(issueMediaClient.sortIssueImagesBeforeFirst(null), []);
+
+  const wipeSrc = fs.readFileSync(path.join(rootDir, "src/components/BeforeAfterWipe.tsx"), "utf8");
+  assert.ok(
+    wipeSrc.includes("sortIssueImagesBeforeFirst(images)"),
+    "BeforeAfterWipe must sort Before thumbnails to the left via sortIssueImagesBeforeFirst"
+  );
+});
 const serverAuth = loadTsModule("src/lib/server-auth.ts", {
   "./auth-rbac": authRbac,
   "./supabase": { createServiceSupabase: () => null, isSupabaseConfigured: () => false },

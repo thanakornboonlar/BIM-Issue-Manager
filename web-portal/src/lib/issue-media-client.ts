@@ -18,6 +18,23 @@ export function pickIssueBeforeThumbnail(
   return withSrc.find((img) => img.imageRole !== "After") ?? null;
 }
 
+function imageRoleSortRank(role?: string | null): number {
+  if (role === "Before") return 0;
+  if (role === "After") return 1;
+  return 2;
+}
+
+export function sortIssueImagesBeforeFirst<
+  T extends Pick<IssueImageEntry, "imageRole" | "displayOrder">
+>(images?: readonly T[] | null): T[] {
+  if (!images?.length) return [];
+  return [...images].sort((a, b) => {
+    const rankDiff = imageRoleSortRank(a.imageRole) - imageRoleSortRank(b.imageRole);
+    if (rankDiff !== 0) return rankDiff;
+    return (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
+  });
+}
+
 type MediaKind = "image" | "attachment";
 type MediaScope = { projectId: string; buildingId: string };
 const mediaEndpoint = "/api/issues/media";
