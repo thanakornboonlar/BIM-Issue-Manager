@@ -161,6 +161,11 @@ function useBuildingState() {
   const [searchQuery, setSearchQuery] = useState("");
   // Multi-select status filter: empty array = every status (no filter).
   const [statusFilters, setStatusFilters] = useState<IssueStatus[]>([]);
+
+  useEffect(() => {
+    if (isProjectAdmin) return;
+    setStatusFilters((prev) => (prev.includes("Closed") ? prev.filter((st) => st !== "Closed") : prev));
+  }, [isProjectAdmin]);
   const [quickView, setQuickView] = useState<"all" | "my_issues" | "watching" | "overdue">("all");
   const [assigneeFilter, setAssigneeFilter] = useState<string>("ALL");
   const [priorityFilter, setPriorityFilter] = useState<"ALL" | IssuePriority>("ALL");

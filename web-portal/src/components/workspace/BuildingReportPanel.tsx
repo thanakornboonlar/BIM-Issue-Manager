@@ -14,6 +14,7 @@ export function BuildingReportPanel() {
     issues,
     isImported,
     isReadOnly,
+    isProjectAdmin,
     authAccessToken,
   } = usePortal();
   const { floorId, activeFloorFilterLabel } = useBuildingWorkspace();
@@ -37,6 +38,7 @@ export function BuildingReportPanel() {
       projectCode={`${activeProject.projectCode} / ${activeBuilding.buildingCode}`}
       projectName={`${activeProject.projectName} — ${activeBuilding.buildingName}`}
       issues={issues}
+      includeClosed={isProjectAdmin}
       initialLevel={initialLevel}
       onInspectIssue={(issueId) => openBuildingTab("3d", issueId)}
     />

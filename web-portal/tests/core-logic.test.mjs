@@ -516,6 +516,7 @@ const cloudIssuesStore = loadTsModule("src/lib/cloud-issues-store.ts", {
   "./cloud-issues-relational": cloudIssuesRelational,
   "./building-issue-cache": buildingIssueCache,
   "./bimsync-parser": bimsyncParser,
+  "./issue-permissions": issuePermissions,
   "./issue-snapshot-merge": issueSnapshotMerge,
   "./r2-storage": r2Storage,
   "./supabase": { createServiceSupabase: () => null },
@@ -763,6 +764,7 @@ test("signed media route bounds private cache lifetime and rejects tampered requ
       return { redirect: "https://r2.example.invalid/asset" };
     } },
     "@/lib/bimsync-parser": bimsyncParser,
+    "@/lib/issue-permissions": issuePermissions,
     "@/lib/r2-storage": { verifyIssueMediaToken: (scope, exp, sig) => r2Storage.verifyIssueMediaToken(scope, exp, sig, now, "test-secret") },
     "@/lib/server-auth": { authenticateWebRequest: async () => { authCalls++; return { ok: false, status: 403, error: "Suspended" }; } },
   });
@@ -801,6 +803,7 @@ test("media route streams same-origin bytes for proxy=1, CORS fetch, and Authori
       },
     },
     "@/lib/bimsync-parser": bimsyncParser,
+    "@/lib/issue-permissions": issuePermissions,
     "@/lib/r2-storage": { verifyIssueMediaToken: (scope, exp, sig) => r2Storage.verifyIssueMediaToken(scope, exp, sig, now, "test-secret") },
     "@/lib/server-auth": { authenticateWebRequest: async () => ({ ok: true, user: { id: "u1" } }) },
   });
@@ -850,7 +853,8 @@ test("media route streams same-origin bytes for proxy=1, CORS fetch, and Authori
 test("authorized media R2 hit skips the package table", async (t) => {
   const store = loadTsModule("src/lib/cloud-issues-store.ts", {
     "./cloud-issues-relational": cloudIssuesRelational,
-    "./building-issue-cache": buildingIssueCache, "./bimsync-parser": bimsyncParser, "./issue-snapshot-merge": issueSnapshotMerge,
+    "./building-issue-cache": buildingIssueCache, "./bimsync-parser": bimsyncParser,
+    "./issue-permissions": issuePermissions, "./issue-snapshot-merge": issueSnapshotMerge,
     "./r2-storage": { ...r2Storage, isR2Configured: () => true, createR2PresignedUrl: ({ method }) => `https://r2.example.invalid/${method}` },
     "./supabase": { createServiceSupabase: () => { throw new Error("Should not open the package store"); } },
   });
@@ -892,6 +896,7 @@ function r5Store(r2, svc) {
   return loadTsModule("src/lib/cloud-issues-store.ts", {
     "./cloud-issues-relational": cloudIssuesRelational,
     "./building-issue-cache": buildingIssueCache, "./bimsync-parser": bimsyncParser,
+    "./issue-permissions": issuePermissions,
     "./issue-snapshot-merge": issueSnapshotMerge, "./r2-storage": { ...r2Storage, isR2Configured: () => true, ...r2 },
     "./supabase": { createServiceSupabase: svc },
   });
@@ -1020,7 +1025,8 @@ test("resolveIssueMediaBytes returns image bytes directly instead of redirect wh
     pkgId: "pkg-1", path: "images/issue/sample.png", sha256: hash };
   const store = loadTsModule("src/lib/cloud-issues-store.ts", {
     "./cloud-issues-relational": cloudIssuesRelational,
-    "./building-issue-cache": buildingIssueCache, "./bimsync-parser": bimsyncParser, "./issue-snapshot-merge": issueSnapshotMerge,
+    "./building-issue-cache": buildingIssueCache, "./bimsync-parser": bimsyncParser,
+    "./issue-permissions": issuePermissions, "./issue-snapshot-merge": issueSnapshotMerge,
     "./r2-storage": { ...r2Storage, isR2Configured: () => true, createR2PresignedUrl: ({ method, key }) => `https://r2.test/${method}/${key}` },
     "./supabase": { createServiceSupabase: () => { throw new Error("Should not hit package table"); } },
   });
@@ -10432,4 +10438,243 @@ test("TrackAViewport renders Flat CAD 3D IFC Grid Datum on 4 sides with dimensio
   const gridEffectBlock = vpSrc.slice(gridEffectStart, gridEffectEnd);
   assert.ok(gridEffectBlock.includes("depthTest: true"), "3D grid meshes and lines must enable depthTest so building walls occlude them");
   assert.equal(gridEffectBlock.includes("depthTest: false"), false, "3D grid must not X-ray through building walls");
+});
+
+test("Admin-only Closed issue visibility across canViewIssueOnWeb, APIs, media guard, reports, notifications, and UI filter", async () => {
+  const { NextRequest, NextResponse } = require("next/server");
+
+  const closedPublished = {
+    id: "c1111111-1111-4111-8111-111111111111",
+    displayId: "ISSUE-003",
+    title: "เสา จบที่ระดับเท่าไหร่",
+    description: "",
+    status: "Closed",
+    priority: "Normal",
+    assignee: "Bob",
+    watchers: ["Carol"],
+    level: "ระดับหัวเสา",
+    location: "",
+    rootCause: "Coordination",
+    isPublished: true,
+    createdBy: "Bob",
+    updatedBy: "Admin",
+    updatedAtUtc: "2026-12-10T09:00:00Z",
+    images: [],
+    elementRefs: [],
+    timeline: [
+      { id: "tl-c1", kind: "CommentAdded", category: "COMMENT", actor: "Admin", occurredAtUtc: "2026-12-10T09:00:00Z", commentBody: "Closed check @Bob" },
+    ],
+  };
+  const closedDraftByBob = {
+    ...closedPublished,
+    id: "c2222222-2222-4222-8222-222222222222",
+    displayId: "ISSUE-009",
+    isPublished: false,
+  };
+  const openIssue = {
+    ...closedPublished,
+    id: "o3333333-3333-4333-8333-333333333333",
+    displayId: "ISSUE-004",
+    title: "Floor:RS1C-ไม่มีคานรับพื้น",
+    status: "Open",
+    level: "ระดับพื้น ชั้น 2",
+    rootCause: "Design",
+    timeline: [],
+  };
+
+  // 1. Core rule: canViewIssueOnWeb
+  assert.equal(issuePermissions.canViewIssueOnWeb({ issue: closedPublished, isAdmin: false, userTokens: ["Bob"] }), false, "Assignee must not see Closed issue");
+  assert.equal(issuePermissions.canViewIssueOnWeb({ issue: closedPublished, isAdmin: false, userTokens: ["Carol"] }), false, "Watcher must not see Closed issue");
+  assert.equal(issuePermissions.canViewIssueOnWeb({ issue: closedPublished, isAdmin: false, userTokens: [] }), false, "Guest must not see Closed issue");
+  assert.equal(issuePermissions.canViewIssueOnWeb({ issue: closedDraftByBob, isAdmin: false, userTokens: ["Bob"] }), false, "Creator non-admin must not see Closed draft");
+  assert.equal(issuePermissions.canViewIssueOnWeb({ issue: closedPublished, isAdmin: true, userTokens: ["Alice"] }), true, "Admin must see Closed issue");
+  assert.equal(issuePermissions.canViewIssueOnWeb({ issue: closedDraftByBob, isAdmin: true, userTokens: ["Alice"] }), true, "Admin must see Closed draft");
+  assert.equal(issuePermissions.canViewIssueOnWeb({ issue: closedPublished, isAdmin: false, userTokens: ["Bob"], allowClosedForNonAdmin: true }), true, "Desktop sync override retains Closed issue");
+  for (const st of ["Open", "InProgress", "Pending", "InReview"]) {
+    assert.equal(issuePermissions.canViewIssueOnWeb({ issue: { ...openIssue, status: st }, isAdmin: false, userTokens: ["Carol"] }), true, `${st} issue stays visible to non-admin`);
+  }
+
+  // 2. Team notifications hide Closed issues for non-admin, show for admin
+  const notifParams = {
+    projects: [{ id: "prj", buildings: [{ id: "bld", buildingCode: "A", buildingName: "Tower A", issues: [closedPublished] }] }],
+    userIdentityTokens: ["Bob"],
+    readState: { readIds: [] },
+  };
+  assert.equal(teamNotifications.buildTeamNotifications({ ...notifParams, isProjectAdmin: false }).length, 0);
+  assert.equal(teamNotifications.buildTeamNotifications({ ...notifParams, isProjectAdmin: true }).length, 1);
+
+  // 3. Reports hide Closed issues when includeClosed=false, retain when true or omitted
+  assert.deepEqual(reportFilter.extractReportFilterOptions([closedPublished, openIssue], { includeClosed: false }).levels, ["ระดับพื้น ชั้น 2"]);
+  assert.deepEqual(reportFilter.extractReportFilterOptions([closedPublished, openIssue], { includeClosed: true }).levels.sort(), ["ระดับพื้น ชั้น 2", "ระดับหัวเสา"].sort());
+  assert.deepEqual(reportFilter.filterAndSortReportIssues([closedPublished, openIssue], { ...reportFilter.DEFAULT_REPORT_FILTER, includeClosed: false }).map((i) => i.id), [openIssue.id]);
+  assert.deepEqual(reportFilter.filterAndSortReportIssues([closedPublished, openIssue], reportFilter.DEFAULT_REPORT_FILTER).map((i) => i.id), [closedPublished.id, openIssue.id]);
+  const nonAdminCsv = reportFilter.serializeReportIssuesCsv([closedPublished, openIssue], { includeClosed: false });
+  assert.equal(nonAdminCsv.includes("ISSUE-003"), false);
+  assert.equal(nonAdminCsv.includes("ISSUE-004"), true);
+
+  // 4. /api/issues excludes Closed issues + recomputes summary for non-admin & Guest, retains for TeamAdmin & SuperAdmin
+  let viewerRole = "Member";
+  let viewerSuperAdmin = false;
+  let guestShareRow = { building_id: projectionScope.buildingId, expires_at_utc: new Date(Date.now() + 60000).toISOString() };
+  const snapshotOptionsSeen = [];
+  const issuesRoute = loadTsModule("src/app/api/issues/route.ts", {
+    "next/server": { NextResponse },
+    "@/lib/building-issue-cache": buildingIssueCache,
+    "@/lib/issue-permissions": issuePermissions,
+    "@/lib/cloud-issues-store": {
+      ...cloudIssuesStore,
+      getBuildingIssueSnapshot: async (_scope, opts) => {
+        snapshotOptionsSeen.push(opts);
+        const rows = [closedPublished, openIssue].filter((iss) =>
+          (!opts.publishedOnly || iss.isPublished !== false) &&
+          (!opts.excludeClosed || iss.status !== "Closed")
+        );
+        return {
+          ...projectionScope, revision: 2, watermarkPackageId: "p2", watermarkCreatedAtUtc: "2026-12-10T09:00:00Z",
+          issues: [closedPublished, openIssue],
+          teamMembers: [], lastSync: null,
+          issueSummary: buildingIssueCache.computeBuildingIssueSummary(rows),
+          serverTimeUtc: "2026-12-10T09:00:00Z", mediaExpiresAtUtc: "2026-12-10T10:00:00Z",
+        };
+      },
+    },
+    "@/lib/server-auth": {
+      extractBearerToken: (req) => req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || "",
+      authenticateWebRequest: async () => ({
+        ok: true,
+        user: { id: "u1", displayName: "Bob", email: "bob@example.com", isSuperAdmin: viewerSuperAdmin, projectRole: viewerRole },
+      }),
+    },
+    "@/lib/supabase": {
+      createServiceSupabase: () => ({
+        from: () => {
+          const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: guestShareRow }) };
+          return q;
+        },
+      }),
+    },
+  });
+
+  const nonAdminRes = await (await issuesRoute.GET(new NextRequest(`https://portal.test/api/issues?projectId=${projectionScope.projectId}&buildingId=${projectionScope.buildingId}`, {
+    headers: { Authorization: "Bearer tok" },
+  }))).json();
+  assert.equal(snapshotOptionsSeen.at(-1).excludeClosed, true);
+  assert.deepEqual(nonAdminRes.issues.map((i) => i.id), [openIssue.id]);
+  assert.equal(nonAdminRes.issueSummary.totalIssues, 1);
+  assert.equal(nonAdminRes.issueSummary.closedIssues, 0);
+
+  const guestRes = await (await issuesRoute.GET(new NextRequest(`https://portal.test/api/issues?projectId=${projectionScope.projectId}&buildingId=${projectionScope.buildingId}&token=guest-tok`))).json();
+  assert.equal(snapshotOptionsSeen.at(-1).publishedOnly, true);
+  assert.equal(snapshotOptionsSeen.at(-1).excludeClosed, true);
+  assert.deepEqual(guestRes.issues.map((i) => i.id), [openIssue.id]);
+
+  viewerRole = "TeamAdmin";
+  const teamAdminRes = await (await issuesRoute.GET(new NextRequest(`https://portal.test/api/issues?projectId=${projectionScope.projectId}&buildingId=${projectionScope.buildingId}`, {
+    headers: { Authorization: "Bearer tok" },
+  }))).json();
+  assert.equal(snapshotOptionsSeen.at(-1).excludeClosed, false);
+  assert.deepEqual(teamAdminRes.issues.map((i) => i.id), [closedPublished.id, openIssue.id]);
+  assert.equal(teamAdminRes.issueSummary.closedIssues, 1);
+
+  viewerRole = "Member";
+  viewerSuperAdmin = true;
+  const superAdminRes = await (await issuesRoute.GET(new NextRequest(`https://portal.test/api/issues?projectId=${projectionScope.projectId}&buildingId=${projectionScope.buildingId}`, {
+    headers: { Authorization: "Bearer tok" },
+  }))).json();
+  assert.equal(snapshotOptionsSeen.at(-1).excludeClosed, false);
+  assert.deepEqual(superAdminRes.issues.map((i) => i.id), [closedPublished.id, openIssue.id]);
+
+  // 5. /api/cloud-sync/snapshot: Web non-admin strips Closed; Web admin & Desktop non-admin keep Closed
+  let snapRole = "Assignee";
+  const snapOptsSeen = [];
+  const snapRoute = loadTsModule("src/app/api/cloud-sync/snapshot/route.ts", {
+    "next/server": { NextResponse },
+    "@/lib/building-issue-cache": buildingIssueCache,
+    "@/lib/issue-permissions": issuePermissions,
+    "@/lib/cloud-issues-store": {
+      ...cloudIssuesStore,
+      getBuildingIssueSnapshot: async (_scope, opts) => {
+        snapOptsSeen.push(opts);
+        return {
+          ...projectionScope, revision: 2, watermarkPackageId: "p2", watermarkCreatedAtUtc: "2026-12-10T09:00:00Z",
+          issues: [closedPublished, openIssue], teamMembers: [], lastSync: null,
+          issueSummary: buildingIssueCache.computeBuildingIssueSummary([closedPublished, openIssue]),
+          serverTimeUtc: "2026-12-10T09:00:00Z", mediaExpiresAtUtc: "2026-12-10T10:00:00Z",
+        };
+      },
+    },
+    "@/lib/cloud-sync-desktop-auth": {
+      authorizeDesktopCloudSync: async () => ({
+        ok: true, effectiveRole: "Member",
+        user: { id: "u-desk", displayName: "Bob", email: "bob@example.com" },
+      }),
+    },
+    "@/lib/server-auth": {
+      extractBearerToken: () => "tok",
+      authenticateWebRequest: async () => ({
+        ok: true,
+        user: { id: "u1", displayName: "Bob", email: "bob@example.com", isSuperAdmin: false, projectRole: snapRole },
+      }),
+    },
+  });
+
+  const webNonAdminSnap = await (await snapRoute.GET(new NextRequest(`https://portal.test/api/cloud-sync/snapshot?projectId=${projectionScope.projectId}&buildingId=${projectionScope.buildingId}&client=web`, {
+    headers: { Authorization: "Bearer tok" },
+  }))).json();
+  assert.equal(snapOptsSeen.at(-1).excludeClosed, true);
+  assert.deepEqual(webNonAdminSnap.issues.map((i) => i.id), [openIssue.id]);
+
+  snapRole = "TeamAdmin";
+  const webAdminSnap = await (await snapRoute.GET(new NextRequest(`https://portal.test/api/cloud-sync/snapshot?projectId=${projectionScope.projectId}&buildingId=${projectionScope.buildingId}&client=web`, {
+    headers: { Authorization: "Bearer tok" },
+  }))).json();
+  assert.equal(snapOptsSeen.at(-1).excludeClosed, false);
+  assert.deepEqual(webAdminSnap.issues.map((i) => i.id), [closedPublished.id, openIssue.id]);
+
+  const desktopNonAdminSnap = await (await snapRoute.GET(new NextRequest(`https://portal.test/api/cloud-sync/snapshot?projectId=${projectionScope.projectId}&buildingId=${projectionScope.buildingId}&client=revit`, {
+    headers: { Authorization: "Bearer tok" },
+  }))).json();
+  assert.equal(snapOptsSeen.at(-1).excludeClosed, false);
+  assert.deepEqual(desktopNonAdminSnap.issues.map((i) => i.id), [closedPublished.id, openIssue.id]);
+
+  // 6. /api/issues/media passes viewer scope for non-admin unsigned request and blocks Closed issue media with 404
+  const seenViewers = [];
+  const mediaRoute = loadTsModule("src/app/api/issues/media/route.ts", {
+    "next/server": { NextResponse, after: () => {} },
+    "@/lib/cloud-issues-store": {
+      ...cloudIssuesStore,
+      findIssueMediaScope: async (_scope, issId, _mId, _kind, viewer) => {
+        seenViewers.push(viewer);
+        if (viewer && !issuePermissions.canViewIssueOnWeb({ issue: closedPublished, isAdmin: viewer.isAdmin, userTokens: viewer.userTokens })) {
+          return null;
+        }
+        return { ...projectionScope, issueId: issId, mediaId: projectionImageId, kind: "image", pkgId: "pkg-1", path: "images/issue/sample.png" };
+      },
+      resolveIssueMediaBytes: async () => ({ bytes: Uint8Array.of(1), headers: { "Content-Type": "image/png" } }),
+    },
+    "@/lib/bimsync-parser": bimsyncParser,
+    "@/lib/issue-permissions": issuePermissions,
+    "@/lib/r2-storage": { verifyIssueMediaToken: () => false },
+    "@/lib/server-auth": {
+      authenticateWebRequest: async () => ({
+        ok: true, user: { id: "u1", displayName: "Bob", email: "bob@example.com", isSuperAdmin: false, projectRole: "Assignee" },
+      }),
+    },
+  });
+  const mediaRes = await mediaRoute.GET(new NextRequest(`https://portal.test/api/issues/media?projectId=${projectionScope.projectId}&buildingId=${projectionScope.buildingId}&issueId=${closedPublished.id}&mediaId=${projectionImageId}&kind=image`, {
+    headers: { Authorization: "Bearer tok" },
+  }));
+  assert.equal(mediaRes.status, 404);
+  assert.equal(seenViewers.length, 1);
+  assert.equal(seenViewers[0].isAdmin, false);
+
+  // 7. UI guards in PortalProvider, BuildingWorkspaceProvider, CompactStatusFilter, ClearanceReportPanel
+  const portalSrc = fs.readFileSync(path.join(rootDir, "src/components/portal/PortalProvider.tsx"), "utf8");
+  assert.ok(portalSrc.includes("isAdmin: isProjectAdmin,"), "PortalProvider issue visibility must use isProjectAdmin (never Demo bypass on read-only)");
+  const bwpSrc = fs.readFileSync(path.join(rootDir, "src/components/workspace/BuildingWorkspaceProvider.tsx"), "utf8");
+  assert.ok(bwpSrc.includes('prev.includes("Closed")'), "BuildingWorkspaceProvider must clear stale Closed status filter for non-admin");
+  const filterSrc = fs.readFileSync(path.join(rootDir, "src/components/ui/CompactStatusFilter.tsx"), "utf8");
+  assert.ok(filterSrc.includes("includeClosed"), "CompactStatusFilter must support hiding Closed status for non-admin");
+  const reportSrc = fs.readFileSync(path.join(rootDir, "src/components/ClearanceReportPanel.tsx"), "utf8");
+  assert.ok(reportSrc.includes("includeClosed"), "ClearanceReportPanel must hide Closed status chips and KPI card for non-admin");
 });

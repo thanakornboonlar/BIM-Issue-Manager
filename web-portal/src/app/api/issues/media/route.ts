@@ -1,6 +1,7 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { findIssueMediaScope, isIssueWorkspaceId, resolveIssueMediaBytes } from "@/lib/cloud-issues-store";
 import { isIssueMediaArchivePath } from "@/lib/bimsync-parser";
+import { buildUserIdentityTokens } from "@/lib/issue-permissions";
 import { verifyIssueMediaToken, type IssueMediaTokenScope } from "@/lib/r2-storage";
 import { authenticateWebRequest } from "@/lib/server-auth";
 
@@ -31,7 +32,19 @@ export async function GET(req: NextRequest) {
     } else {
       const auth = await authenticateWebRequest(req, { projectId, minRole: "member" });
       if (!auth.ok) return fail(auth.error, auth.status);
-      ref = await findIssueMediaScope({ projectId, buildingId }, issueId, mediaId, kind);
+      const isAdminViewer = Boolean(auth.user.isSuperAdmin || auth.user.projectRole === "TeamAdmin");
+      if (isAdminViewer) {
+        ref = await findIssueMediaScope({ projectId, buildingId }, issueId, mediaId, kind);
+      } else {
+        const viewer = {
+          isAdmin: false,
+          userTokens: buildUserIdentityTokens({
+            displayName: auth.user.displayName,
+            email: auth.user.email,
+          }),
+        };
+        ref = await findIssueMediaScope({ projectId, buildingId }, issueId, mediaId, kind, viewer);
+      }
     }
     const preferBytes =
       params.get("proxy") === "1" ||

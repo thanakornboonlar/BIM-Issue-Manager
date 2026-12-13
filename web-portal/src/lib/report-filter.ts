@@ -18,6 +18,7 @@ export interface ReportFilterState {
   overdueOnly: boolean;
   photoFilter: ReportPhotoFilter;
   includeDrafts?: boolean;
+  includeClosed?: boolean;
   sortBy: IssueSortMode;
   sortDir: ReportSortDir;
 }
@@ -73,7 +74,10 @@ export function reportImageSource(image: IssueImageEntry): string | undefined {
   return issueMediaSource(image)?.trim() || undefined;
 }
 
-export function extractReportFilterOptions(issues: BimIssueModel[], options?: { includeDrafts?: boolean }) {
+export function extractReportFilterOptions(
+  issues: BimIssueModel[],
+  options?: { includeDrafts?: boolean; includeClosed?: boolean }
+) {
   const levels = new Set<string>();
   const assignees = new Set<string>();
   const clashTests = new Set<string>();
@@ -83,6 +87,7 @@ export function extractReportFilterOptions(issues: BimIssueModel[], options?: { 
 
   for (const issue of issues) {
     if (!options?.includeDrafts && issue.isPublished === false) continue;
+    if (options?.includeClosed === false && issue.status === "Closed") continue;
     const level = issue.level?.trim();
     const assignee = issue.assignee?.trim();
     const clashTest = issue.clashTestName?.trim();
@@ -130,6 +135,7 @@ export function filterAndSortReportIssues(
   const statuses = new Set(filter.statuses);
   const filtered = issues.filter((issue) => {
     if (!filter.includeDrafts && issue.isPublished === false) return false;
+    if (filter.includeClosed === false && issue.status === "Closed") return false;
     const level = issue.level?.trim() || "(No Level)";
     const assignee = issue.assignee?.trim() || "__unassigned__";
     if (statuses.size && !statuses.has(issue.status)) return false;
@@ -206,11 +212,15 @@ function escapeCsvCell(value: string): string {
 
 export function serializeReportIssuesCsv(
   issues: BimIssueModel[],
-  options?: { includeDescription?: boolean; includeDrafts?: boolean; nowUtcIso?: string },
+  options?: { includeDescription?: boolean; includeDrafts?: boolean; includeClosed?: boolean; nowUtcIso?: string },
 ): string {
   const includeDescription = options?.includeDescription !== false;
   const nowUtcIso = options?.nowUtcIso ?? new Date().toISOString();
-  const exportRows = options?.includeDrafts ? issues : issues.filter((issue) => issue.isPublished !== false);
+  const exportRows = issues.filter(
+    (issue) =>
+      (options?.includeDrafts || issue.isPublished !== false) &&
+      (options?.includeClosed !== false || issue.status !== "Closed")
+  );
   const columns = [
     "DisplayId", "Title", "Status", "Priority", "Level", "Location", "Assignee", "Watchers",
     "DueDate", "Overdue", "IssueType", "SourceType", "ClashTest", "RootCause", "ImageCount", "UpdatedAtUtc",

@@ -19,6 +19,7 @@ interface CompactStatusFilterProps {
   counts: Record<"ALL" | IssueStatus, number>;
   /** Receives the full next selection (already normalised to canonical order). */
   onChange: (next: IssueStatus[]) => void;
+  includeClosed?: boolean;
 }
 
 /** Secondary (workflow / closed) statuses collapse into the "อื่นๆ / More" popover. */
@@ -37,6 +38,7 @@ export function CompactStatusFilter({
   value,
   counts,
   onChange,
+  includeClosed = true,
 }: CompactStatusFilterProps) {
   const isTH = lang === "th";
   const [menuOpen, setMenuOpen] = useState(false);
@@ -62,14 +64,17 @@ export function CompactStatusFilter({
     };
   }, [menuOpen]);
 
+  const secondaryStatuses = includeClosed
+    ? SECONDARY_STATUSES
+    : SECONDARY_STATUSES.filter((st) => st !== "Closed");
   const selected = normalizeStatusFilters(value);
   const isAllSelected = selected.length === 0;
   const isOpenSelected = selected.includes("Open");
-  const selectedSecondary = selected.filter((st) => st !== "Open");
+  const selectedSecondary = selected.filter((st) => secondaryStatuses.includes(st));
 
   // Counts describe the whole floor + quick-view scope, so the numbers stay stable
   // while statuses are toggled (they never collapse to 0).
-  const secondaryScopeCount = SECONDARY_STATUSES.reduce((sum, st) => sum + (counts[st] ?? 0), 0);
+  const secondaryScopeCount = secondaryStatuses.reduce((sum, st) => sum + (counts[st] ?? 0), 0);
   const selectedSecondaryIssues = selectedSecondary.reduce((sum, st) => sum + (counts[st] ?? 0), 0);
 
   const moreLabel =
@@ -84,8 +89,12 @@ export function CompactStatusFilter({
   const moreSummary =
     selectedSecondary.length === 0
       ? isTH
-        ? "อื่นๆ: เลือกสถานะติดตาม / ปิดงานได้หลายสถานะ"
-        : "More: pick any workflow / closed statuses (multi-select)"
+        ? includeClosed
+          ? "อื่นๆ: เลือกสถานะติดตาม / ปิดงานได้หลายสถานะ"
+          : "อื่นๆ: เลือกสถานะติดตามได้หลายสถานะ"
+        : includeClosed
+          ? "More: pick any workflow / closed statuses (multi-select)"
+          : "More: pick any workflow statuses (multi-select)"
       : `${statusFilterSummary(selectedSecondary, lang)} · ${selectedSecondaryIssues} ${
           isTH ? "งาน" : "issues"
         }`;
@@ -167,7 +176,7 @@ export function CompactStatusFilter({
           </button>
         </RichTooltip>
 
-        {/* Segment 3: More — multi-select popover for the remaining 4 statuses */}
+        {/* Segment 3: More — multi-select popover for the remaining statuses */}
         <RichTooltip layout="contents" title={moreSummary}
           description={isTH ? "เปิดตัวกรองสถานะประเด็นที่เหลือ" : "Open the remaining issue-status filters."} hint={isTH ? "เลือกพร้อมกันได้หลายสถานะ" : "You can select more than one status."}>
           <button
@@ -215,19 +224,33 @@ export function CompactStatusFilter({
         <div
           role="menu"
           aria-multiselectable="true"
-          aria-label={isTH ? "สถานะติดตาม / ปิดงาน" : "Workflow & Closed Statuses"}
+          aria-label={
+            isTH
+              ? includeClosed
+                ? "สถานะติดตาม / ปิดงาน"
+                : "สถานะติดตาม"
+              : includeClosed
+                ? "Workflow & Closed Statuses"
+                : "Workflow Statuses"
+          }
           className="absolute left-0 right-0 top-[calc(100%+5px)] z-40 rounded-xl border border-bim-lineStrong bg-white/95 p-1.5 shadow-xl ring-1 ring-slate-900/5 backdrop-blur-md"
         >
           <div className="flex items-center justify-between gap-2 px-2 pb-1 pt-0.5">
             <span className="text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
-              {isTH ? "สถานะติดตาม / ปิดงาน" : "Workflow & Closed"}
+              {isTH
+                ? includeClosed
+                  ? "สถานะติดตาม / ปิดงาน"
+                  : "สถานะติดตาม"
+                : includeClosed
+                  ? "Workflow & Closed"
+                  : "Workflow"}
             </span>
             <span className="font-mono text-[9px] font-bold tabular-nums text-bim-ink3">
-              {selectedSecondary.length}/{SECONDARY_STATUSES.length}
+              {selectedSecondary.length}/{secondaryStatuses.length}
             </span>
           </div>
           <div className="flex flex-col gap-0.5">
-            {SECONDARY_STATUSES.map((st) => {
+            {secondaryStatuses.map((st) => {
               const stTheme = ISSUE_STATUS_THEME[st];
               const isSelected = selected.includes(st);
               const cnt = counts[st] ?? 0;
@@ -276,15 +299,32 @@ export function CompactStatusFilter({
             })}
           </div>
           <div className="mt-1 flex items-center justify-between gap-1 border-t border-bim-line px-1 pt-1">
-            <RichTooltip layout="contents" title={isTH ? "เลือกทั้งสี่สถานะ" : "Select all four statuses"}
-              description={isTH ? "เพิ่มทั้งสี่สถานะในเมนูนี้ลงในตัวกรอง" : "Add all four statuses from this menu to the filter."}
+            <RichTooltip layout="contents"
+              title={
+                isTH
+                  ? includeClosed
+                    ? "เลือกทั้งสี่สถานะ"
+                    : "เลือกทั้งสามสถานะ"
+                  : includeClosed
+                    ? "Select all four statuses"
+                    : "Select all three statuses"
+              }
+              description={
+                isTH
+                  ? includeClosed
+                    ? "เพิ่มทั้งสี่สถานะในเมนูนี้ลงในตัวกรอง"
+                    : "เพิ่มทั้งสามสถานะในเมนูนี้ลงในตัวกรอง"
+                  : includeClosed
+                    ? "Add all four statuses from this menu to the filter."
+                    : "Add all three statuses from this menu to the filter."
+              }
               hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
               <button
                 type="button"
-                onClick={() => onChange(normalizeStatusFilters([...selected, ...SECONDARY_STATUSES]))}
+                onClick={() => onChange(normalizeStatusFilters([...selected, ...secondaryStatuses]))}
                 className="cursor-pointer rounded-md px-1.5 py-1 text-[10px] font-bold text-bim-brand hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
               >
-                {isTH ? `เลือกทั้ง ${SECONDARY_STATUSES.length}` : `Select all ${SECONDARY_STATUSES.length}`}
+                {isTH ? `เลือกทั้ง ${secondaryStatuses.length}` : `Select all ${secondaryStatuses.length}`}
               </button>
             </RichTooltip>
             <RichTooltip layout="contents" title={isTH ? "ล้างสถานะ" : "Clear statuses"}

@@ -90,12 +90,15 @@ export function canViewIssueOnWeb({
   issue,
   isAdmin,
   userTokens,
+  allowClosedForNonAdmin = false,
 }: {
-  issue: Pick<BimIssueModel, "isPublished" | "createdBy"> | null | undefined;
+  issue: (Pick<BimIssueModel, "isPublished" | "createdBy"> & Partial<Pick<BimIssueModel, "status">>) | null | undefined;
   isAdmin: boolean;
   userTokens: string[];
+  allowClosedForNonAdmin?: boolean;
 }): boolean {
   if (!issue) return false;
+  if (issue.status === "Closed" && !isAdmin && !allowClosedForNonAdmin) return false;
   if (issue.isPublished !== false) return true;
   if (isAdmin) return true;
   if (!issue.createdBy?.trim()) return false;

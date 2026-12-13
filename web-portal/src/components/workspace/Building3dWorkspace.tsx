@@ -833,6 +833,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
               value={statusFilters}
               counts={statusCounts}
               onChange={setStatusFilters}
+              includeClosed={isProjectAdmin}
             />
 
             {/* Group 3: Filter & Sort */}

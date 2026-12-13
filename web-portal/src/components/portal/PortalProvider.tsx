@@ -396,11 +396,11 @@ function usePortalState(supabaseReady: boolean) {
       (activeBuilding?.issues ?? []).filter((issue) =>
         canViewIssueOnWeb({
           issue,
-          isAdmin: isProjectAdmin || Boolean(authUser?.isDemo),
+          isAdmin: isProjectAdmin,
           userTokens: actorIdentityTokens,
         })
       ),
-    [activeBuilding?.issues, isProjectAdmin, authUser?.isDemo, actorIdentityTokens]
+    [activeBuilding?.issues, isProjectAdmin, actorIdentityTokens]
   );
   const federatedModels = activeBuilding?.federatedModels ?? [];
   const originOffset = activeBuilding?.originOffset ?? DEFAULT_ORIGIN_OFFSET;

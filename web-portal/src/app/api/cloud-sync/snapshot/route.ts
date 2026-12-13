@@ -62,7 +62,10 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const snapshot = await getBuildingIssueSnapshot({ projectId, buildingId }, { sinceRevision });
+    const snapshot = await getBuildingIssueSnapshot(
+      { projectId, buildingId },
+      { sinceRevision, excludeClosed: !isDesktop && !isAdminViewer }
+    );
     if ("notFound" in snapshot) return fail("Building not found.", 404);
     if ("fallbackToLegacyPull" in snapshot) {
       return fail("Cloud-Direct snapshot schema is not available on this server.", 503);
@@ -73,7 +76,12 @@ export async function GET(req: NextRequest) {
 
     if (!isAdminViewer) {
       const visibleIssues = snapshot.issues.filter((issue) =>
-        canViewIssueOnWeb({ issue, isAdmin: false, userTokens: viewerTokens })
+        canViewIssueOnWeb({
+          issue,
+          isAdmin: false,
+          userTokens: viewerTokens,
+          allowClosedForNonAdmin: isDesktop,
+        })
       );
       if (visibleIssues.length !== snapshot.issues.length) {
         snapshot.issues = visibleIssues;

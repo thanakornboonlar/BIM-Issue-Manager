@@ -29,6 +29,7 @@ interface ClearanceReportPanelProps {
   initialLevel?: string;
   onInspectIssue: (issueId: string) => void;
   accessToken?: string | null;
+  includeClosed?: boolean;
 }
 
 interface LightboxState {
@@ -181,6 +182,7 @@ export function ClearanceReportPanel({
   initialLevel,
   onInspectIssue,
   accessToken,
+  includeClosed = true,
 }: ClearanceReportPanelProps) {
   const isTH = lang === "th";
   const allLabel = isTH ? "ทั้งหมด" : "All";
@@ -201,9 +203,16 @@ export function ClearanceReportPanel({
   const selectAllRef = useRef<HTMLInputElement>(null);
   const nowUtcIso = new Date().toISOString();
   const todayUtc = nowUtcIso.slice(0, 10);
-  const reportEligibleIssues = useMemo(() => issues.filter((issue) => issue.isPublished !== false), [issues]);
-  const filterOptions = useMemo(() => extractReportFilterOptions(reportEligibleIssues), [reportEligibleIssues]);
-  const filteredIssues = useMemo(() => filterAndSortReportIssues(reportEligibleIssues, filter, todayUtc), [reportEligibleIssues, filter, todayUtc]);
+  const reportEligibleIssues = useMemo(
+    () => issues.filter((issue) => issue.isPublished !== false && (includeClosed || issue.status !== "Closed")),
+    [issues, includeClosed]
+  );
+  const visibleStatuses = useMemo(
+    () => (includeClosed ? ALL_ISSUE_STATUSES : ALL_ISSUE_STATUSES.filter((s) => s !== "Closed")),
+    [includeClosed]
+  );
+  const filterOptions = useMemo(() => extractReportFilterOptions(reportEligibleIssues, { includeClosed }), [reportEligibleIssues, includeClosed]);
+  const filteredIssues = useMemo(() => filterAndSortReportIssues(reportEligibleIssues, { ...filter, includeClosed }, todayUtc), [reportEligibleIssues, filter, includeClosed, todayUtc]);
   const selectedIssues = useMemo(() => filteredIssues.filter((issue) => selectedIds.has(issue.id)), [filteredIssues, selectedIds]);
   const exportTargetIssues = selectedIssues.length ? selectedIssues : filteredIssues;
   const allSelected = selectedIssues.length > 0 && selectedIssues.length === filteredIssues.length;
@@ -241,6 +250,15 @@ export function ClearanceReportPanel({
     const level = initialLevel ?? DEFAULT_REPORT_FILTER.level;
     setFilter((current) => current.level === level ? current : { ...current, level });
   }, [initialLevel]);
+
+  useEffect(() => {
+    if (includeClosed) return;
+    setFilter((current) =>
+      current.statuses.includes("Closed")
+        ? { ...current, statuses: current.statuses.filter((status) => status !== "Closed") }
+        : current
+    );
+  }, [includeClosed]);
 
   useEffect(() => {
     setSelectedIds((current) => {
@@ -310,7 +328,7 @@ export function ClearanceReportPanel({
   };
 
   const handleDownloadCsv = () => {
-    const csv = "\uFEFF" + serializeReportIssuesCsv(exportTargetIssues, { nowUtcIso });
+    const csv = "\uFEFF" + serializeReportIssuesCsv(exportTargetIssues, { includeClosed, nowUtcIso });
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -428,10 +446,10 @@ export function ClearanceReportPanel({
               <Button variant="toggle" size="xs" active={filter.statuses.length === 0}
                 aria-pressed={filter.statuses.length === 0} onClick={() => updateFilter("statuses", [])}
                 className="rounded-full tabular-nums motion-reduce:transition-none">
-                {allLabel} <span>({issues.length})</span>
+                {allLabel} <span>({reportEligibleIssues.length})</span>
               </Button>
             </RichTooltip>
-            {ALL_ISSUE_STATUSES.map((status) => {
+            {visibleStatuses.map((status) => {
               const active = filter.statuses.includes(status);
               return (
                 <RichTooltip key={status} layout="contents" title={status}
@@ -524,8 +542,8 @@ export function ClearanceReportPanel({
               {selectedIssues.length > 0
                 ? (isTH ? `เลือกส่งออก ${selectedIssues.length} จาก ${filteredIssues.length} ประเด็นที่กรอง`
                   : `Exporting ${selectedIssues.length} of ${filteredIssues.length} filtered issues`)
-                : (isTH ? `แสดง ${filteredIssues.length} / ${issues.length} ประเด็น · พร้อมส่งออก ${exportTargetIssues.length} รายการ`
-                  : `Showing ${filteredIssues.length} of ${issues.length} issues · Ready to export ${exportTargetIssues.length}`)}
+                : (isTH ? `แสดง ${filteredIssues.length} / ${reportEligibleIssues.length} ประเด็น · พร้อมส่งออก ${exportTargetIssues.length} รายการ`
+                  : `Showing ${filteredIssues.length} of ${reportEligibleIssues.length} issues · Ready to export ${exportTargetIssues.length}`)}
             </p>
             {selectedIssues.length > 0 && (
               <RichTooltip layout="contents" title={isTH ? "ล้างการเลือก" : "Clear selection"}
@@ -593,7 +611,7 @@ export function ClearanceReportPanel({
             </ul>
           )}
 
-          <div className="my-4 grid grid-cols-2 gap-3 sm:grid-cols-4 print:break-inside-avoid print:grid-cols-4">
+          <div className={`my-4 grid grid-cols-2 gap-3 print:break-inside-avoid ${includeClosed ? "sm:grid-cols-4 print:grid-cols-4" : "sm:grid-cols-3 print:grid-cols-3"}`}>
             <div className="rounded-md border border-bim-line bg-bim-surfaceAlt p-3">
               <div className="text-[10px] font-bold uppercase text-bim-ink3">{isTH ? "ประเด็นทั้งหมด" : "Total Issues"}</div>
               <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-bim-ink">{kpiIssues.length}</div>
@@ -606,10 +624,12 @@ export function ClearanceReportPanel({
               <div className="text-[10px] font-bold uppercase text-bim-gold">{isTH ? "กำลังตรวจสอบ" : "In Review"}</div>
               <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-bim-gold">{inReviewCount}</div>
             </div>
-            <div className="rounded-md border border-bim-line bg-bim-successSoft p-3">
-              <div className="text-[10px] font-bold uppercase text-bim-success">{isTH ? "ปิดแล้ว" : "Closed"}</div>
-              <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-bim-success">{closedCount}</div>
-            </div>
+            {includeClosed && (
+              <div className="rounded-md border border-bim-line bg-bim-successSoft p-3">
+                <div className="text-[10px] font-bold uppercase text-bim-success">{isTH ? "ปิดแล้ว" : "Closed"}</div>
+                <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-bim-success">{closedCount}</div>
+              </div>
+            )}
           </div>
 
           {renderedIssues.length === 0 ? (
