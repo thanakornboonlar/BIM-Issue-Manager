@@ -1,0 +1,49 @@
+name: Web Portal CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: web-portal-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Note: Desktop Add-in Release builds (Navisworks .NET Framework 4.8 & Revit .NET 8/10)
+# depend on local Autodesk Navisworks/Revit SDK assemblies and run on Windows via:
+#   powershell -ExecutionPolicy Bypass -File .\scripts\Verify-All.ps1
+jobs:
+  web-portal-ci:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web-portal
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check git whitespace and conflict markers
+        working-directory: .
+        run: git diff --check
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web-portal/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run all Web Portal unit and cross-repo parity tests
+        run: npm test
+
+      - name: Verify Next.js production build
+        run: npm run build

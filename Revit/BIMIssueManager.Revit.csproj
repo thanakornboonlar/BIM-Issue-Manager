@@ -78,6 +78,7 @@
     <Compile Include="..\Infrastructure\SQLite\DatabaseOwner.cs" Link="Core\Infrastructure\SQLite\DatabaseOwner.cs" />
     <Compile Include="..\Infrastructure\SQLite\DatabaseStorageResolver.cs" Link="Core\Infrastructure\SQLite\DatabaseStorageResolver.cs" />
     <Compile Include="..\Infrastructure\SQLite\IssueDatabase.cs" Link="Core\Infrastructure\SQLite\IssueDatabase.cs" />
+    <Compile Include="..\Infrastructure\SQLite\IssueDatabase.CloudSync.cs" Link="Core\Infrastructure\SQLite\IssueDatabase.CloudSync.cs" />
     <Compile Include="..\Infrastructure\SQLite\IssueDatabaseMigrator.cs" Link="Core\Infrastructure\SQLite\IssueDatabaseMigrator.cs" />
     <Compile Include="..\Infrastructure\SQLite\ManagedMediaFiles.cs" Link="Core\Infrastructure\SQLite\ManagedMediaFiles.cs" />
     <Compile Include="..\Infrastructure\SQLite\MediaJournal.cs" Link="Core\Infrastructure\SQLite\MediaJournal.cs" />

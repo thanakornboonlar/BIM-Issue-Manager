@@ -355,15 +355,52 @@ test("issue_media upload receipt verifies matching scope and rejects tampering",
   );
 });
 
-test("cloud-client-handshake defaults match v4.0.1.0 and schema v24", () => {
-  assert.equal(DEFAULT_LATEST_CLIENT_VERSION, "4.0.1.0");
-  assert.equal(DEFAULT_LATEST_SCHEMA_VERSION, "24");
+test("R12: Desktop csproj versions, SQLite CurrentSchemaVersion, AboutForm, CHANGELOG, and Web handshake stay synchronized", () => {
+  assert.match(DEFAULT_LATEST_CLIENT_VERSION, /^\d+\.\d+\.\d+\.\d+$/);
+  const schemaNum = Number(DEFAULT_LATEST_SCHEMA_VERSION);
+  assert.ok(Number.isInteger(schemaNum) && schemaNum >= 22);
+
   const status = evaluateClientHandshake({
-    clientVersion: "4.0.1.0",
-    schemaVersion: 24,
+    clientVersion: DEFAULT_LATEST_CLIENT_VERSION,
+    schemaVersion: schemaNum,
     hostApp: "Navisworks",
   });
   assert.equal(status.clientUpdateStatus, "up_to_date");
+
+  const repoRoot = path.resolve(rootDir, "..");
+  const navisCsprojPath = path.join(repoRoot, "BIMIssueManager.AddIn.csproj");
+  if (!fs.existsSync(navisCsprojPath)) return; // Web-only sparse checkout fallback
+
+  const readVersionTags = (filePath) => {
+    const xml = fs.readFileSync(filePath, "utf8");
+    const tags = ["Version", "AssemblyVersion", "FileVersion", "InformationalVersion"];
+    return tags.map((tag) => {
+      const m = xml.match(new RegExp(`<${tag}>([^<]+)</${tag}>`));
+      assert.ok(m, `Missing <${tag}> in ${path.basename(filePath)}`);
+      return m[1].trim();
+    });
+  };
+
+  for (const ver of readVersionTags(navisCsprojPath)) {
+    assert.equal(ver, DEFAULT_LATEST_CLIENT_VERSION, "Navisworks .csproj version must match Web handshake");
+  }
+  const revitCsprojPath = path.join(repoRoot, "Revit", "BIMIssueManager.Revit.csproj");
+  for (const ver of readVersionTags(revitCsprojPath)) {
+    assert.equal(ver, DEFAULT_LATEST_CLIENT_VERSION, "Revit .csproj version must match Web handshake");
+  }
+
+  const issueDbSrc = fs.readFileSync(path.join(repoRoot, "Infrastructure", "SQLite", "IssueDatabase.cs"), "utf8");
+  const schemaMatch = issueDbSrc.match(/internal\s+const\s+int\s+CurrentSchemaVersion\s*=\s*(\d+)\s*;/);
+  assert.ok(schemaMatch, "IssueDatabase.CurrentSchemaVersion constant must be present");
+  assert.equal(Number(schemaMatch[1]), schemaNum, "IssueDatabase.CurrentSchemaVersion must match DEFAULT_LATEST_SCHEMA_VERSION");
+
+  const escapedVersion = DEFAULT_LATEST_CLIENT_VERSION.replace(/\./g, "\\.");
+  const aboutSrc = fs.readFileSync(path.join(repoRoot, "Presentation", "AboutForm.cs"), "utf8");
+  const aboutMatches = aboutSrc.match(new RegExp(`v${escapedVersion}`, "g")) ?? [];
+  assert.ok(aboutMatches.length >= 2, `AboutForm.cs must mention v${DEFAULT_LATEST_CLIENT_VERSION} in both EN and TH highlights`);
+
+  const changelogSrc = fs.readFileSync(path.join(repoRoot, "CHANGELOG.md"), "utf8");
+  assert.match(changelogSrc, new RegExp(escapedVersion), `CHANGELOG.md must mention ${DEFAULT_LATEST_CLIENT_VERSION}`);
 });
 
 test("N05: commitDirectBuildingIssueSnapshotMutation deduplicates retried batchId and keeps recentDirectBatchIds ring buffer", async () => {
