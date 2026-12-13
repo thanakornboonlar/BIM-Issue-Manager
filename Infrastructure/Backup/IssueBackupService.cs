@@ -24,6 +24,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
         private readonly string _modelKeyHash;
         private readonly string _legacyPathHash;
 
+        internal Domain.CloudSyncRecoveryResetResult LastRestoreSyncReset { get; private set; }
+
         public IssueBackupService(IssueDatabase database, string modelKey)
         {
             _database = database ?? throw new ArgumentNullException(nameof(database));
@@ -136,6 +138,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     fullPath,
                     stagedDatabase,
                     stagedAttachments);
+                // R10: Clear stale Cloud sync revisions, outbox, quarantine, and expired media retry queues
+                // inside the staged DB before swap while preserving (ProjectId, BuildingId) for R01 checks.
+                LastRestoreSyncReset = IssueDatabase.ResetCloudSyncRecoveryStateOnFile(
+                    stagedDatabase,
+                    clearBindingOrigin: false);
 
                 var safetyBackup = Path.Combine(
                     dataDirectory,

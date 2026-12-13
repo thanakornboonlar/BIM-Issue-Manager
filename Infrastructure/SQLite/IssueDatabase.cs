@@ -544,6 +544,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             UPDATE Issues SET ViewpointReference=NULL;
                             UPDATE Issues SET SourceType='Manual', SourceReference=NULL WHERE SourceType IN ('Clash','Viewpoint');";
                         update.ExecuteNonQuery();
+                        ResetCloudSyncRecoveryState(dest, tx, clearBindingOrigin: true);
                     }
                     EnsureWritable();
                     destinationLock.Beat();
@@ -6338,17 +6339,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        internal int GetPendingMediaDownloadCount(string projectId, string buildingId)
+        internal int GetPendingMediaDownloadCount(string projectId = null, string buildingId = null)
         {
             var proj = (projectId ?? string.Empty).Trim();
             var bld = (buildingId ?? string.Empty).Trim();
-            if (string.IsNullOrEmpty(proj) || string.IsNullOrEmpty(bld)) return 0;
+            var scoped = !string.IsNullOrEmpty(proj) && !string.IsNullOrEmpty(bld);
 
             using var connection = OpenConnection();
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = "SELECT COUNT(*) FROM PendingMediaDownloads WHERE UPPER(ProjectId) = UPPER(@ProjectId) AND UPPER(BuildingId) = UPPER(@BuildingId);";
-            cmd.Parameters.AddWithValue("@ProjectId", proj);
-            cmd.Parameters.AddWithValue("@BuildingId", bld);
+            if (scoped)
+            {
+                cmd.CommandText = "SELECT COUNT(*) FROM PendingMediaDownloads WHERE UPPER(ProjectId) = UPPER(@ProjectId) AND UPPER(BuildingId) = UPPER(@BuildingId);";
+                cmd.Parameters.AddWithValue("@ProjectId", proj);
+                cmd.Parameters.AddWithValue("@BuildingId", bld);
+            }
+            else
+            {
+                cmd.CommandText = "SELECT COUNT(*) FROM PendingMediaDownloads;";
+            }
             return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
 
@@ -6786,6 +6794,91 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             cmd.Parameters.AddWithValue("@PayloadJson", string.IsNullOrEmpty(payloadJson) ? (object)DBNull.Value : payloadJson);
             cmd.Parameters.AddWithValue("@CreatedAtUtc", createdAtUtc);
             cmd.ExecuteNonQuery();
+        }
+
+        // ---------------- R10: Backup Restore / Clone Sync Recovery Reset ----------------
+
+        internal Domain.CloudSyncRecoveryResetResult ResetCloudSyncRecoveryState(bool clearBindingOrigin = false)
+        {
+            if (IsReadOnly) return new Domain.CloudSyncRecoveryResetResult();
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                var result = ResetCloudSyncRecoveryState(connection, transaction, clearBindingOrigin);
+                transaction.Commit();
+                return result;
+            }
+        }
+
+        internal static Domain.CloudSyncRecoveryResetResult ResetCloudSyncRecoveryStateOnFile(
+            string databasePath,
+            bool clearBindingOrigin = false)
+        {
+            if (string.IsNullOrWhiteSpace(databasePath) || !File.Exists(databasePath))
+            {
+                return new Domain.CloudSyncRecoveryResetResult();
+            }
+
+            var connStr = new SQLiteConnectionStringBuilder
+            {
+                DataSource = databasePath,
+                Version = 3,
+                FailIfMissing = true,
+                Pooling = false,
+                BusyTimeout = 5000
+            }.ToString();
+
+            using var connection = new SQLiteConnection(connStr);
+            connection.Open();
+            using var transaction = connection.BeginTransaction();
+            var result = ResetCloudSyncRecoveryState(connection, transaction, clearBindingOrigin);
+            transaction.Commit();
+            return result;
+        }
+
+        internal static Domain.CloudSyncRecoveryResetResult ResetCloudSyncRecoveryState(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            bool clearBindingOrigin)
+        {
+            var result = new Domain.CloudSyncRecoveryResetResult
+            {
+                BindingOriginCleared = clearBindingOrigin
+            };
+            if (connection == null) return result;
+
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText = clearBindingOrigin
+                    ? "DELETE FROM CloudSyncState;"
+                    : "UPDATE CloudSyncState SET LastRevision = 0, LastPushedRevision = 0, LastSyncedAtUtc = NULL;";
+                result.CloudSyncStateReset = cmd.ExecuteNonQuery() > 0;
+            }
+
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText = "DELETE FROM PendingCloudMutations;";
+                result.PendingMutationsCleared = cmd.ExecuteNonQuery();
+            }
+
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText = "DELETE FROM QuarantinedCloudMutations;";
+                result.QuarantinedMutationsCleared = cmd.ExecuteNonQuery();
+            }
+
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText = "DELETE FROM PendingMediaDownloads;";
+                result.PendingMediaDownloadsCleared = cmd.ExecuteNonQuery();
+            }
+
+            return result;
         }
 
         private static string SerializeStringList(List<string> items)

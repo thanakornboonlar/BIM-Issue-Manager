@@ -5854,6 +5854,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         return;
                     }
 
+                    var sqliteSyncReset = backupService.LastRestoreSyncReset;
                     ReloadIssues();
                     MessageBox.Show(
                         this,
@@ -5861,7 +5862,11 @@ namespace BIMIssueManager.AddIn.Presentation
                             + Environment.NewLine
                             + Loc.Text("Safety backup: ", "ไฟล์สำรองเพื่อความปลอดภัย: ")
                             + safetyBackup
-                            + (syncReset.CloudBindingReset ? Environment.NewLine + Loc.Get("Restore.CloudWatermarksReset") : string.Empty)
+                            + (syncReset.CloudBindingReset
+                                ? Environment.NewLine + Loc.Get("Restore.CloudWatermarksReset")
+                                : (sqliteSyncReset != null && sqliteSyncReset.HasAnyReset
+                                    ? Environment.NewLine + Loc.Get("Restore.CloudSqliteStateReset")
+                                    : string.Empty))
                             + (syncReset.OneDriveBindingReset ? Environment.NewLine + Loc.Get("Restore.OneDriveWatermarkReset") : string.Empty)
                             + (syncReset.CloudBindingReset || syncReset.OneDriveBindingReset
                                 ? Environment.NewLine + Loc.Get("Restore.ManualSync") : string.Empty),

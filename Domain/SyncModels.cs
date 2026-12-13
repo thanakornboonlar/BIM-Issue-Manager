@@ -541,4 +541,18 @@ namespace BIMIssueManager.AddIn.Domain
         public int AttachmentsAdded { get; set; }
         public IList<string> ActorHighlights { get; } = new List<string>();
     }
+
+    public sealed class CloudSyncRecoveryResetResult
+    {
+        public bool CloudSyncStateReset { get; set; }
+        public bool BindingOriginCleared { get; set; }
+        public int PendingMutationsCleared { get; set; }
+        public int QuarantinedMutationsCleared { get; set; }
+        public int PendingMediaDownloadsCleared { get; set; }
+        public bool HasAnyReset =>
+            CloudSyncStateReset
+            || PendingMutationsCleared > 0
+            || QuarantinedMutationsCleared > 0
+            || PendingMediaDownloadsCleared > 0;
+    }
 }

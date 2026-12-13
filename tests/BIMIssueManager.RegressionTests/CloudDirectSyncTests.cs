@@ -979,6 +979,300 @@ namespace BIMIssueManager.RegressionTests
                 True(db.GetIssueImages(mIssue.Id).Any(im => im.Id == remoteAfterImgId), "Retried After image must exist locally");
                 True(db.GetIssueAttachments(mIssue.Id).Any(at => at.Id == remoteAttId), "Retried attachment must exist locally");
             });
+
+            RunFiles("R10: RestoreBackup resets SQLite CloudSyncState revisions and clears outbox, quarantine, and media retry queues while preserving binding origin", scope =>
+            {
+                var db = scope.Database;
+                const string proj = "proj-r10";
+                const string bld = "bld-r10-a";
+                db.CloudOutboxEnabled = true;
+                db.CloudOutboxProjectId = proj;
+                db.CloudOutboxBuildingId = bld;
+
+                var i1 = new Issue("Restore Issue 1", "desc", IssueStatus.Open, IssuePriority.Normal);
+                var i2 = new Issue("Restore Issue 2", "desc", IssueStatus.Open, IssuePriority.High);
+                var i3 = new Issue("Quarantined Issue 3", "desc", IssueStatus.Open, IssuePriority.Low);
+                db.Add(i1);
+                db.Add(i2);
+                db.Add(i3);
+
+                var syncTime = DateTime.UtcNow.AddHours(-2);
+                db.SetCloudSyncState(proj, bld, 50, syncTime);
+                db.SetCloudLastPushedRevision(proj, bld, 52, syncTime);
+
+                // Create one InFlight, one Quarantined, and keep one Pending mutation + PendingMediaDownload
+                var batch1 = Guid.NewGuid().ToString("D");
+                db.ClaimPendingCloudMutations(proj, bld, batch1);
+                db.QuarantineInFlightCloudMutations(batch1, new[] { i3.Id }, "403 Forbidden", "IssueRbac");
+
+                var batchInFlight = Guid.NewGuid().ToString("D");
+                i2.Update("Restore Issue 2 updated", "desc", IssueStatus.InProgress, IssuePriority.High, string.Empty);
+                db.Update(i2);
+                db.ClaimPendingCloudMutations(proj, bld, batchInFlight); // Left InFlight inside backup
+
+                i1.Update("Restore Issue 1 pending", "desc", IssueStatus.Open, IssuePriority.Critical, string.Empty);
+                db.Update(i1); // Left Pending inside backup
+
+                db.UpsertPendingMediaDownload(new PendingMediaDownload
+                {
+                    ProjectId = proj,
+                    BuildingId = bld,
+                    IssueId = i1.Id,
+                    MediaId = Guid.NewGuid(),
+                    Kind = "image",
+                    MediaUrl = "/api/issues/media?token=expired",
+                    CreatedAtUtc = syncTime,
+                    LastError = "Timeout"
+                });
+
+                True(db.GetPendingCloudMutationCount() >= 2, "Backup source should contain Pending and InFlight outbox rows");
+                True(db.GetQuarantinedCloudMutationCount() == 1, "Backup source should contain Quarantine row");
+                True(db.GetPendingMediaDownloadCount() == 1, "Backup source should contain PendingMediaDownload row");
+
+                var backupPath = Path.Combine(scope.Root, "phase4-r10.bimbackup");
+                scope.Backups.CreateBackup(backupPath);
+
+                // Mutate live database post-backup
+                var afterBackup = new Issue("After Backup Issue", "desc", IssueStatus.Open, IssuePriority.Normal);
+                db.Add(afterBackup);
+                Equal(4, db.GetAll().Count);
+
+                var safetyPath = scope.Backups.RestoreBackup(backupPath);
+                True(File.Exists(safetyPath), "Restore must produce a safety backup archive");
+
+                // Issues rolled back to backup snapshot
+                var restoredIds = db.GetAll().Select(i => i.Id).ToHashSet();
+                Equal(3, restoredIds.Count);
+                True(restoredIds.Contains(i1.Id) && restoredIds.Contains(i2.Id) && restoredIds.Contains(i3.Id), "Restored issues must match backup");
+                True(!restoredIds.Contains(afterBackup.Id), "Post-backup issue must be gone after restore");
+
+                // R10 assertions: revision/timestamp reset, origin preserved, queues cleared
+                db.GetCloudSyncState(out var restoredProj, out var restoredBld, out var restoredAppliedRev, out var restoredPushedRev, out var restoredSyncUtc);
+                Equal(proj, restoredProj);
+                Equal(bld, restoredBld);
+                Equal(0L, restoredAppliedRev);
+                Equal(0L, restoredPushedRev);
+                True(!restoredSyncUtc.HasValue, "LastSyncedAtUtc must be cleared after restore");
+                Equal(0, db.GetPendingCloudMutationCount());
+                Equal(0, db.GetQuarantinedCloudMutationCount());
+                Equal(0, db.GetPendingMediaDownloadCount());
+
+                var summary = scope.Backups.LastRestoreSyncReset;
+                True(summary != null && summary.HasAnyReset, "LastRestoreSyncReset must report SQLite reset");
+                True(summary.CloudSyncStateReset && !summary.BindingOriginCleared, "State reset while origin preserved");
+                True(summary.PendingMutationsCleared >= 2, "Pending + InFlight mutations cleared");
+                Equal(1, summary.QuarantinedMutationsCleared);
+                Equal(1, summary.PendingMediaDownloadsCleared);
+            });
+
+            RunFiles("R10: Post-restore Cloud Sync pulls newer Cloud snapshot cleanly without pushing stale backup mutations", scope =>
+            {
+                var db = scope.Database;
+                const string proj = "proj-r10-sync";
+                const string bld = "bld-r10-sync";
+                db.CloudOutboxEnabled = true;
+                db.CloudOutboxProjectId = proj;
+                db.CloudOutboxBuildingId = bld;
+
+                var i1 = new Issue("Issue One", "desc", IssueStatus.Open, IssuePriority.Normal);
+                var i2 = new Issue("Issue Two", "desc", IssueStatus.Open, IssuePriority.Normal);
+                db.Add(i1);
+                db.Add(i2);
+                db.SetCloudSyncState(proj, bld, 50, DateTime.UtcNow.AddDays(-1));
+
+                var backupPath = Path.Combine(scope.Root, "old-snap.bimbackup");
+                scope.Backups.CreateBackup(backupPath);
+
+                // Make local edit after backup, then restore the old backup
+                i1.Update("Temporary local", "desc", IssueStatus.Closed, IssuePriority.Low, string.Empty);
+                db.Update(i1);
+                scope.Backups.RestoreBackup(backupPath);
+
+                // Cloud has moved ahead to Revision 80 (i1 -> InProgress, i2 deleted, new i4 added)
+                var i4Id = Guid.NewGuid();
+                var engine = new CloudDirectSyncEngine(db, new IssueImageService(db), new IssueAttachmentService(db), scope.ModelKey, "model.nwf", "navisworks", "Autodesk Navisworks");
+                var binding = new CloudSyncBinding
+                {
+                    ProjectId = proj,
+                    BuildingId = bld,
+                    ApiBaseUrl = "https://portal.example.test"
+                };
+
+                var newerSnap = new CloudDirectSnapshotResponseDto
+                {
+                    Ok = true,
+                    Revision = 80,
+                    DeletedIssueIds = new List<string> { i2.Id.ToString("D") },
+                    Issues = new List<CloudDirectIssueDto>
+                    {
+                        new CloudDirectIssueDto
+                        {
+                            Id = i1.Id.ToString("D"),
+                            DisplayId = "ISSUE-001",
+                            Title = "Issue One",
+                            Status = "InProgress",
+                            Priority = "High",
+                            UpdatedAtUtc = DateTime.UtcNow.ToString("o")
+                        },
+                        new CloudDirectIssueDto
+                        {
+                            Id = i4Id.ToString("D"),
+                            DisplayId = "ISSUE-004",
+                            Title = "Cloud Created Issue Four",
+                            Status = "Open",
+                            Priority = "Normal",
+                            UpdatedAtUtc = DateTime.UtcNow.ToString("o")
+                        }
+                    }
+                };
+
+                var runPull = new ChannelSyncRunResult();
+                engine.ApplySnapshotToDatabase(
+                    binding,
+                    newerSnap,
+                    downloadMediaFn: null,
+                    isPullOnly: false,
+                    previousRevision: 0,
+                    runResult: runPull,
+                    enqueueLocalOnlyOnInitialSync: true);
+
+                var mutatesCalled = 0;
+                engine.FlushOutbox(
+                    binding,
+                    null,
+                    null,
+                    req =>
+                    {
+                        mutatesCalled++;
+                        return new CloudDirectMutateResponseDto { Ok = true, StatusCode = HttpStatusCode.OK, Revision = 81 };
+                    },
+                    new ChannelSyncRunResult(),
+                    out _);
+
+                Equal(0, mutatesCalled); // Restored backup must not push stale backup mutations!
+                var localMap = db.GetAll().ToDictionary(i => i.Id);
+                Equal(2, localMap.Count);
+                True(localMap.ContainsKey(i1.Id) && !localMap.ContainsKey(i2.Id) && localMap.ContainsKey(i4Id), "Restored DB must sync cleanly to newer Cloud issues");
+                Equal(IssueStatus.InProgress, localMap[i1.Id].Status);
+                Equal(IssuePriority.High, localMap[i1.Id].Priority);
+                db.GetCloudSyncState(out _, out _, out var appliedRev, out _, out _);
+                Equal(80L, appliedRev);
+            });
+
+            RunFiles("R10 + R01: Cross-building Restore preserves origin in CloudSyncState so syncing to a different building never auto-uploads restored issues", scope =>
+            {
+                var db = scope.Database;
+                const string proj = "proj-r10-r01";
+                const string bldA = "bld-A";
+                const string bldB = "bld-B";
+                db.CloudOutboxEnabled = true;
+                db.CloudOutboxProjectId = proj;
+                db.CloudOutboxBuildingId = bldA;
+
+                var aIssue = new Issue("Building A Only", "desc", IssueStatus.Open, IssuePriority.Normal);
+                db.Add(aIssue);
+                db.SetCloudSyncState(proj, bldA, 25, DateTime.UtcNow.AddHours(-1));
+
+                var backupPath = Path.Combine(scope.Root, "bld-a.bimbackup");
+                scope.Backups.CreateBackup(backupPath);
+                scope.Backups.RestoreBackup(backupPath);
+
+                // Coordinator detects prior binding (proj, bldA) != target (proj, bldB) -> enqueueLocalOnlyOnInitialSync: false
+                db.GetCloudSyncState(out var stateProj, out var stateBld, out var lastRev, out _);
+                var hadPrior = !string.IsNullOrWhiteSpace(stateProj) || !string.IsNullOrWhiteSpace(stateBld);
+                var isSwitch = hadPrior && (!string.Equals(stateProj, proj, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(stateBld, bldB, StringComparison.OrdinalIgnoreCase));
+                True(isSwitch, "Origin (proj, bldA) must remain in CloudSyncState so switching to bldB is detected as cross-building");
+                Equal(0L, lastRev);
+
+                var engine = new CloudDirectSyncEngine(db, new IssueImageService(db), new IssueAttachmentService(db), scope.ModelKey, "model.nwf", "navisworks", "Autodesk Navisworks");
+                var bBinding = new CloudSyncBinding { ProjectId = proj, BuildingId = bldB, ApiBaseUrl = "https://portal.example.test" };
+                engine.ApplySnapshotToDatabase(
+                    bBinding,
+                    new CloudDirectSnapshotResponseDto { Ok = true, Revision = 10, Issues = new List<CloudDirectIssueDto>() },
+                    downloadMediaFn: null,
+                    isPullOnly: false,
+                    previousRevision: 0,
+                    runResult: new ChannelSyncRunResult(),
+                    enqueueLocalOnlyOnInitialSync: !isSwitch);
+
+                Equal(0, db.GetPendingCloudMutationCount(proj, bldB));
+            });
+
+            RunFiles("R10: CloneForModel clears CloudSyncState, outbox, quarantine, and media retry queue on cloned database", scope =>
+            {
+                var db = scope.Database;
+                const string proj = "proj-clone";
+                const string bld = "bld-clone";
+                db.CloudOutboxEnabled = true;
+                db.CloudOutboxProjectId = proj;
+                db.CloudOutboxBuildingId = bld;
+
+                var issue = new Issue("Source Issue", "desc", IssueStatus.Open, IssuePriority.Normal);
+                db.Add(issue);
+                db.SetCloudSyncState(proj, bld, 40, DateTime.UtcNow);
+                var qBatch = Guid.NewGuid().ToString("D");
+                db.ClaimPendingCloudMutations(proj, bld, qBatch);
+                db.QuarantineInFlightCloudMutations(qBatch, new[] { issue.Id }, "403", "IssueRbac");
+                issue.Update("Pending edit", "desc", IssueStatus.InProgress, IssuePriority.High, string.Empty);
+                db.Update(issue);
+                db.UpsertPendingMediaDownload(new PendingMediaDownload
+                {
+                    ProjectId = proj,
+                    BuildingId = bld,
+                    IssueId = issue.Id,
+                    MediaId = Guid.NewGuid(),
+                    Kind = "image",
+                    MediaUrl = "/api/issues/media?x=1",
+                    CreatedAtUtc = DateTime.UtcNow
+                });
+
+                var cloneModelKey = Path.Combine(scope.Root, "cloned-model.nwf");
+                var cloneDest = DatabaseStorageResolver.TryResolveSiblingPath(cloneModelKey);
+                db.CloneForModel(cloneDest, cloneModelKey);
+
+                using var clonedDb = new IssueDatabase(cloneModelKey, DatabaseStorageMode.SharedSiblingFolder);
+                clonedDb.GetCloudSyncState(out var cProj, out var cBld, out var cApplied, out var cPushed, out var cUtc);
+                Equal(string.Empty, cProj);
+                Equal(string.Empty, cBld);
+                Equal(0L, cApplied);
+                Equal(0L, cPushed);
+                True(!cUtc.HasValue, "Cloned LastSyncedAtUtc must be null");
+                Equal(0, clonedDb.GetPendingCloudMutationCount());
+                Equal(0, clonedDb.GetQuarantinedCloudMutationCount());
+                Equal(0, clonedDb.GetPendingMediaDownloadCount());
+
+                // Source DB keeps its own queues & state intact
+                db.GetCloudSyncState(out var sProj, out var sBld, out var sApplied, out _, out _);
+                Equal(proj, sProj);
+                Equal(bld, sBld);
+                Equal(40L, sApplied);
+                Equal(1, db.GetPendingCloudMutationCount());
+                Equal(1, db.GetQuarantinedCloudMutationCount());
+                Equal(1, db.GetPendingMediaDownloadCount());
+            });
+
+            RunFiles("R10: ResetCloudSyncRecoveryState on Read-Only database is a safe no-op", scope =>
+            {
+                var db = scope.Database;
+                db.CloudOutboxEnabled = true;
+                db.CloudOutboxProjectId = "proj-ro";
+                db.CloudOutboxBuildingId = "bld-ro";
+                var iss = new Issue("RO Issue", "desc", IssueStatus.Open, IssuePriority.Normal);
+                db.Add(iss);
+                db.SetCloudSyncState("proj-ro", "bld-ro", 15, DateTime.UtcNow);
+
+                using var reader = scope.OpenDatabase();
+                True(reader.IsReadOnly, "Second handle must open read-only");
+                var roReset = reader.ResetCloudSyncRecoveryState(clearBindingOrigin: true);
+                True(!roReset.HasAnyReset, "Read-only session must not clear CloudSyncState or queues");
+
+                db.GetCloudSyncState(out var proj, out var bld, out var rev, out _, out _);
+                Equal("proj-ro", proj);
+                Equal("bld-ro", bld);
+                Equal(15L, rev);
+                Equal(1, db.GetPendingCloudMutationCount());
+            });
         }
     }
 }
