@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `4.0.1.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `4.1.0.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v4.1.0.0** | **Cloud-Direct Sync Hardening (Schema v24), Durable Web Outbox, Backup Sync Recovery & CI**: Outbox แยกโครงการ/อาคาร (`Pending`/`InFlight`/`MutationVersion` + `AsyncLocal`), แยก Cursor `LastPushedRevision`/`LastAppliedRevision`, กันส่งข้ามอาคาร, แบ่ง Batch (`200 รายการ / 8 MB`) + `batchId` Idempotency + คิวกักกัน 403 (`QuarantinedCloudMutations`) & คิวโหลดรูปซ้ำ (`PendingMediaDownloads`), ล้าง Revision/คิวเมื่อ Restore & Clone, Web Safe IFC Delete + IndexedDB Outbox + `Closed` เฉพาะ Admin + กริด 3D 4 ด้าน และ GitHub CI + `Verify-All.ps1` | v24 | `BIMIssueManager-Setup-4.1.0.0.exe` |
 | **v4.0.1.0** | **Revit Dockable Pane Overhaul & Unified Desktop Design System**: ปรับ Header Revit 2 ชั้นไม่ทับซ้อน (`280–580px`), รวมวิธีสร้างประเด็นในปุ่ม `+ New \| ▾` Split-Button พร้อม Shared Templates, อัปเกรด `RevitNewIssueForm` (Status, Type/Subtype, Root Cause, Start/Due Date, Custom Fields, Markup, Attachments, Draft Recovery + แก้ `Cancel`) และจัดทำ `design-system/desktop/` กลาง | v22 | `BIMIssueManager-Setup-4.0.1.0.exe` |
 | **v4.0.0.1** | **Navisworks Cloud-Direct Status Bar Fix, Revit Manual Badge & Legacy Conflict Cleanup**: แก้แถบล่าง Navisworks แสดง `○ ออฟไลน์` ของ OneDrive ค้างเมื่อเชื่อม Cloud-Direct (แสดง `Cloud · rev #N` พร้อม Rich Tooltip EN/TH), เพิ่มป้าย `Cloud · Manual` ใน Revit และล้างไฟล์ `.bimsync` ขัดแย้งค้างจาก v3.x อัตโนมัติหลังเข้าโหมด Cloud-Direct | v22 | `BIMIssueManager-Setup-4.0.0.1.exe` |
 | **v4.0.0.0** | **Cloud-Direct API & SQLite Schema v22 Read/Offline Cache + Outbox**: ยกระดับ Cloud Sync (Navisworks & Revit) เป็น Cloud-Direct API (`/api/cloud-sync/snapshot`, `/api/cloud-sync/mutate`, `/api/cloud-sync/media-presign`) ยิงแก้ไขรายฟิลด์ตรงเข้า Supabase + Cloudflare R2 โดยไม่ใช้ `.bimsync` ใน Cloud Sync (ลดการชนกันเมื่อแก้คนละฟิลด์, อัปเกรด SQLite Schema v22 เพิ่ม `CloudSyncState` + `PendingCloudMutations` คิวออฟไลน์, ซิงก์ทันที 800ms/10s, รักษา Draft/`RevitUniqueId`/`.nwf` ViewpointReference, คง Manual `.bimsync` และ OneDrive) | v22 | `BIMIssueManager-Setup-4.0.0.0.exe` |
@@ -65,6 +66,22 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v4.1.0.0** (2026-12-13) — Cloud-Direct Sync Hardening (Schema v24), Durable Web Outbox, Safe Delete, Backup Sync Recovery & CI
+
+**English**
+
+- **Cloud-Direct Sync Reliability & SQLite Schema v23–v24 (`IssueDatabase.CloudSync.cs`, `CloudDirectSyncEngine.cs`, `CloudSyncCoordinator.cs`, `/api/cloud-sync/mutate`)**: Scoped `PendingCloudMutations` by `(ProjectId, BuildingId)` with `Pending`/`InFlight`, `InFlightBatchId`, `MutationVersion`, and `AsyncLocal` suppression; separated `LastPushedRevision` from `LastRevision` (`LastAppliedRevision`); blocked cross-building auto-upload on binding switch (`R01`); protected `CustomFields` updates for non-admins; chunked Desktop pushes (`200 issues / 8 MB` byte-split) with server `batchId` deduplication and bounded parallel R2 verification; added persistent `QuarantinedCloudMutations` recovery queue (with Requeue/Discard) and `PendingMediaDownloads` retry queue (`R05–R06`); switched media hashing to streaming SHA-256 with delta-only presign (`R09`/`N06`); and hydrated remote comments/media onto pending local issues (`N04`).
+- **Backup Restore & Clone Sync Recovery (`IssueBackupService.cs`, `IssueDatabase.CloudSync.cs`, `IssueManagerControl.BackupRestore.cs`)**: Automatically reset `CloudSyncState` revisions and cleared stale `PendingCloudMutations`, `QuarantinedCloudMutations`, and `PendingMediaDownloads` on staged Restore databases before swap (preserving `(ProjectId, BuildingId)` origin for `R01` cross-building safety), updated EN/TH restore messages, and cleared all Cloud sync state/queues on `CloneForModel`.
+- **Web Portal Safe IFC Delete, Durable IndexedDB Outbox & 3D/RBAC Upgrades (`cloud-model-delete.ts`, `web-pending-outbox.ts`, `PortalProvider.tsx`, `PortalTopbar.tsx`)**: Verified `DELETE /api/cloud-models` and `persistBuildingToCloud` results with model/grid/3D scene rollback on failure (`R07`); added durable IndexedDB pending edit outbox (`bim-web-pending-outbox`) with automatic reload hydration, reconnect retry, `beforeunload` unsaved warning, and bilingual topbar queue pill + manual retry (`R08`); restricted `Closed` issue visibility to Admins across API, media guard, reports, and UI; and added 4-sided 3D CAD grid datum with dimensions plus Before/After zoom and sidebar polish.
+- **Automated CI & Modularization (`ci.yml`, `Verify-All.ps1`, `cloud-direct.test.mjs`)**: Added GitHub Actions CI (`web-portal-ci`), cross-repo version/schema parity checks, local full-stack `scripts/Verify-All.ps1`, and partial class splits (`IssueDatabase.CloudSync.cs`, `IssueManagerControl.BackupRestore.cs`).
+
+**ภาษาไทย**
+
+- **เสริมความเสถียร Cloud-Direct Sync & SQLite Schema v23–v24 (`IssueDatabase.CloudSync.cs`, `CloudDirectSyncEngine.cs`, `CloudSyncCoordinator.cs`, `/api/cloud-sync/mutate`)**: ผูกคิว `PendingCloudMutations` กับ `(ProjectId, BuildingId)` พร้อมสถานะ `Pending`/`InFlight`, `MutationVersion` และ `AsyncLocal`; แยก Cursor `LastPushedRevision` กับ `LastRevision`; ป้องกันส่งประเด็นข้ามอาคารเมื่อสลับ Binding (`R01`); ปกป้อง `CustomFields` จากสิทธิ์ที่ไม่ใช่ Admin; แบ่ง Batch สูงสุด `200 รายการ / 8 MB` คู่กับ `batchId` Idempotency และตรวจ R2 แบบขนาน; เพิ่มคิวกักกัน HTTP 403 `QuarantinedCloudMutations` และคิวโหลดสื่อซ้ำ `PendingMediaDownloads`; ใช้ Streaming SHA-256 + Presign เฉพาะรูปใหม่; และดึงคอมเมนต์/สื่อจากทีมเข้าประเด็นที่มีแก้ไขค้างอยู่ (`N04`)
+- **ล้างสถานะ Sync ค้างเมื่อ Restore และ Clone โมเดล (`IssueBackupService.cs`, `IssueManagerControl.BackupRestore.cs`)**: รีเซ็ต Revision ใน `CloudSyncState` และล้างคิว `PendingCloudMutations` / `QuarantinedCloudMutations` / `PendingMediaDownloads` ในไฟล์ Restore ก่อนสลับฐานข้อมูล (โดยคง `(ProjectId, BuildingId)` ไว้กันข้ามอาคาร), แจ้งผล 2 ภาษาหลัง Restore, และล้างสถานะ/คิว Cloud Sync ทั้งหมดเมื่อ `CloneForModel`
+- **Web Portal ลบโมเดลอย่างปลอดภัย & Outbox ถาวรบน IndexedDB (`cloud-model-delete.ts`, `web-pending-outbox.ts`, `PortalProvider.tsx`, `PortalTopbar.tsx`)**: ตรวจผล `DELETE /api/cloud-models` และคงโมเดล/กริด/ฉาก 3D เดิมไว้เมื่อ Cloud ล้มเหลว (`R07`); บันทึกคิวแก้ไขประเด็นลง IndexedDB (`bim-web-pending-outbox`) พร้อมกู้คืนหลังรีโหลด, ส่งซ้ำเมื่อต่อเน็ต, เตือน `beforeunload` และแสดงปุ่มคิวรอส่ง + ส่งซ้ำบน Topbar (`R08`); จำกัดการมองเห็นประเด็น `Closed` เฉพาะ Admin ครบทั้ง API/สื่อ/รายงาน/UI; และเพิ่มกริด 3D CAD 4 ด้านพร้อมระยะ
+- **CI อัตโนมัติ & แยกโมดูล (`ci.yml`, `Verify-All.ps1`, `cloud-direct.test.mjs`)**: เพิ่ม GitHub Actions CI, เทสต์ตรวจ Parity ของเวอร์ชันและ Schema ข้ามโปรเจกต์, สคริปต์ `Verify-All.ps1` และแยก `IssueDatabase.CloudSync.cs` กับ `IssueManagerControl.BackupRestore.cs`
 
 ### **v4.0.1.0** (2026-12-10) — Revit Dockable Pane Overhaul & Unified Desktop Design System
 
