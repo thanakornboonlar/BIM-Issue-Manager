@@ -1805,9 +1805,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 var toLabel = !string.IsNullOrWhiteSpace(target.ProjectCode) && !string.IsNullOrWhiteSpace(target.BuildingCode)
                     ? target.ProjectCode + "/" + target.BuildingCode
                     : target.BuildingId;
+                var pendingOldCount = _database.GetPendingCloudMutationCount(existing.ProjectId, existing.BuildingId);
+                var switchMsg = pendingOldCount > 0
+                    ? Loc.Format("CloudPicker.SwitchConfirmWithPendingMessage", existing.ShortTargetTag, toLabel, pendingOldCount)
+                    : Loc.Format("CloudPicker.SwitchConfirmCleanMessage", existing.ShortTargetTag, toLabel);
                 var confirmSwitch = MessageBox.Show(
                     this,
-                    Loc.Format("CloudPicker.SwitchConfirmMessage", existing.ShortTargetTag, toLabel),
+                    switchMsg,
                     Text,
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning);
@@ -1911,7 +1915,11 @@ namespace BIMIssueManager.AddIn.Presentation
                         },
                         enableBackgroundTimers: false))
                     {
-                        var res = coordinator.SyncNow(forceFullPush: !sameTarget || !binding.LastPushWatermarkUtc.HasValue, cancellationToken: ct);
+                        var isFirstEverBind = existing == null || !existing.IsConfigured;
+                        var res = coordinator.SyncNow(
+                            forceFullPush: isFirstEverBind && !binding.LastPushWatermarkUtc.HasValue,
+                            allowLocalUploadOnBindingSwitch: false,
+                            cancellationToken: ct);
                         binding.LastPushWatermarkUtc = coordinator.Binding.LastPushWatermarkUtc;
                         binding.LastPullWatermarkUtc = coordinator.Binding.LastPullWatermarkUtc;
                         return res;

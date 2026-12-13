@@ -1478,6 +1478,8 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["CloudPicker.SwitchWarningTitle"] = "Switching Cloud target from {0} → {1}",
                 ["CloudPicker.SwitchWarningDesc"] = "This model was previously bound to {0}. Confirming will reset the local Sync Watermark to prevent cross-building Issue mixing.",
                 ["CloudPicker.SwitchConfirmMessage"] = "Switch Cloud Sync binding from {0} to {1}?\n\nLocal Sync Watermarks for this database will be reset so issues from the new building sync cleanly.",
+                ["CloudPicker.SwitchConfirmCleanMessage"] = "Switch Cloud Sync binding from {0} to {1}?\n\nLocal Sync Watermarks will be reset and existing local issues from {0} will NOT be uploaded to {1}. Issues from {1} will sync from Cloud.",
+                ["CloudPicker.SwitchConfirmWithPendingMessage"] = "Switch Cloud Sync binding from {0} to {1}?\n\nWarning: {2} unsynced local pending edit(s) queued for {0} will NOT be uploaded to {1}.\n\nLocal Sync Watermarks will be reset and existing local issues will not be pushed across buildings.",
                 ["CloudPicker.ManualValid"] = "✓ Valid format — {0} | Project: {1} | Building: {2}",
                 ["CloudPicker.ManualInvalid"] = "Paste a complete bimcloud://v1?... code (must include url/endpoint, project, building, and token).",
                 ["CloudPicker.LoadingCatalog"] = "Loading accessible projects from Cloud...",

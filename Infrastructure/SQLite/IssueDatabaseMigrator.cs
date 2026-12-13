@@ -45,6 +45,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         case 19: MigrateVersion19To20(connection, transaction); break;
                         case 20: MigrateVersion20To21(connection, transaction); break;
                         case 21: MigrateVersion21To22(connection, transaction); break;
+                        case 22: MigrateVersion22To23(connection, transaction); break;
                         default:
                             throw new InvalidDataException("No migration exists for schema version " + version + ".");
                     }
@@ -253,6 +254,34 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                       CREATE INDEX IF NOT EXISTS IX_PendingCloudMutations_IssueId
                       ON PendingCloudMutations (IssueId);
                       UPDATE SchemaInfo SET Version = 22 WHERE Id = 1;";
+                cmd.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>
+        /// Schema v23: Separates LastPushedRevision from LastRevision (applied), scopes
+        /// PendingCloudMutations by ProjectId/BuildingId, and tracks Pending vs InFlight
+        /// batch state + MutationVersion to eliminate concurrent outbox edit loss.
+        /// </summary>
+        private static void MigrateVersion22To23(SQLiteConnection connection, SQLiteTransaction transaction)
+        {
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText =
+                    @"ALTER TABLE CloudSyncState ADD COLUMN LastPushedRevision INTEGER NOT NULL DEFAULT 0;
+                      ALTER TABLE PendingCloudMutations ADD COLUMN ProjectId TEXT NOT NULL DEFAULT '';
+                      ALTER TABLE PendingCloudMutations ADD COLUMN BuildingId TEXT NOT NULL DEFAULT '';
+                      ALTER TABLE PendingCloudMutations ADD COLUMN State TEXT NOT NULL DEFAULT 'Pending' CHECK (State IN ('Pending', 'InFlight'));
+                      ALTER TABLE PendingCloudMutations ADD COLUMN InFlightBatchId TEXT NULL;
+                      ALTER TABLE PendingCloudMutations ADD COLUMN MutationVersion INTEGER NOT NULL DEFAULT 1;
+                      CREATE INDEX IF NOT EXISTS IX_PendingCloudMutations_BindingState
+                      ON PendingCloudMutations (ProjectId, BuildingId, State, Seq);
+                      UPDATE PendingCloudMutations
+                      SET ProjectId = COALESCE((SELECT ProjectId FROM CloudSyncState WHERE Id = 1), ''),
+                          BuildingId = COALESCE((SELECT BuildingId FROM CloudSyncState WHERE Id = 1), '')
+                      WHERE ProjectId = '' AND BuildingId = '';
+                      UPDATE SchemaInfo SET Version = 23 WHERE Id = 1;";
                 cmd.ExecuteNonQuery();
             }
         }

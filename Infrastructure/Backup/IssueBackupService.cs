@@ -518,11 +518,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     },
                     {
                         "CloudSyncState",
-                        new[] { "Id", "ProjectId", "BuildingId", "LastRevision", "LastSyncedAtUtc" }
+                        new[] { "Id", "ProjectId", "BuildingId", "LastRevision", "LastPushedRevision", "LastSyncedAtUtc" }
                     },
                     {
                         "PendingCloudMutations",
-                        new[] { "Seq", "MutationId", "IssueId", "Kind", "ChangedFieldsJson", "PayloadJson", "CreatedAtUtc", "AttemptCount", "LastError" }
+                        new[]
+                        {
+                            "Seq", "MutationId", "ProjectId", "BuildingId", "IssueId", "Kind",
+                            "State", "InFlightBatchId", "MutationVersion", "ChangedFieldsJson",
+                            "PayloadJson", "CreatedAtUtc", "AttemptCount", "LastError"
+                        }
                     }
                 };
                 foreach (var table in requiredColumns)

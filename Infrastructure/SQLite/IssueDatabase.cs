@@ -13,8 +13,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase : IDisposable
     {
-        internal const int CurrentSchemaVersion = 22;
+        internal const int CurrentSchemaVersion = 23;
         internal bool CloudOutboxEnabled { get; set; }
+        internal string CloudOutboxProjectId { get; set; } = string.Empty;
+        internal string CloudOutboxBuildingId { get; set; } = string.Empty;
         private readonly string _connectionString;
         private readonly string _readOnlyConnectionString;
         private readonly object _gate = new object();
@@ -23,7 +25,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
         private bool _disposed;
         private bool _initialized;
         private int _writeDepth;
-        private int _suppressMutationDepth;
+        private readonly System.Threading.AsyncLocal<int> _suppressMutationDepth = new System.Threading.AsyncLocal<int>();
         private bool _localWriteOccurredInScope;
         private FileStream _localOperationLock;
         internal event EventHandler LocalDataMutated;
@@ -330,7 +332,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
         internal IDisposable SuppressLocalMutationNotifications()
         {
-            System.Threading.Interlocked.Increment(ref _suppressMutationDepth);
+            _suppressMutationDepth.Value = _suppressMutationDepth.Value + 1;
             return new MutationSuppressionScope(this);
         }
 
@@ -343,7 +345,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 var db = System.Threading.Interlocked.Exchange(ref _db, null);
                 if (db != null)
                 {
-                    System.Threading.Interlocked.Decrement(ref db._suppressMutationDepth);
+                    db._suppressMutationDepth.Value = Math.Max(0, db._suppressMutationDepth.Value - 1);
                 }
             }
         }
@@ -5019,7 +5021,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             {
                 var connection = new SQLiteConnection(_connectionString);
                 connection.Open();
-                if (System.Threading.Volatile.Read(ref _suppressMutationDepth) == 0)
+                if (_suppressMutationDepth.Value == 0)
                 {
                     _localWriteOccurredInScope = true;
                 }
@@ -5554,26 +5556,38 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             return result;
         }
 
-        // ---------------- Cloud-Direct Sync State & Outbox (Schema v22) ----------------
+        // ---------------- Cloud-Direct Sync State & Outbox (Schema v22/v23) ----------------
 
         internal void GetCloudSyncState(out string projectId, out string buildingId, out long lastRevision, out DateTime? lastSyncedAtUtc)
         {
+            GetCloudSyncState(out projectId, out buildingId, out lastRevision, out _, out lastSyncedAtUtc);
+        }
+
+        internal void GetCloudSyncState(
+            out string projectId,
+            out string buildingId,
+            out long lastAppliedRevision,
+            out long lastPushedRevision,
+            out DateTime? lastSyncedAtUtc)
+        {
             projectId = string.Empty;
             buildingId = string.Empty;
-            lastRevision = 0;
+            lastAppliedRevision = 0;
+            lastPushedRevision = 0;
             lastSyncedAtUtc = null;
 
             using var connection = OpenConnection();
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = "SELECT ProjectId, BuildingId, LastRevision, LastSyncedAtUtc FROM CloudSyncState WHERE Id = 1 LIMIT 1;";
+            cmd.CommandText = "SELECT ProjectId, BuildingId, LastRevision, LastPushedRevision, LastSyncedAtUtc FROM CloudSyncState WHERE Id = 1 LIMIT 1;";
             using var reader = cmd.ExecuteReader();
             if (!reader.Read()) return;
             projectId = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
             buildingId = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
-            lastRevision = reader.IsDBNull(2) ? 0L : Convert.ToInt64(reader.GetValue(2), CultureInfo.InvariantCulture);
-            if (!reader.IsDBNull(3))
+            lastAppliedRevision = reader.IsDBNull(2) ? 0L : Convert.ToInt64(reader.GetValue(2), CultureInfo.InvariantCulture);
+            lastPushedRevision = reader.IsDBNull(3) ? 0L : Convert.ToInt64(reader.GetValue(3), CultureInfo.InvariantCulture);
+            if (!reader.IsDBNull(4))
             {
-                var stamp = reader.GetString(3);
+                var stamp = reader.GetString(4);
                 if (!string.IsNullOrWhiteSpace(stamp))
                 {
                     lastSyncedAtUtc = ParseUtc(stamp);
@@ -5591,12 +5605,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             {
                 cmd.Transaction = transaction;
                 cmd.CommandText =
-                    @"INSERT INTO CloudSyncState (Id, ProjectId, BuildingId, LastRevision, LastSyncedAtUtc)
-                      VALUES (1, @ProjectId, @BuildingId, @LastRevision, @LastSyncedAtUtc)
+                    @"INSERT INTO CloudSyncState (Id, ProjectId, BuildingId, LastRevision, LastPushedRevision, LastSyncedAtUtc)
+                      VALUES (1, @ProjectId, @BuildingId, @LastRevision, @LastRevision, @LastSyncedAtUtc)
                       ON CONFLICT(Id) DO UPDATE SET
                           ProjectId = excluded.ProjectId,
                           BuildingId = excluded.BuildingId,
                           LastRevision = excluded.LastRevision,
+                          LastPushedRevision = CASE
+                              WHEN UPPER(CloudSyncState.ProjectId) = UPPER(excluded.ProjectId)
+                               AND UPPER(CloudSyncState.BuildingId) = UPPER(excluded.BuildingId)
+                              THEN MAX(CloudSyncState.LastPushedRevision, excluded.LastRevision)
+                              ELSE excluded.LastRevision
+                          END,
                           LastSyncedAtUtc = excluded.LastSyncedAtUtc;";
                 cmd.Parameters.AddWithValue("@ProjectId", (projectId ?? string.Empty).Trim());
                 cmd.Parameters.AddWithValue("@BuildingId", (buildingId ?? string.Empty).Trim());
@@ -5607,42 +5627,316 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        internal int GetPendingCloudMutationCount()
+        internal void SetCloudLastPushedRevision(string projectId, string buildingId, long pushedRevision, DateTime? pushedAtUtc)
         {
+            if (IsReadOnly) return;
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                // R03: Never advance LastRevision (LastAppliedRevision) on Push ACK.
+                cmd.CommandText =
+                    @"INSERT INTO CloudSyncState (Id, ProjectId, BuildingId, LastRevision, LastPushedRevision, LastSyncedAtUtc)
+                      VALUES (1, @ProjectId, @BuildingId, 0, @LastPushedRevision, @LastSyncedAtUtc)
+                      ON CONFLICT(Id) DO UPDATE SET
+                          ProjectId = excluded.ProjectId,
+                          BuildingId = excluded.BuildingId,
+                          LastRevision = CASE
+                              WHEN UPPER(CloudSyncState.ProjectId) = UPPER(excluded.ProjectId)
+                               AND UPPER(CloudSyncState.BuildingId) = UPPER(excluded.BuildingId)
+                              THEN CloudSyncState.LastRevision
+                              ELSE 0
+                          END,
+                          LastPushedRevision = CASE
+                              WHEN UPPER(CloudSyncState.ProjectId) = UPPER(excluded.ProjectId)
+                               AND UPPER(CloudSyncState.BuildingId) = UPPER(excluded.BuildingId)
+                              THEN MAX(CloudSyncState.LastPushedRevision, excluded.LastPushedRevision)
+                              ELSE excluded.LastPushedRevision
+                          END,
+                          LastSyncedAtUtc = COALESCE(excluded.LastSyncedAtUtc, CloudSyncState.LastSyncedAtUtc);";
+                cmd.Parameters.AddWithValue("@ProjectId", (projectId ?? string.Empty).Trim());
+                cmd.Parameters.AddWithValue("@BuildingId", (buildingId ?? string.Empty).Trim());
+                cmd.Parameters.AddWithValue("@LastPushedRevision", Math.Max(0L, pushedRevision));
+                cmd.Parameters.AddWithValue("@LastSyncedAtUtc", pushedAtUtc.HasValue ? (object)FormatUtc(pushedAtUtc.Value) : DBNull.Value);
+                cmd.ExecuteNonQuery();
+                transaction.Commit();
+            }
+        }
+
+        internal int GetPendingCloudMutationCount(string projectId = null, string buildingId = null)
+        {
+            var proj = (projectId ?? string.Empty).Trim();
+            var bld = (buildingId ?? string.Empty).Trim();
+            var scoped = !string.IsNullOrEmpty(proj) && !string.IsNullOrEmpty(bld);
+
             using var connection = OpenConnection();
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = "SELECT COUNT(*) FROM PendingCloudMutations;";
+            if (scoped)
+            {
+                cmd.CommandText = "SELECT COUNT(*) FROM PendingCloudMutations WHERE UPPER(ProjectId) = UPPER(@ProjectId) AND UPPER(BuildingId) = UPPER(@BuildingId);";
+                cmd.Parameters.AddWithValue("@ProjectId", proj);
+                cmd.Parameters.AddWithValue("@BuildingId", bld);
+            }
+            else
+            {
+                cmd.CommandText = "SELECT COUNT(*) FROM PendingCloudMutations;";
+            }
             return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
 
-        internal IList<PendingCloudMutation> GetPendingCloudMutations()
+        internal IList<PendingCloudMutation> GetPendingCloudMutations(string projectId = null, string buildingId = null)
         {
+            var proj = (projectId ?? string.Empty).Trim();
+            var bld = (buildingId ?? string.Empty).Trim();
+            var scoped = !string.IsNullOrEmpty(proj) && !string.IsNullOrEmpty(bld);
+
             var result = new List<PendingCloudMutation>();
             using var connection = OpenConnection();
             using var cmd = connection.CreateCommand();
-            cmd.CommandText =
-                @"SELECT Seq, MutationId, IssueId, Kind, ChangedFieldsJson, PayloadJson, CreatedAtUtc, AttemptCount, LastError
-                  FROM PendingCloudMutations
-                  ORDER BY Seq ASC;";
+            cmd.CommandText = scoped
+                ? @"SELECT Seq, MutationId, ProjectId, BuildingId, IssueId, Kind, State, InFlightBatchId, MutationVersion,
+                           ChangedFieldsJson, PayloadJson, CreatedAtUtc, AttemptCount, LastError
+                    FROM PendingCloudMutations
+                    WHERE UPPER(ProjectId) = UPPER(@ProjectId) AND UPPER(BuildingId) = UPPER(@BuildingId)
+                    ORDER BY Seq ASC;"
+                : @"SELECT Seq, MutationId, ProjectId, BuildingId, IssueId, Kind, State, InFlightBatchId, MutationVersion,
+                           ChangedFieldsJson, PayloadJson, CreatedAtUtc, AttemptCount, LastError
+                    FROM PendingCloudMutations
+                    ORDER BY Seq ASC;";
+            if (scoped)
+            {
+                cmd.Parameters.AddWithValue("@ProjectId", proj);
+                cmd.Parameters.AddWithValue("@BuildingId", bld);
+            }
+
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
-                if (!Guid.TryParse(reader.GetString(1), out var mutationId)) continue;
-                if (!Guid.TryParse(reader.GetString(2), out var issueId)) continue;
-                result.Add(new PendingCloudMutation
-                {
-                    Seq = Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture),
-                    MutationId = mutationId,
-                    IssueId = issueId,
-                    Kind = reader.GetString(3),
-                    ChangedFields = DeserializeStringList(reader.IsDBNull(4) ? null : reader.GetString(4)),
-                    PayloadJson = reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
-                    CreatedAtUtc = ParseUtc(reader.GetString(6)),
-                    AttemptCount = reader.IsDBNull(7) ? 0 : Convert.ToInt32(reader.GetValue(7), CultureInfo.InvariantCulture),
-                    LastError = reader.IsDBNull(8) ? string.Empty : reader.GetString(8)
-                });
+                var parsed = ReadPendingCloudMutation(reader);
+                if (parsed != null) result.Add(parsed);
             }
             return result;
+        }
+
+        private static PendingCloudMutation ReadPendingCloudMutation(SQLiteDataReader reader)
+        {
+            if (!Guid.TryParse(reader.GetString(1), out var mutationId)) return null;
+            if (!Guid.TryParse(reader.GetString(4), out var issueId)) return null;
+            return new PendingCloudMutation
+            {
+                Seq = Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture),
+                MutationId = mutationId,
+                ProjectId = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                BuildingId = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                IssueId = issueId,
+                Kind = reader.GetString(5),
+                State = reader.IsDBNull(6) ? "Pending" : reader.GetString(6),
+                InFlightBatchId = reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
+                MutationVersion = reader.IsDBNull(8) ? 1L : Convert.ToInt64(reader.GetValue(8), CultureInfo.InvariantCulture),
+                ChangedFields = DeserializeStringList(reader.IsDBNull(9) ? null : reader.GetString(9)),
+                PayloadJson = reader.IsDBNull(10) ? string.Empty : reader.GetString(10),
+                CreatedAtUtc = ParseUtc(reader.GetString(11)),
+                AttemptCount = reader.IsDBNull(12) ? 0 : Convert.ToInt32(reader.GetValue(12), CultureInfo.InvariantCulture),
+                LastError = reader.IsDBNull(13) ? string.Empty : reader.GetString(13)
+            };
+        }
+
+        internal IList<PendingCloudMutation> ClaimPendingCloudMutations(string projectId, string buildingId, string batchId)
+        {
+            if (IsReadOnly) return new List<PendingCloudMutation>();
+            var proj = (projectId ?? string.Empty).Trim();
+            var bld = (buildingId ?? string.Empty).Trim();
+            var cleanBatch = (batchId ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(proj) || string.IsNullOrEmpty(bld) || string.IsNullOrEmpty(cleanBatch))
+            {
+                return new List<PendingCloudMutation>();
+            }
+
+            var claimed = new List<PendingCloudMutation>();
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                // 1. Recover any stale InFlight rows left by an aborted/crashed sync run for this building.
+                using (var recover = connection.CreateCommand())
+                {
+                    recover.Transaction = transaction;
+                    recover.CommandText =
+                        @"UPDATE PendingCloudMutations
+                          SET State = 'Pending', InFlightBatchId = NULL
+                          WHERE UPPER(ProjectId) = UPPER(@ProjectId)
+                            AND UPPER(BuildingId) = UPPER(@BuildingId)
+                            AND State = 'InFlight';";
+                    recover.Parameters.AddWithValue("@ProjectId", proj);
+                    recover.Parameters.AddWithValue("@BuildingId", bld);
+                    recover.ExecuteNonQuery();
+                }
+
+                // 2. Adopt legacy unscoped rows ONLY when the database has not previously bound to a different building.
+                string stateProj = string.Empty, stateBld = string.Empty;
+                using (var stateCmd = connection.CreateCommand())
+                {
+                    stateCmd.Transaction = transaction;
+                    stateCmd.CommandText = "SELECT ProjectId, BuildingId FROM CloudSyncState WHERE Id = 1 LIMIT 1;";
+                    using var sr = stateCmd.ExecuteReader();
+                    if (sr.Read())
+                    {
+                        stateProj = sr.IsDBNull(0) ? string.Empty : sr.GetString(0);
+                        stateBld = sr.IsDBNull(1) ? string.Empty : sr.GetString(1);
+                    }
+                }
+
+                var canAdoptUnscoped =
+                    (string.IsNullOrWhiteSpace(stateProj) && string.IsNullOrWhiteSpace(stateBld))
+                    || (string.Equals(stateProj, proj, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(stateBld, bld, StringComparison.OrdinalIgnoreCase));
+                if (canAdoptUnscoped)
+                {
+                    using var adopt = connection.CreateCommand();
+                    adopt.Transaction = transaction;
+                    adopt.CommandText =
+                        @"UPDATE PendingCloudMutations
+                          SET ProjectId = @ProjectId, BuildingId = @BuildingId, State = 'Pending', InFlightBatchId = NULL
+                          WHERE ProjectId = '' AND BuildingId = '';";
+                    adopt.Parameters.AddWithValue("@ProjectId", proj);
+                    adopt.Parameters.AddWithValue("@BuildingId", bld);
+                    adopt.ExecuteNonQuery();
+                }
+
+                // 3. Read Pending rows for this exact binding and atomically mark them InFlight.
+                using (var select = connection.CreateCommand())
+                {
+                    select.Transaction = transaction;
+                    select.CommandText =
+                        @"SELECT Seq, MutationId, ProjectId, BuildingId, IssueId, Kind, State, InFlightBatchId, MutationVersion,
+                                 ChangedFieldsJson, PayloadJson, CreatedAtUtc, AttemptCount, LastError
+                          FROM PendingCloudMutations
+                          WHERE UPPER(ProjectId) = UPPER(@ProjectId)
+                            AND UPPER(BuildingId) = UPPER(@BuildingId)
+                            AND State = 'Pending'
+                          ORDER BY Seq ASC;";
+                    select.Parameters.AddWithValue("@ProjectId", proj);
+                    select.Parameters.AddWithValue("@BuildingId", bld);
+                    using var reader = select.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        var parsed = ReadPendingCloudMutation(reader);
+                        if (parsed != null) claimed.Add(parsed);
+                    }
+                }
+
+                if (claimed.Count > 0)
+                {
+                    using var mark = connection.CreateCommand();
+                    mark.Transaction = transaction;
+                    mark.CommandText =
+                        @"UPDATE PendingCloudMutations
+                          SET State = 'InFlight', InFlightBatchId = @BatchId
+                          WHERE Seq = @Seq AND State = 'Pending';";
+                    mark.Parameters.AddWithValue("@BatchId", cleanBatch);
+                    var pSeq = mark.Parameters.AddWithValue("@Seq", 0L);
+                    foreach (var row in claimed)
+                    {
+                        pSeq.Value = row.Seq;
+                        mark.ExecuteNonQuery();
+                        row.State = "InFlight";
+                        row.InFlightBatchId = cleanBatch;
+                    }
+                }
+
+                transaction.Commit();
+            }
+
+            return claimed;
+        }
+
+        internal void CompleteInFlightCloudMutations(string batchId, IEnumerable<PendingCloudMutation> claimedRows)
+        {
+            if (IsReadOnly || string.IsNullOrWhiteSpace(batchId) || claimedRows == null) return;
+            var targets = claimedRows.Where(r => r != null && r.Seq > 0).ToList();
+            if (targets.Count == 0) return;
+
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                // R02: Delete ONLY the exact MutationVersion acknowledged for this batch.
+                cmd.CommandText =
+                    @"DELETE FROM PendingCloudMutations
+                      WHERE Seq = @Seq
+                        AND State = 'InFlight'
+                        AND InFlightBatchId = @BatchId
+                        AND MutationVersion = @MutationVersion;";
+                cmd.Parameters.AddWithValue("@BatchId", batchId.Trim());
+                var pSeq = cmd.Parameters.AddWithValue("@Seq", 0L);
+                var pVer = cmd.Parameters.AddWithValue("@MutationVersion", 1L);
+                foreach (var row in targets)
+                {
+                    pSeq.Value = row.Seq;
+                    pVer.Value = row.MutationVersion;
+                    cmd.ExecuteNonQuery();
+                }
+                transaction.Commit();
+            }
+        }
+
+        internal void ReleaseInFlightCloudMutations(string batchId, string error, bool incrementAttempts)
+        {
+            if (IsReadOnly || string.IsNullOrWhiteSpace(batchId)) return;
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                if (incrementAttempts)
+                {
+                    cmd.CommandText =
+                        @"UPDATE PendingCloudMutations
+                          SET State = 'Pending',
+                              InFlightBatchId = NULL,
+                              AttemptCount = AttemptCount + 1,
+                              LastError = @Err
+                          WHERE InFlightBatchId = @BatchId AND State = 'InFlight';";
+                    cmd.Parameters.AddWithValue("@Err", (error ?? string.Empty).Trim());
+                }
+                else
+                {
+                    cmd.CommandText =
+                        @"UPDATE PendingCloudMutations
+                          SET State = 'Pending',
+                              InFlightBatchId = NULL
+                          WHERE InFlightBatchId = @BatchId AND State = 'InFlight';";
+                }
+                cmd.Parameters.AddWithValue("@BatchId", batchId.Trim());
+                cmd.ExecuteNonQuery();
+                transaction.Commit();
+            }
+        }
+
+        internal void DeleteInFlightCloudMutationsForIssue(string batchId, Guid issueId)
+        {
+            if (IsReadOnly || string.IsNullOrWhiteSpace(batchId) || issueId == Guid.Empty) return;
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText =
+                    @"DELETE FROM PendingCloudMutations
+                      WHERE InFlightBatchId = @BatchId
+                        AND State = 'InFlight'
+                        AND IssueId = @IssueId;";
+                cmd.Parameters.AddWithValue("@BatchId", batchId.Trim());
+                cmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                cmd.ExecuteNonQuery();
+                transaction.Commit();
+            }
         }
 
         internal void RemovePendingCloudMutations(IEnumerable<long> seqs)
@@ -5668,17 +5962,28 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        internal void DeletePendingCloudMutationsForIssue(Guid issueId)
+        internal void DeletePendingCloudMutationsForIssue(Guid issueId, string projectId = null, string buildingId = null)
         {
             if (IsReadOnly || issueId == Guid.Empty) return;
+            var proj = (projectId ?? string.Empty).Trim();
+            var bld = (buildingId ?? string.Empty).Trim();
+            var scoped = !string.IsNullOrEmpty(proj) && !string.IsNullOrEmpty(bld);
+
             using (SuppressLocalMutationNotifications())
             using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             using (var cmd = connection.CreateCommand())
             {
                 cmd.Transaction = transaction;
-                cmd.CommandText = "DELETE FROM PendingCloudMutations WHERE IssueId = @IssueId;";
+                cmd.CommandText = scoped
+                    ? "DELETE FROM PendingCloudMutations WHERE IssueId = @IssueId AND UPPER(ProjectId) = UPPER(@ProjectId) AND UPPER(BuildingId) = UPPER(@BuildingId) AND State = 'Pending';"
+                    : "DELETE FROM PendingCloudMutations WHERE IssueId = @IssueId AND State = 'Pending';";
                 cmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                if (scoped)
+                {
+                    cmd.Parameters.AddWithValue("@ProjectId", proj);
+                    cmd.Parameters.AddWithValue("@BuildingId", bld);
+                }
                 cmd.ExecuteNonQuery();
                 transaction.Commit();
             }
@@ -5708,12 +6013,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        internal void EnqueueCloudUpsert(Guid issueId)
+        internal void EnqueueCloudUpsert(Guid issueId, string projectId = null, string buildingId = null)
         {
             if (IsReadOnly || issueId == Guid.Empty || !CloudOutboxEnabled) return;
             using var connection = OpenWriteConnection();
             using var transaction = connection.BeginTransaction();
-            EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Upsert", forceWhenSuppressed: false);
+            EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Upsert", forceWhenSuppressed: false, projectIdOverride: projectId, buildingIdOverride: buildingId);
             transaction.Commit();
         }
 
@@ -5783,11 +6088,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             string kind,
             IEnumerable<string> changedFields = null,
             string payloadJson = null,
-            bool forceWhenSuppressed = false)
+            bool forceWhenSuppressed = false,
+            string projectIdOverride = null,
+            string buildingIdOverride = null)
         {
             if (!CloudOutboxEnabled || issueId == Guid.Empty) return;
-            if (!forceWhenSuppressed && System.Threading.Volatile.Read(ref _suppressMutationDepth) > 0) return;
+            if (!forceWhenSuppressed && _suppressMutationDepth.Value > 0) return;
 
+            var proj = (projectIdOverride ?? CloudOutboxProjectId ?? string.Empty).Trim();
+            var bld = (buildingIdOverride ?? CloudOutboxBuildingId ?? string.Empty).Trim();
             var issueKey = issueId.ToString("D");
             var nowText = FormatUtc(DateTime.UtcNow);
             var cleanPayload = payloadJson ?? string.Empty;
@@ -5797,12 +6106,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 using (var del = connection.CreateCommand())
                 {
                     del.Transaction = transaction;
-                    del.CommandText = "DELETE FROM PendingCloudMutations WHERE IssueId = @IssueId;";
+                    del.CommandText =
+                        @"DELETE FROM PendingCloudMutations
+                          WHERE IssueId = @IssueId
+                            AND UPPER(ProjectId) = UPPER(@ProjectId)
+                            AND UPPER(BuildingId) = UPPER(@BuildingId)
+                            AND State = 'Pending';";
                     del.Parameters.AddWithValue("@IssueId", issueKey);
+                    del.Parameters.AddWithValue("@ProjectId", proj);
+                    del.Parameters.AddWithValue("@BuildingId", bld);
                     del.ExecuteNonQuery();
                 }
 
-                InsertOutboxRow(connection, transaction, issueKey, "Delete", null, cleanPayload, nowText);
+                InsertOutboxRow(connection, transaction, proj, bld, issueKey, "Delete", null, cleanPayload, nowText);
                 return;
             }
 
@@ -5811,20 +6127,37 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 using (var check = connection.CreateCommand())
                 {
                     check.Transaction = transaction;
-                    check.CommandText = "SELECT 1 FROM PendingCloudMutations WHERE IssueId = @IssueId AND Kind = 'Upsert' LIMIT 1;";
+                    check.CommandText =
+                        @"SELECT 1 FROM PendingCloudMutations
+                          WHERE IssueId = @IssueId
+                            AND UPPER(ProjectId) = UPPER(@ProjectId)
+                            AND UPPER(BuildingId) = UPPER(@BuildingId)
+                            AND Kind = 'Upsert'
+                            AND State = 'Pending'
+                          LIMIT 1;";
                     check.Parameters.AddWithValue("@IssueId", issueKey);
+                    check.Parameters.AddWithValue("@ProjectId", proj);
+                    check.Parameters.AddWithValue("@BuildingId", bld);
                     if (check.ExecuteScalar() != null) return;
                 }
 
                 using (var delPatch = connection.CreateCommand())
                 {
                     delPatch.Transaction = transaction;
-                    delPatch.CommandText = "DELETE FROM PendingCloudMutations WHERE IssueId = @IssueId AND Kind = 'Patch';";
+                    delPatch.CommandText =
+                        @"DELETE FROM PendingCloudMutations
+                          WHERE IssueId = @IssueId
+                            AND UPPER(ProjectId) = UPPER(@ProjectId)
+                            AND UPPER(BuildingId) = UPPER(@BuildingId)
+                            AND Kind = 'Patch'
+                            AND State = 'Pending';";
                     delPatch.Parameters.AddWithValue("@IssueId", issueKey);
+                    delPatch.Parameters.AddWithValue("@ProjectId", proj);
+                    delPatch.Parameters.AddWithValue("@BuildingId", bld);
                     delPatch.ExecuteNonQuery();
                 }
 
-                InsertOutboxRow(connection, transaction, issueKey, "Upsert", null, cleanPayload, nowText);
+                InsertOutboxRow(connection, transaction, proj, bld, issueKey, "Upsert", null, cleanPayload, nowText);
                 return;
             }
 
@@ -5840,8 +6173,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 using (var upsertCheck = connection.CreateCommand())
                 {
                     upsertCheck.Transaction = transaction;
-                    upsertCheck.CommandText = "SELECT 1 FROM PendingCloudMutations WHERE IssueId = @IssueId AND Kind IN ('Upsert', 'Delete') LIMIT 1;";
+                    upsertCheck.CommandText =
+                        @"SELECT 1 FROM PendingCloudMutations
+                          WHERE IssueId = @IssueId
+                            AND UPPER(ProjectId) = UPPER(@ProjectId)
+                            AND UPPER(BuildingId) = UPPER(@BuildingId)
+                            AND Kind IN ('Upsert', 'Delete')
+                            AND State = 'Pending'
+                          LIMIT 1;";
                     upsertCheck.Parameters.AddWithValue("@IssueId", issueKey);
+                    upsertCheck.Parameters.AddWithValue("@ProjectId", proj);
+                    upsertCheck.Parameters.AddWithValue("@BuildingId", bld);
                     if (upsertCheck.ExecuteScalar() != null) return;
                 }
 
@@ -5850,8 +6192,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 using (var patchCheck = connection.CreateCommand())
                 {
                     patchCheck.Transaction = transaction;
-                    patchCheck.CommandText = "SELECT Seq, ChangedFieldsJson FROM PendingCloudMutations WHERE IssueId = @IssueId AND Kind = 'Patch' ORDER BY Seq ASC LIMIT 1;";
+                    patchCheck.CommandText =
+                        @"SELECT Seq, ChangedFieldsJson FROM PendingCloudMutations
+                          WHERE IssueId = @IssueId
+                            AND UPPER(ProjectId) = UPPER(@ProjectId)
+                            AND UPPER(BuildingId) = UPPER(@BuildingId)
+                            AND Kind = 'Patch'
+                            AND State = 'Pending'
+                          ORDER BY Seq ASC
+                          LIMIT 1;";
                     patchCheck.Parameters.AddWithValue("@IssueId", issueKey);
+                    patchCheck.Parameters.AddWithValue("@ProjectId", proj);
+                    patchCheck.Parameters.AddWithValue("@BuildingId", bld);
                     using var r = patchCheck.ExecuteReader();
                     if (r.Read())
                     {
@@ -5872,7 +6224,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
                     using var updateCmd = connection.CreateCommand();
                     updateCmd.Transaction = transaction;
-                    updateCmd.CommandText = "UPDATE PendingCloudMutations SET ChangedFieldsJson = @Fields, CreatedAtUtc = @Utc WHERE Seq = @Seq;";
+                    updateCmd.CommandText =
+                        @"UPDATE PendingCloudMutations
+                          SET ChangedFieldsJson = @Fields,
+                              CreatedAtUtc = @Utc,
+                              MutationVersion = MutationVersion + 1
+                          WHERE Seq = @Seq AND State = 'Pending';";
                     updateCmd.Parameters.AddWithValue("@Fields", SerializeStringList(mergedFields));
                     updateCmd.Parameters.AddWithValue("@Utc", nowText);
                     updateCmd.Parameters.AddWithValue("@Seq", existingSeq);
@@ -5880,16 +6237,25 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     return;
                 }
 
-                InsertOutboxRow(connection, transaction, issueKey, "Patch", SerializeStringList(normalizedFields), cleanPayload, nowText);
+                InsertOutboxRow(connection, transaction, proj, bld, issueKey, "Patch", SerializeStringList(normalizedFields), cleanPayload, nowText);
                 return;
             }
 
-            // Comment, Media, MediaDelete: skip if issue itself is marked Delete.
+            // Comment, Media, MediaDelete: skip if issue itself is marked Delete (Pending).
             using (var delCheck = connection.CreateCommand())
             {
                 delCheck.Transaction = transaction;
-                delCheck.CommandText = "SELECT 1 FROM PendingCloudMutations WHERE IssueId = @IssueId AND Kind = 'Delete' LIMIT 1;";
+                delCheck.CommandText =
+                    @"SELECT 1 FROM PendingCloudMutations
+                      WHERE IssueId = @IssueId
+                        AND UPPER(ProjectId) = UPPER(@ProjectId)
+                        AND UPPER(BuildingId) = UPPER(@BuildingId)
+                        AND Kind = 'Delete'
+                        AND State = 'Pending'
+                      LIMIT 1;";
                 delCheck.Parameters.AddWithValue("@IssueId", issueKey);
+                delCheck.Parameters.AddWithValue("@ProjectId", proj);
+                delCheck.Parameters.AddWithValue("@BuildingId", bld);
                 if (delCheck.ExecuteScalar() != null) return;
             }
 
@@ -5900,8 +6266,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 {
                     using var cleanQueuedMedia = connection.CreateCommand();
                     cleanQueuedMedia.Transaction = transaction;
-                    cleanQueuedMedia.CommandText = "DELETE FROM PendingCloudMutations WHERE IssueId = @IssueId AND Kind = 'Media' AND PayloadJson = @RawId;";
+                    cleanQueuedMedia.CommandText =
+                        @"DELETE FROM PendingCloudMutations
+                          WHERE IssueId = @IssueId
+                            AND UPPER(ProjectId) = UPPER(@ProjectId)
+                            AND UPPER(BuildingId) = UPPER(@BuildingId)
+                            AND Kind = 'Media'
+                            AND State = 'Pending'
+                            AND PayloadJson = @RawId;";
                     cleanQueuedMedia.Parameters.AddWithValue("@IssueId", issueKey);
+                    cleanQueuedMedia.Parameters.AddWithValue("@ProjectId", proj);
+                    cleanQueuedMedia.Parameters.AddWithValue("@BuildingId", bld);
                     cleanQueuedMedia.Parameters.AddWithValue("@RawId", rawId);
                     cleanQueuedMedia.ExecuteNonQuery();
                 }
@@ -5911,18 +6286,30 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             {
                 using var dupMedia = connection.CreateCommand();
                 dupMedia.Transaction = transaction;
-                dupMedia.CommandText = "SELECT 1 FROM PendingCloudMutations WHERE IssueId = @IssueId AND Kind = 'Media' AND PayloadJson = @Payload LIMIT 1;";
+                dupMedia.CommandText =
+                    @"SELECT 1 FROM PendingCloudMutations
+                      WHERE IssueId = @IssueId
+                        AND UPPER(ProjectId) = UPPER(@ProjectId)
+                        AND UPPER(BuildingId) = UPPER(@BuildingId)
+                        AND Kind = 'Media'
+                        AND State = 'Pending'
+                        AND PayloadJson = @Payload
+                      LIMIT 1;";
                 dupMedia.Parameters.AddWithValue("@IssueId", issueKey);
+                dupMedia.Parameters.AddWithValue("@ProjectId", proj);
+                dupMedia.Parameters.AddWithValue("@BuildingId", bld);
                 dupMedia.Parameters.AddWithValue("@Payload", cleanPayload);
                 if (dupMedia.ExecuteScalar() != null) return;
             }
 
-            InsertOutboxRow(connection, transaction, issueKey, kind, null, cleanPayload, nowText);
+            InsertOutboxRow(connection, transaction, proj, bld, issueKey, kind, null, cleanPayload, nowText);
         }
 
         private static void InsertOutboxRow(
             SQLiteConnection connection,
             SQLiteTransaction transaction,
+            string projectId,
+            string buildingId,
             string issueId,
             string kind,
             string changedFieldsJson,
@@ -5932,9 +6319,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using var cmd = connection.CreateCommand();
             cmd.Transaction = transaction;
             cmd.CommandText =
-                @"INSERT INTO PendingCloudMutations (MutationId, IssueId, Kind, ChangedFieldsJson, PayloadJson, CreatedAtUtc, AttemptCount, LastError)
-                  VALUES (@MutationId, @IssueId, @Kind, @ChangedFieldsJson, @PayloadJson, @CreatedAtUtc, 0, NULL);";
+                @"INSERT INTO PendingCloudMutations
+                  (MutationId, ProjectId, BuildingId, IssueId, Kind, State, InFlightBatchId, MutationVersion, ChangedFieldsJson, PayloadJson, CreatedAtUtc, AttemptCount, LastError)
+                  VALUES (@MutationId, @ProjectId, @BuildingId, @IssueId, @Kind, 'Pending', NULL, 1, @ChangedFieldsJson, @PayloadJson, @CreatedAtUtc, 0, NULL);";
             cmd.Parameters.AddWithValue("@MutationId", Guid.NewGuid().ToString("D"));
+            cmd.Parameters.AddWithValue("@ProjectId", projectId ?? string.Empty);
+            cmd.Parameters.AddWithValue("@BuildingId", buildingId ?? string.Empty);
             cmd.Parameters.AddWithValue("@IssueId", issueId);
             cmd.Parameters.AddWithValue("@Kind", kind);
             cmd.Parameters.AddWithValue("@ChangedFieldsJson", string.IsNullOrEmpty(changedFieldsJson) ? (object)DBNull.Value : changedFieldsJson);

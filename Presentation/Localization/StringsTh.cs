@@ -1478,6 +1478,8 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["CloudPicker.SwitchWarningTitle"] = "กำลังจะสลับปลายทางซิงก์จาก {0} → {1}",
                 ["CloudPicker.SwitchWarningDesc"] = "โมเดลนี้เคยผูกอยู่กับ {0} — เมื่อยืนยันสลับอาคาร ระบบจะรีเซ็ต Sync Watermark ของฐานข้อมูลนี้ เพื่อป้องกัน Issue จากคนละอาคารปะปนกัน",
                 ["CloudPicker.SwitchConfirmMessage"] = "ยืนยันการสลับปลายทาง Cloud Sync จาก {0} ไปยัง {1} หรือไม่?\n\nระบบจะรีเซ็ต Sync Watermark ของฐานข้อมูลนี้ เพื่อให้ซิงก์ Issue จากอาคารใหม่ได้อย่างสะอาด",
+                ["CloudPicker.SwitchConfirmCleanMessage"] = "ยืนยันการสลับปลายทาง Cloud Sync จาก {0} ไปยัง {1} หรือไม่?\n\nระบบจะรีเซ็ต Sync Watermark และจะไม่ส่ง Issue เดิมของ {0} ขึ้นไปยัง {1} อัตโนมัติ (จะดึง Issue ของ {1} จาก Cloud แทน)",
+                ["CloudPicker.SwitchConfirmWithPendingMessage"] = "ยืนยันการสลับปลายทาง Cloud Sync จาก {0} ไปยัง {1} หรือไม่?\n\nคำเตือน: มีรายการแก้ไขค้างส่งของ {0} จำนวน {2} รายการ ซึ่งจะไม่ถูกส่งขึ้นไปยัง {1}\n\nระบบจะรีเซ็ต Sync Watermark และไม่ส่ง Issue เดิมข้ามอาคาร",
                 ["CloudPicker.ManualValid"] = "✓ รูปแบบรหัสถูกต้อง — {0} | โครงการ: {1} | อาคาร: {2}",
                 ["CloudPicker.ManualInvalid"] = "กรุณาวางรหัส bimcloud://v1?... ให้ครบถ้วน (ต้องมี url/endpoint, project, building และ token)",
                 ["CloudPicker.LoadingCatalog"] = "กำลังดึงรายชื่อโครงการจาก Cloud...",

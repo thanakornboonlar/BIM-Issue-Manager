@@ -106,7 +106,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             IList<PendingCloudMutation> rows,
             Func<CloudDirectMediaPresignRequestDto, CloudDirectMediaPresignResponseDto> presignMediaFn,
             Action<string, byte[], string> uploadMediaBytesFn,
-            out List<long> includedSeqs)
+            out List<long> includedSeqs,
+            string batchId = null)
         {
             includedSeqs = new List<long>();
             if (binding == null || rows == null || rows.Count == 0)
@@ -114,18 +115,29 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 return null;
             }
 
+            // N01: Only SuperAdmin / TeamAdmin may publish building CustomFields; non-admins must send null so server preserves existing fields.
+            var isAdminRole = string.Equals(binding.EffectiveRole, "SuperAdmin", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(binding.EffectiveRole, "TeamAdmin", StringComparison.OrdinalIgnoreCase);
+            var customFieldsList = isAdminRole
+                ? BuildCustomFieldDtos(_database.GetCustomFieldDefinitions(activeOnly: false))
+                : null;
+            if (customFieldsList != null && customFieldsList.Count == 0)
+            {
+                customFieldsList = null;
+            }
+
             var request = new CloudDirectMutateRequestDto
             {
                 ProjectId = binding.ProjectId ?? string.Empty,
                 BuildingId = binding.BuildingId ?? string.Empty,
-                BatchId = Guid.NewGuid().ToString("D"),
+                BatchId = !string.IsNullOrWhiteSpace(batchId) ? batchId : Guid.NewGuid().ToString("D"),
                 SourceClient = _clientKind,
                 SourceHostApp = _sourceHostApp,
                 SourceModelName = Path.GetFileName(!string.IsNullOrWhiteSpace(_modelDisplayName) ? _modelDisplayName : _modelKey),
                 Mutations = new List<CloudDirectIssuePatchDto>(),
                 DeleteIssueIds = new List<string>(),
                 DeletionDetails = new List<CloudDirectDeletionDetailDto>(),
-                CustomFields = BuildCustomFieldDtos(_database.GetCustomFieldDefinitions(activeOnly: false))
+                CustomFields = customFieldsList
             };
 
             var issuesById = _database.GetAll().ToDictionary(i => i.Id);
@@ -430,73 +442,85 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             out bool shouldForceSnapshotRefresh)
         {
             shouldForceSnapshotRefresh = false;
-            var rows = _database.GetPendingCloudMutations();
+            var batchId = Guid.NewGuid().ToString("D");
+            var rows = _database.ClaimPendingCloudMutations(binding.ProjectId, binding.BuildingId, batchId);
             if (rows.Count == 0) return false;
 
-            var req = BuildMutateRequestFromOutbox(binding, rows, presignMediaFn, uploadMediaBytesFn, out var includedSeqs);
-            if (req == null)
+            try
             {
-                if (includedSeqs.Count > 0)
+                var req = BuildMutateRequestFromOutbox(binding, rows, presignMediaFn, uploadMediaBytesFn, out _, batchId);
+                if (req == null)
                 {
-                    _database.RemovePendingCloudMutations(includedSeqs);
+                    _database.CompleteInFlightCloudMutations(batchId, rows);
+                    return false;
                 }
-                return false;
-            }
 
-            var resp = mutateFn(req);
-            if (resp == null)
-            {
-                _database.IncrementPendingMutationAttempts(includedSeqs, "No response from Cloud Direct mutate endpoint.");
-                throw new InvalidOperationException("No response from Cloud Direct mutate endpoint.");
-            }
-
-            if (resp.Ok)
-            {
-                _database.RemovePendingCloudMutations(includedSeqs);
-                runResult.PushedDelta = true;
-                if (resp.CanonicalDisplayIds != null && resp.CanonicalDisplayIds.Count > 0)
+                var resp = mutateFn(req);
+                if (resp == null)
                 {
-                    var renum = CloudSyncCoordinator.BuildCanonicalIssueNumberRequests(_database.GetAll(), resp.CanonicalDisplayIds);
-                    if (renum.Count > 0)
+                    _database.ReleaseInFlightCloudMutations(batchId, "No response from Cloud Direct mutate endpoint.", incrementAttempts: true);
+                    throw new InvalidOperationException("No response from Cloud Direct mutate endpoint.");
+                }
+
+                if (resp.Ok)
+                {
+                    _database.CompleteInFlightCloudMutations(batchId, rows);
+                    runResult.PushedDelta = true;
+                    if (resp.CanonicalDisplayIds != null && resp.CanonicalDisplayIds.Count > 0)
                     {
-                        using (_database.SuppressLocalMutationNotifications())
+                        var renum = CloudSyncCoordinator.BuildCanonicalIssueNumberRequests(_database.GetAll(), resp.CanonicalDisplayIds);
+                        if (renum.Count > 0)
                         {
-                            _database.ApplyIssueNumbersFromSync(renum);
-                            runResult.UpdatedCount += renum.Count;
+                            using (_database.SuppressLocalMutationNotifications())
+                            {
+                                _database.ApplyIssueNumbersFromSync(renum);
+                                runResult.UpdatedCount += renum.Count;
+                            }
                         }
                     }
+                    if (resp.Revision > 0)
+                    {
+                        // R03: Track LastPushedRevision only; LastRevision advances strictly after Pull applies cleanly.
+                        _database.SetCloudLastPushedRevision(binding.ProjectId, binding.BuildingId, resp.Revision, DateTime.UtcNow);
+                    }
+                    return true;
                 }
-                if (resp.Revision > 0)
-                {
-                    _database.SetCloudSyncState(binding.ProjectId, binding.BuildingId, resp.Revision, DateTime.UtcNow);
-                }
-                return true;
-            }
 
-            if ((int)resp.StatusCode == 403)
+                if ((int)resp.StatusCode == 403)
+                {
+                    var violated = (resp.ViolatedIssueIds ?? new List<string>())
+                        .Select(id => Guid.TryParse(id, out var g) ? g : Guid.Empty)
+                        .Where(g => g != Guid.Empty)
+                        .Distinct()
+                        .ToList();
+                    if (violated.Count == 0)
+                    {
+                        violated = rows.Select(r => r.IssueId).Distinct().ToList();
+                    }
+
+                    foreach (var vId in violated)
+                    {
+                        _database.DeleteInFlightCloudMutationsForIssue(batchId, vId);
+                    }
+                    _database.ReleaseInFlightCloudMutations(batchId, resp.Error, incrementAttempts: false);
+
+                    runResult.ErrorMessage = resp.Error;
+                    shouldForceSnapshotRefresh = true;
+                    return false;
+                }
+
+                _database.ReleaseInFlightCloudMutations(batchId, resp.Error, incrementAttempts: true);
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(resp.Error) ? "Cloud Direct mutation failed." : resp.Error);
+            }
+            catch (InvalidOperationException)
             {
-                var violated = (resp.ViolatedIssueIds ?? new List<string>())
-                    .Select(id => Guid.TryParse(id, out var g) ? g : Guid.Empty)
-                    .Where(g => g != Guid.Empty)
-                    .Distinct()
-                    .ToList();
-                if (violated.Count == 0)
-                {
-                    violated = rows.Select(r => r.IssueId).Distinct().ToList();
-                }
-
-                foreach (var vId in violated)
-                {
-                    _database.DeletePendingCloudMutationsForIssue(vId);
-                }
-
-                runResult.ErrorMessage = resp.Error;
-                shouldForceSnapshotRefresh = true;
-                return false;
+                throw;
             }
-
-            _database.IncrementPendingMutationAttempts(includedSeqs, resp.Error);
-            throw new InvalidOperationException(string.IsNullOrWhiteSpace(resp.Error) ? "Cloud Direct mutation failed." : resp.Error);
+            catch (Exception ex)
+            {
+                _database.ReleaseInFlightCloudMutations(batchId, ex.Message, incrementAttempts: true);
+                throw;
+            }
         }
 
         internal void ApplySnapshotToDatabase(
@@ -505,17 +529,85 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             Func<string, byte[]> downloadMediaFn,
             bool isPullOnly,
             long previousRevision,
-            ChannelSyncRunResult runResult)
+            ChannelSyncRunResult runResult,
+            bool enqueueLocalOnlyOnInitialSync = true)
         {
             if (snapshot == null || snapshot.Unchanged) return;
 
-            var pendingIssueIds = new HashSet<Guid>(_database.GetPendingCloudMutations().Select(m => m.IssueId));
+            var pendingIssueIds = new HashSet<Guid>(_database.GetPendingCloudMutations(binding.ProjectId, binding.BuildingId).Select(m => m.IssueId));
             var enqueuedUpserts = new List<Guid>();
             var remoteIssueIds = new HashSet<Guid>();
             var deletedSet = new HashSet<Guid>();
             foreach (var rawDel in snapshot.DeletedIssueIds ?? Enumerable.Empty<string>())
             {
                 if (Guid.TryParse(rawDel, out var delId) && delId != Guid.Empty) deletedSet.Add(delId);
+            }
+
+            // N02: Perform all network media downloads BEFORE entering SuppressLocalMutationNotifications(),
+            // so slow downloads never hold a suppression scope during concurrent user edits.
+            var downloadedImages = new Dictionary<Guid, byte[]>();
+            var downloadedAttachments = new Dictionary<Guid, byte[]>();
+            if (downloadMediaFn != null)
+            {
+                foreach (var dto in snapshot.Issues ?? Enumerable.Empty<CloudDirectIssueDto>())
+                {
+                    if (dto == null || !Guid.TryParse(dto.Id, out var issueId) || issueId == Guid.Empty) continue;
+                    if (deletedSet.Contains(issueId) || pendingIssueIds.Contains(issueId)) continue;
+
+                    var preDelImgs = new HashSet<Guid>();
+                    foreach (var s in dto.DeletedImageIds ?? Enumerable.Empty<string>())
+                    {
+                        if (Guid.TryParse(s, out var g)) preDelImgs.Add(g);
+                    }
+                    var localImages = _database.GetIssueImages(issueId).ToDictionary(i => i.Id);
+                    foreach (var imgDto in dto.Images ?? Enumerable.Empty<CloudDirectMediaRefDto>())
+                    {
+                        if (imgDto == null || !Guid.TryParse(imgDto.Id, out var imgId) || imgId == Guid.Empty) continue;
+                        if (preDelImgs.Contains(imgId) || string.IsNullOrWhiteSpace(imgDto.MediaUrl)) continue;
+                        if (!localImages.TryGetValue(imgId, out var existingImg) || !File.Exists(_imageService.GetImagePath(existingImg)))
+                        {
+                            try
+                            {
+                                var bytes = downloadMediaFn(imgDto.MediaUrl);
+                                if (bytes != null && bytes.Length > 0)
+                                {
+                                    downloadedImages[imgId] = bytes;
+                                }
+                            }
+                            catch
+                            {
+                                // Non-fatal: missing image can retry later.
+                            }
+                        }
+                    }
+
+                    var preDelAtts = new HashSet<Guid>();
+                    foreach (var s in dto.DeletedAttachmentIds ?? Enumerable.Empty<string>())
+                    {
+                        if (Guid.TryParse(s, out var g)) preDelAtts.Add(g);
+                    }
+                    var localAttachments = _database.GetIssueAttachments(issueId).ToDictionary(a => a.Id);
+                    foreach (var attDto in dto.Attachments ?? Enumerable.Empty<CloudDirectMediaRefDto>())
+                    {
+                        if (attDto == null || !Guid.TryParse(attDto.Id, out var attId) || attId == Guid.Empty) continue;
+                        if (preDelAtts.Contains(attId) || string.IsNullOrWhiteSpace(attDto.MediaUrl)) continue;
+                        if (!localAttachments.TryGetValue(attId, out var existingAtt) || !File.Exists(_attachmentService.GetAttachmentPath(existingAtt)))
+                        {
+                            try
+                            {
+                                var bytes = downloadMediaFn(attDto.MediaUrl);
+                                if (bytes != null && bytes.Length > 0)
+                                {
+                                    downloadedAttachments[attId] = bytes;
+                                }
+                            }
+                            catch
+                            {
+                                // Non-fatal: missing attachment can retry later.
+                            }
+                        }
+                    }
+                }
             }
 
             using (_database.SuppressLocalMutationNotifications())
@@ -531,7 +623,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 // 2. Apply remote deletes / tombstones
                 foreach (var delId in deletedSet)
                 {
-                    _database.DeletePendingCloudMutationsForIssue(delId);
+                    _database.DeletePendingCloudMutationsForIssue(delId, binding.ProjectId, binding.BuildingId);
                     pendingIssueIds.Remove(delId);
                     if (localById.TryGetValue(delId, out var victim))
                     {
@@ -647,23 +739,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                         if (!localImages.TryGetValue(imgId, out var existingImg) || !File.Exists(_imageService.GetImagePath(existingImg)))
                         {
-                            if (downloadMediaFn != null && !string.IsNullOrWhiteSpace(imgDto.MediaUrl))
+                            if (downloadedImages.TryGetValue(imgId, out var bytes) && bytes != null && bytes.Length > 0)
                             {
-                                try
+                                var imgTime = TryParseUtc(imgDto.CreatedAtUtc) ?? mapped.UpdatedAtUtc;
+                                if (_imageService.ImportRemoteImageBytes(issueId, imgId, bytes, imgTime, imgDto.DisplayOrder, imgDto.ImageRole))
                                 {
-                                    var bytes = downloadMediaFn(imgDto.MediaUrl);
-                                    if (bytes != null && bytes.Length > 0)
-                                    {
-                                        var imgTime = TryParseUtc(imgDto.CreatedAtUtc) ?? mapped.UpdatedAtUtc;
-                                        if (_imageService.ImportRemoteImageBytes(issueId, imgId, bytes, imgTime, imgDto.DisplayOrder, imgDto.ImageRole))
-                                        {
-                                            runResult.ImagesAdded++;
-                                        }
-                                    }
-                                }
-                                catch
-                                {
-                                    // Non-fatal: missing image can retry on next snapshot fetch.
+                                    runResult.ImagesAdded++;
                                 }
                             }
                         }
@@ -697,27 +778,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                         if (!localAttachments.TryGetValue(attId, out var existingAtt) || !File.Exists(_attachmentService.GetAttachmentPath(existingAtt)))
                         {
-                            if (downloadMediaFn != null && !string.IsNullOrWhiteSpace(attDto.MediaUrl))
+                            if (downloadedAttachments.TryGetValue(attId, out var bytes) && bytes != null && bytes.Length > 0)
                             {
-                                try
+                                var fileName = string.IsNullOrWhiteSpace(attDto.FileName) ? "attachment.bin" : Path.GetFileName(attDto.FileName);
+                                var ext = Path.GetExtension(fileName);
+                                var relPath = IssueDatabase.GetRelativeAttachmentPath(issueId, attId, ext);
+                                var attTime = TryParseUtc(attDto.CreatedAtUtc) ?? mapped.UpdatedAtUtc;
+                                var att = new IssueAttachment(attId, issueId, fileName, relPath, bytes.LongLength, attTime);
+                                if (_attachmentService.ImportRemoteAttachmentBytes(att, bytes))
                                 {
-                                    var bytes = downloadMediaFn(attDto.MediaUrl);
-                                    if (bytes != null && bytes.Length > 0)
-                                    {
-                                        var fileName = string.IsNullOrWhiteSpace(attDto.FileName) ? "attachment.bin" : Path.GetFileName(attDto.FileName);
-                                        var ext = Path.GetExtension(fileName);
-                                        var relPath = IssueDatabase.GetRelativeAttachmentPath(issueId, attId, ext);
-                                        var attTime = TryParseUtc(attDto.CreatedAtUtc) ?? mapped.UpdatedAtUtc;
-                                        var att = new IssueAttachment(attId, issueId, fileName, relPath, bytes.LongLength, attTime);
-                                        if (_attachmentService.ImportRemoteAttachmentBytes(att, bytes))
-                                        {
-                                            runResult.AttachmentsAdded++;
-                                        }
-                                    }
-                                }
-                                catch
-                                {
-                                    // Non-fatal: missing attachment can retry on next snapshot fetch.
+                                    runResult.AttachmentsAdded++;
                                 }
                             }
                         }
@@ -729,8 +799,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     _database.ApplyIssueNumbersFromSync(canonicalRequests);
                 }
 
-                // 4. First Cloud-Direct sync (initial upgrade / bind): mark any surviving local-only issues for upload
-                if (previousRevision == 0 && !isPullOnly && !_database.IsReadOnly)
+                // 4. First Cloud-Direct sync (initial upgrade / bind): mark surviving local-only issues ONLY when allowed (never on cross-building switch)
+                if (previousRevision == 0 && enqueueLocalOnlyOnInitialSync && !isPullOnly && !_database.IsReadOnly)
                 {
                     foreach (var local in _database.GetAll())
                     {
@@ -747,7 +817,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             // Enqueue outside suppression scope so LocalOutbox writes proceed normally.
             foreach (var id in enqueuedUpserts)
             {
-                _database.EnqueueCloudUpsert(id);
+                _database.EnqueueCloudUpsert(id, binding.ProjectId, binding.BuildingId);
             }
         }
 

@@ -355,13 +355,128 @@ test("issue_media upload receipt verifies matching scope and rejects tampering",
   );
 });
 
-test("cloud-client-handshake defaults match v4.0.0.1 and schema v22", () => {
-  assert.equal(DEFAULT_LATEST_CLIENT_VERSION, "4.0.0.1");
-  assert.equal(DEFAULT_LATEST_SCHEMA_VERSION, "22");
+test("cloud-client-handshake defaults match v4.0.1.0 and schema v23", () => {
+  assert.equal(DEFAULT_LATEST_CLIENT_VERSION, "4.0.1.0");
+  assert.equal(DEFAULT_LATEST_SCHEMA_VERSION, "23");
   const status = evaluateClientHandshake({
-    clientVersion: "4.0.0.1",
-    schemaVersion: 22,
+    clientVersion: "4.0.1.0",
+    schemaVersion: 23,
     hostApp: "Navisworks",
   });
   assert.equal(status.clientUpdateStatus, "up_to_date");
+});
+
+test("N01: applyCloudDirectMutations protects lastSync.customFields from non-admins and empty arrays", () => {
+  const existingFields = [
+    { id: "cf-1", name: "Discipline", fieldType: "Text", displayOrder: 1, isRequired: false, isActive: true },
+  ];
+  const baseIssue = sampleIssue({ assignee: "Somchai", status: "Open" });
+  const nonAdminRes = applyCloudDirectMutations({
+    existingIssues: [baseIssue],
+    existingTombstones: [],
+    teamMembers: [],
+    lastSync: {
+      packageId: "direct:p0",
+      sourceModelName: "m.nwf",
+      sourceHostApp: "Autodesk Navisworks",
+      coordinateMode: "Shared",
+      issueCount: 1,
+      imageCount: 0,
+      beforeCount: 0,
+      afterCount: 0,
+      teamMemberCount: 0,
+      tombstoneCount: 0,
+      customFields: existingFields,
+      deletedSourceTombstones: [],
+    },
+    request: {
+      projectId: "proj-1",
+      buildingId: "bld-1",
+      batchId: "b-nonadmin",
+      customFields: [],
+      mutations: [
+        {
+          id: baseIssue.id,
+          mode: "patch",
+          changedFields: ["status"],
+          issue: { id: baseIssue.id, status: "InProgress", updatedAtUtc: "2026-12-13T10:05:00.000Z" },
+        },
+      ],
+    },
+    actor: { displayName: "Somchai", email: "somchai@example.com" },
+    isAdmin: false,
+    serverTimeUtc: "2026-12-13T10:05:00.000Z",
+  });
+  assert.equal(nonAdminRes.ok, true);
+  assert.deepEqual(nonAdminRes.lastSync?.customFields, existingFields);
+
+  const nonAdminReplaceRes = applyCloudDirectMutations({
+    existingIssues: [baseIssue],
+    existingTombstones: [],
+    teamMembers: [],
+    lastSync: nonAdminRes.lastSync,
+    request: {
+      projectId: "proj-1",
+      buildingId: "bld-1",
+      batchId: "b-nonadmin-2",
+      customFields: [
+        { id: "cf-evil", name: "Tampered", fieldType: "Text", displayOrder: 1, isRequired: false, isActive: true },
+      ],
+      mutations: [
+        {
+          id: baseIssue.id,
+          mode: "patch",
+          changedFields: ["status"],
+          issue: { id: baseIssue.id, status: "Pending", updatedAtUtc: "2026-12-13T10:06:00.000Z" },
+        },
+      ],
+    },
+    actor: { displayName: "Somchai", email: "somchai@example.com" },
+    isAdmin: false,
+    serverTimeUtc: "2026-12-13T10:06:00.000Z",
+  });
+  assert.equal(nonAdminReplaceRes.ok, true);
+  assert.deepEqual(nonAdminReplaceRes.lastSync?.customFields, existingFields);
+
+  const adminEmptyRes = applyCloudDirectMutations({
+    existingIssues: [baseIssue],
+    existingTombstones: [],
+    teamMembers: [],
+    lastSync: nonAdminRes.lastSync,
+    request: {
+      projectId: "proj-1",
+      buildingId: "bld-1",
+      batchId: "b-admin-empty",
+      customFields: [],
+      mutations: [],
+    },
+    actor: { displayName: "Admin", email: "admin@example.com" },
+    isAdmin: true,
+    serverTimeUtc: "2026-12-13T10:07:00.000Z",
+  });
+  assert.equal(adminEmptyRes.ok, true);
+  assert.deepEqual(adminEmptyRes.lastSync?.customFields, existingFields);
+
+  const updatedFields = [
+    ...existingFields,
+    { id: "cf-2", name: "Zone", fieldType: "Text", displayOrder: 2, isRequired: true, isActive: true },
+  ];
+  const adminUpdateRes = applyCloudDirectMutations({
+    existingIssues: [baseIssue],
+    existingTombstones: [],
+    teamMembers: [],
+    lastSync: nonAdminRes.lastSync,
+    request: {
+      projectId: "proj-1",
+      buildingId: "bld-1",
+      batchId: "b-admin-update",
+      customFields: updatedFields,
+      mutations: [],
+    },
+    actor: { displayName: "Admin", email: "admin@example.com" },
+    isAdmin: true,
+    serverTimeUtc: "2026-12-13T10:08:00.000Z",
+  });
+  assert.equal(adminUpdateRes.ok, true);
+  assert.deepEqual(adminUpdateRes.lastSync?.customFields, updatedFields);
 });

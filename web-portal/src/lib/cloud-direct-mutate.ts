@@ -604,6 +604,11 @@ export function applyCloudDirectMutations(input: ApplyCloudDirectMutationsInput)
   );
   const batchToken = (request.batchId || "").trim() || input.serverTimeUtc;
 
+  const nextCustomFields =
+    input.isAdmin && Array.isArray(request.customFields) && request.customFields.length > 0
+      ? request.customFields
+      : input.lastSync?.customFields;
+
   const nextLastSync: SyncImportSummary = {
     packageId: input.lastSync?.packageId || `direct:${batchToken}`,
     sourceModelName: request.sourceModelName || input.lastSync?.sourceModelName || "",
@@ -615,11 +620,7 @@ export function applyCloudDirectMutations(input: ApplyCloudDirectMutationsInput)
     afterCount,
     teamMemberCount: input.teamMembers.length,
     tombstoneCount: allTombstones.length,
-    ...(request.customFields
-      ? { customFields: request.customFields }
-      : input.lastSync?.customFields
-        ? { customFields: input.lastSync.customFields }
-        : {}),
+    ...(nextCustomFields ? { customFields: nextCustomFields } : {}),
     ...(input.lastSync?.clashAutoAssignRules !== undefined
       ? { clashAutoAssignRules: input.lastSync.clashAutoAssignRules }
       : {}),

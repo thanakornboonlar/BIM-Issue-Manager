@@ -119,6 +119,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 _sourceHostLabel,
                 _coordinateMode);
             _database.CloudOutboxEnabled = true;
+            _database.CloudOutboxProjectId = _binding.ProjectId ?? string.Empty;
+            _database.CloudOutboxBuildingId = _binding.BuildingId ?? string.Empty;
             _conflictDirectory = ResolveConflictDirectory(conflictRetentionRoot, _database, _binding);
             var scopeId = ContentIdentity.Id("cloud-package-quarantine", (_database.Owner?.DatabaseId ?? Guid.Empty).ToString("D"),
                 _database.ModelKeyHash, _binding.ApiBaseUrl, _binding.ProjectId, _binding.BuildingId);
@@ -202,6 +204,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         }
 
         public ChannelSyncRunResult SyncNow(bool forceFullPush = false, CancellationToken cancellationToken = default)
+            => SyncNow(forceFullPush, allowLocalUploadOnBindingSwitch: false, cancellationToken: cancellationToken);
+
+        internal ChannelSyncRunResult SyncNow(bool forceFullPush, bool allowLocalUploadOnBindingSwitch, CancellationToken cancellationToken = default)
         {
             if (_disposed || _disposeCts.IsCancellationRequested)
             {
@@ -228,7 +233,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         }
 
                         linkedCts.Token.ThrowIfCancellationRequested();
-                        return ExecuteSyncInternal(forceFullPush, linkedCts.Token);
+                        return ExecuteSyncInternal(forceFullPush, allowLocalUploadOnBindingSwitch, linkedCts.Token);
                     }
                 }
             }
@@ -243,6 +248,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         }
 
         private ChannelSyncRunResult ExecuteSyncInternal(bool forceFullPush, CancellationToken cancellationToken = default)
+            => ExecuteSyncInternal(forceFullPush, allowLocalUploadOnBindingSwitch: false, cancellationToken: cancellationToken);
+
+        private ChannelSyncRunResult ExecuteSyncInternal(bool forceFullPush, bool allowLocalUploadOnBindingSwitch, CancellationToken cancellationToken = default)
         {
             var runResult = new ChannelSyncRunResult();
             if (!_binding.IsConfigured)
@@ -264,18 +272,25 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                 ReconcilePendingConflicts();
 
+                _database.CloudOutboxProjectId = _binding.ProjectId ?? string.Empty;
+                _database.CloudOutboxBuildingId = _binding.BuildingId ?? string.Empty;
+
                 _database.GetCloudSyncState(out var stateProj, out var stateBld, out var lastRev, out _);
-                if (!string.Equals(stateProj, _binding.ProjectId, StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(stateBld, _binding.BuildingId, StringComparison.OrdinalIgnoreCase))
+                var hadPriorCloudBinding = !string.IsNullOrWhiteSpace(stateProj) || !string.IsNullOrWhiteSpace(stateBld);
+                var isBindingSwitch = hadPriorCloudBinding
+                    && (!string.Equals(stateProj, _binding.ProjectId, StringComparison.OrdinalIgnoreCase)
+                        || !string.Equals(stateBld, _binding.BuildingId, StringComparison.OrdinalIgnoreCase));
+                if (isBindingSwitch)
                 {
                     lastRev = 0;
                 }
+                var allowLocalAutoUpload = !isBindingSwitch || allowLocalUploadOnBindingSwitch;
 
                 bool forceFullPull = lastRev <= 0;
 
                 if (lastRev <= 0)
                 {
-                    // Initial Cloud-Direct hydration: pull server state first and detect any local-only work to upload.
+                    // Initial Cloud-Direct hydration: pull server state first and detect any local-only work only when allowed.
                     cancellationToken.ThrowIfCancellationRequested();
                     var initialSnap = CloudSyncClient.FetchSnapshot(_binding, sinceRevision: null, cancellationToken: cancellationToken);
                     _directEngine.ApplySnapshotToDatabase(
@@ -284,7 +299,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         url => CloudSyncClient.DownloadSignedMedia(_binding, url, cancellationToken),
                         isPullOnly,
                         previousRevision: 0,
-                        runResult);
+                        runResult,
+                        enqueueLocalOnlyOnInitialSync: allowLocalAutoUpload);
                     if (initialSnap.Revision > 0)
                     {
                         lastRev = initialSnap.Revision;
@@ -300,14 +316,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 else if (!_database.IsReadOnly)
                 {
                     var pushSeqSnapshot = Interlocked.Read(ref _localMutationSeq);
-                    if (forceFullPush)
+                    if (forceFullPush && allowLocalAutoUpload)
                     {
-                        var queuedIds = new HashSet<Guid>(_database.GetPendingCloudMutations().Select(m => m.IssueId));
+                        var queuedIds = new HashSet<Guid>(_database.GetPendingCloudMutations(_binding.ProjectId, _binding.BuildingId).Select(m => m.IssueId));
                         foreach (var localIssue in _database.GetAll())
                         {
                             if (!queuedIds.Contains(localIssue.Id))
                             {
-                                _database.EnqueueCloudUpsert(localIssue.Id);
+                                _database.EnqueueCloudUpsert(localIssue.Id, _binding.ProjectId, _binding.BuildingId);
                             }
                         }
                     }
@@ -333,7 +349,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     }
 
                     AdvanceSequenceToAtLeast(ref _pushedMutationSeq, pushSeqSnapshot);
-                    if (HasPendingLocalChanges && _binding.AutoSyncEnabled && !_disposed && _pushDebounceTimer != null)
+                    var hasQueuedAfterFlush = _database.GetPendingCloudMutationCount(_binding.ProjectId, _binding.BuildingId) > 0;
+                    if ((HasPendingLocalChanges || hasQueuedAfterFlush) && _binding.AutoSyncEnabled && !_disposed && _pushDebounceTimer != null)
                     {
                         try
                         {
@@ -345,13 +362,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     }
                 }
 
-                // Pull incremental server snapshot (or full snapshot on initial sync / RBAC rollback).
-                if (forceFullPull || lastRev > 0)
+                // Pull incremental server snapshot (always follow Push with Pull from last applied revision so interleaved remote edits are never skipped).
+                if (forceFullPull || lastRev > 0 || runResult.PushedDelta)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var nextSnap = CloudSyncClient.FetchSnapshot(
                         _binding,
-                        sinceRevision: forceFullPull ? (long?)null : lastRev,
+                        sinceRevision: (forceFullPull || lastRev <= 0) ? (long?)null : lastRev,
                         cancellationToken: cancellationToken);
                     if (nextSnap != null && !nextSnap.Unchanged)
                     {
@@ -361,7 +378,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             url => CloudSyncClient.DownloadSignedMedia(_binding, url, cancellationToken),
                             isPullOnly,
                             previousRevision: lastRev,
-                            runResult);
+                            runResult,
+                            enqueueLocalOnlyOnInitialSync: allowLocalAutoUpload);
                     }
                 }
 
@@ -395,7 +413,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     }
                 }
 
-                var pendingOutbox = _database.GetPendingCloudMutationCount();
+                var pendingOutbox = _database.GetPendingCloudMutationCount(_binding.ProjectId, _binding.BuildingId);
                 var hasPendingConflicts = runResult.ConflictsDeferred > 0 || runResult.PendingConflictFiles.Count > 0;
                 var finalStatus = !_binding.AutoSyncEnabled
                     ? ChannelAutoSyncStatus.Disabled
@@ -465,8 +483,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             long lastRev = 0;
             try
             {
-                pendingOutbox = _database.GetPendingCloudMutationCount();
-                _database.GetCloudSyncState(out _, out _, out lastRev, out _);
+                pendingOutbox = _database.GetPendingCloudMutationCount(_binding.ProjectId, _binding.BuildingId);
+                _database.GetCloudSyncState(out var sProj, out var sBld, out var sRev, out _);
+                if (string.Equals(sProj, _binding.ProjectId, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(sBld, _binding.BuildingId, StringComparison.OrdinalIgnoreCase))
+                {
+                    lastRev = sRev;
+                }
             }
             catch
             {
@@ -914,7 +937,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             var pendingOutbox = 0;
             try
             {
-                pendingOutbox = _database.GetPendingCloudMutationCount();
+                pendingOutbox = _database.GetPendingCloudMutationCount(_binding.ProjectId, _binding.BuildingId);
             }
             catch
             {

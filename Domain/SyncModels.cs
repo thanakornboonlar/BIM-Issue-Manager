@@ -288,8 +288,13 @@ namespace BIMIssueManager.AddIn.Domain
     {
         public long Seq { get; set; }
         public Guid MutationId { get; set; } = Guid.NewGuid();
+        public string ProjectId { get; set; } = string.Empty;
+        public string BuildingId { get; set; } = string.Empty;
         public Guid IssueId { get; set; }
         public string Kind { get; set; } = string.Empty;
+        public string State { get; set; } = "Pending";
+        public string InFlightBatchId { get; set; } = string.Empty;
+        public long MutationVersion { get; set; } = 1;
         public List<string> ChangedFields { get; set; } = new List<string>();
         public string PayloadJson { get; set; } = string.Empty;
         public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;

@@ -70,9 +70,9 @@ namespace BIMIssueManager.RegressionTests
             RunViewpointParityTests();
             RunWave4ParityAndHardeningTests();
             RunCloudDirectSyncTests();
-            RunSqlite("Fresh database initializes at v22", scope =>
-                Equal(22L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
-            for (var version = 1; version <= 22; version++)
+            RunSqlite("Fresh database initializes at v" + IssueDatabase.CurrentSchemaVersion, scope =>
+                Equal((long)IssueDatabase.CurrentSchemaVersion, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
+            for (var version = 1; version <= IssueDatabase.CurrentSchemaVersion; version++)
             {
                 var captured = version;
                 RunSqlite("Initialization upgrades v" + captured, scope => TestInitialization(scope, captured));

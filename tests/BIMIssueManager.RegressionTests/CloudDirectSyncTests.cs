@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Text;
+using System.Threading.Tasks;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Attachments;
 using BIMIssueManager.AddIn.Infrastructure.Images;
@@ -512,6 +513,177 @@ namespace BIMIssueManager.RegressionTests
                     True(!File.Exists(retainedPkg), "Startup cleanup should delete stale .bimsync when Cloud-Direct revision > 0");
                     True(!File.Exists(retainedBasis), "Startup cleanup should delete stale .basis when Cloud-Direct revision > 0");
                 }
+            });
+
+            RunFiles("CloudDirect Phase 1: R01 binding isolation & safe switch, R02/N03 InFlight outbox, R03 LastPushedRevision, N01 customFields, N02 AsyncLocal", scope =>
+            {
+                var db = scope.Database;
+                var imgSvc = new IssueImageService(db);
+                var attSvc = new IssueAttachmentService(db);
+                var engine = new CloudDirectSyncEngine(db, imgSvc, attSvc, scope.ModelKey, "model.nwf", "navisworks", "Autodesk Navisworks");
+
+                var proj = "11111111-1111-4111-8111-111111111111";
+                var bldA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+                var bldB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+                // Seed a local Building A issue + Pending mutation while bound to Building A.
+                db.SetCloudSyncState(proj, bldA, 100, DateTime.UtcNow);
+                db.CloudOutboxEnabled = true;
+                db.CloudOutboxProjectId = proj;
+                db.CloudOutboxBuildingId = bldA;
+
+                var issueA = new Issue("Building A Issue", "desc", IssueStatus.Open, IssuePriority.Normal, "Somchai");
+                db.Add(issueA);
+                Equal(1, db.GetPendingCloudMutationCount(proj, bldA));
+                Equal(0, db.GetPendingCloudMutationCount(proj, bldB));
+
+                // R01: Switching to Building B must NOT claim Building A outbox or auto-enqueue Building A issues onto Building B.
+                var bindingB = new CloudSyncBinding { ApiBaseUrl = "https://portal.test", ProjectId = proj, BuildingId = bldB, EffectiveRole = "TeamAdmin" };
+                var claimedB = db.ClaimPendingCloudMutations(proj, bldB, "batch-b");
+                Equal(0, claimedB.Count);
+
+                var runSwitch = new ChannelSyncRunResult();
+                engine.ApplySnapshotToDatabase(
+                    bindingB,
+                    new CloudDirectSnapshotResponseDto { Ok = true, Revision = 3, Issues = new List<CloudDirectIssueDto>() },
+                    downloadMediaFn: null,
+                    isPullOnly: false,
+                    previousRevision: 0,
+                    runResult: runSwitch,
+                    enqueueLocalOnlyOnInitialSync: false);
+                Equal(0, db.GetPendingCloudMutationCount(proj, bldB));
+                Equal(1, db.GetPendingCloudMutationCount(proj, bldA));
+
+                // Restore binding A context & flush issueA (test R03 + R02 + N03).
+                var bindingA = new CloudSyncBinding { ApiBaseUrl = "https://portal.test", ProjectId = proj, BuildingId = bldA, EffectiveRole = "Assignee" };
+                db.SetCloudSyncState(proj, bldA, 100, DateTime.UtcNow);
+                db.CloudOutboxProjectId = proj;
+                db.CloudOutboxBuildingId = bldA;
+
+                // Seed a custom field to test N01 on BuildMutateRequestFromOutbox
+                db.SaveCustomFieldDefinitions(new[] { new CustomFieldDefinition { Id = Guid.NewGuid(), Name = "Zone", FieldType = CustomFieldType.Text, DisplayOrder = 1, IsActive = true } });
+
+                // N03: While issueA Upsert is InFlight during FlushOutbox, concurrent UI Patch MUST NOT be swallowed!
+                var runUpsert = new ChannelSyncRunResult();
+                var flushedUpsert = engine.FlushOutbox(
+                    bindingA,
+                    null,
+                    null,
+                    req =>
+                    {
+                        // N01 check: non-admin Assignee must emit null CustomFields
+                        True(req.CustomFields == null, "Non-admin binding must not send CustomFields in Mutate request");
+                        // Simulate user editing Priority on UI while Upsert HTTP call is InFlight
+                        issueA.Update("Building A Issue", "desc", IssueStatus.Open, IssuePriority.Critical, "Somchai");
+                        db.Update(issueA);
+                        return new CloudDirectMutateResponseDto { Ok = true, StatusCode = HttpStatusCode.OK, Revision = 102 };
+                    },
+                    runUpsert,
+                    out _);
+                True(flushedUpsert, "Expected initial Upsert flush to succeed");
+
+                // Concurrent UI Patch MUST survive the 200 OK ACK of the InFlight Upsert!
+                var survivingAfterUpsert = db.GetPendingCloudMutations(proj, bldA);
+                Equal(1, survivingAfterUpsert.Count);
+                Equal("Patch", survivingAfterUpsert[0].Kind);
+                True(survivingAfterUpsert[0].ChangedFields.Contains("Priority"), "Concurrent Priority edit during InFlight Upsert must survive");
+
+                // R03 check: LastAppliedRevision must remain 100 while LastPushedRevision became 102.
+                db.GetCloudSyncState(out _, out _, out var appliedRev, out var pushedRev, out _);
+                Equal(100L, appliedRev);
+                Equal(102L, pushedRev);
+
+                // R02: Now Patch (Priority) goes InFlight; simulate concurrent Status edit mid-flight!
+                CloudDirectMutateRequestDto firstPatchReq = null;
+                var runPatch1 = new ChannelSyncRunResult();
+                var flushedPatch1 = engine.FlushOutbox(
+                    bindingA,
+                    null,
+                    null,
+                    req =>
+                    {
+                        firstPatchReq = req;
+                        // Simulate user editing Status while Patch is InFlight
+                        issueA.Update("Building A Issue", "desc", IssueStatus.InProgress, IssuePriority.Critical, "Somchai");
+                        db.Update(issueA);
+                        return new CloudDirectMutateResponseDto { Ok = true, StatusCode = HttpStatusCode.OK, Revision = 103 };
+                    },
+                    runPatch1,
+                    out _);
+                True(flushedPatch1, "First patch should flush");
+                Equal(1, firstPatchReq.Mutations.Count);
+
+                // The concurrent Status Patch must NOT have been merged & deleted with the InFlight Priority Patch!
+                var survivingAfterPatch = db.GetPendingCloudMutations(proj, bldA);
+                Equal(1, survivingAfterPatch.Count);
+                Equal("Patch", survivingAfterPatch[0].Kind);
+                True(survivingAfterPatch[0].ChangedFields.Contains("Status"), "Concurrent Status edit during InFlight Patch must survive");
+
+                // Flush second batch as TeamAdmin to verify N01 sends CustomFields for admin & clears remaining outbox.
+                var adminBindingA = new CloudSyncBinding { ApiBaseUrl = "https://portal.test", ProjectId = proj, BuildingId = bldA, EffectiveRole = "TeamAdmin" };
+                CloudDirectMutateRequestDto adminReq = null;
+                True(engine.FlushOutbox(
+                    adminBindingA,
+                    null,
+                    null,
+                    req => { adminReq = req; return new CloudDirectMutateResponseDto { Ok = true, StatusCode = HttpStatusCode.OK, Revision = 104 }; },
+                    new ChannelSyncRunResult(),
+                    out _), "Admin flush should succeed");
+                True(adminReq.CustomFields != null && adminReq.CustomFields.Count == 1, "Admin binding should include CustomFields");
+                Equal(0, db.GetPendingCloudMutationCount(proj, bldA));
+
+                // N02: Cross-thread UI edit running while ApplySnapshotToDatabase downloads media must NOT be suppressed.
+                var remoteImgId = Guid.NewGuid();
+                var snapWithMedia = new CloudDirectSnapshotResponseDto
+                {
+                    Ok = true,
+                    Revision = 105,
+                    Issues = new List<CloudDirectIssueDto>
+                    {
+                        new CloudDirectIssueDto
+                        {
+                            Id = issueA.Id.ToString("D"),
+                            DisplayId = "ISSUE-001",
+                            Title = "Building A Issue",
+                            Status = "InProgress",
+                            Priority = "Critical",
+                            UpdatedAtUtc = DateTime.UtcNow.ToString("o"),
+                            Images = new List<CloudDirectMediaRefDto>
+                            {
+                                new CloudDirectMediaRefDto { Id = remoteImgId.ToString("D"), ImageRole = "Before", MediaUrl = "/api/issues/media?test=1" }
+                            }
+                        }
+                    }
+                };
+                var concurrentIssue = new Issue("UI edit during download", "desc", IssueStatus.Open, IssuePriority.Normal, "Somchai");
+                byte[] fakePngBytes;
+                using (var bmp = new Bitmap(2, 2))
+                using (var ms = new MemoryStream())
+                {
+                    bmp.Save(ms, ImageFormat.Png);
+                    fakePngBytes = ms.ToArray();
+                }
+                engine.ApplySnapshotToDatabase(
+                    bindingA,
+                    snapWithMedia,
+                    downloadMediaFn: _ =>
+                    {
+                        Task.Run(() => db.Add(concurrentIssue)).GetAwaiter().GetResult();
+                        return fakePngBytes;
+                    },
+                    isPullOnly: false,
+                    previousRevision: 100,
+                    runResult: new ChannelSyncRunResult());
+                True(db.GetPendingCloudMutations(proj, bldA).Any(m => m.IssueId == concurrentIssue.Id), "UI edit during media download must be captured in PendingCloudMutations");
+                db.GetCloudSyncState(out _, out _, out appliedRev, out _, out _);
+                Equal(105L, appliedRev);
+
+                // Crash recovery: any lingering InFlight rows are recovered back to Pending on next Claim.
+                var claimedForCrash = db.ClaimPendingCloudMutations(proj, bldA, "crash-batch");
+                Equal(1, claimedForCrash.Count);
+                var reclaimedAfterCrash = db.ClaimPendingCloudMutations(proj, bldA, "retry-batch");
+                Equal(1, reclaimedAfterCrash.Count);
+                Equal("retry-batch", reclaimedAfterCrash[0].InFlightBatchId);
             });
         }
     }
