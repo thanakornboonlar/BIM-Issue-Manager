@@ -17,6 +17,17 @@ import {
   saveCachedBuildingIssues,
   type CachedBuildingIssuesRecord,
 } from "@/lib/building-issue-cache";
+import {
+  clearAllPendingOutbox,
+  filterRecoverableOutboxEntries,
+  isTransientPushError,
+  loadPendingOutboxForBuilding,
+  markPendingOutboxError,
+  removePendingOutboxEdits,
+  savePendingOutboxEdit,
+  type WebPendingOutboxEntry,
+  WEB_PENDING_OUTBOX_SCHEMA_VERSION,
+} from "@/lib/web-pending-outbox";
 import { hydrateIssueMediaDataUrls } from "@/lib/issue-media-client";
 import {
   createDebouncedPushCoalescer,
@@ -219,6 +230,17 @@ function usePortalState(supabaseReady: boolean) {
   const [lastCloudPullUtc, setLastCloudPullUtc] = useState<string | null>(null);
   const [lastCloudPushUtc, setLastCloudPushUtc] = useState<string | null>(null);
   const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
+  const [pendingOutboxCount, setPendingOutboxCount] = useState(0);
+  const [pendingOutboxError, setPendingOutboxError] = useState("");
+  const pendingOutboxCountRef = useRef(0);
+  const cloudSyncBusyRef = useRef(false);
+  cloudSyncBusyRef.current = cloudSyncBusy;
+  const replayingOutboxBuildingsRef = useRef<Set<string>>(new Set());
+  const hydratedOutboxBuildingsRef = useRef<Set<string>>(new Set());
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
+  const activeProjectIdRef = useRef(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
   const seenCloudPackageIdsRef = useRef<Set<string>>(new Set());
   const lastPullUtcByBuildingRef = useRef<Map<string, string>>(new Map());
   const cloudPullInFlightRef = useRef(new Map<string, Promise<void>>());
@@ -1294,18 +1316,57 @@ function usePortalState(supabaseReady: boolean) {
     return out;
   };
 
+  const getOutboxUserId = useCallback(() => {
+    return authUserRef.current?.id || authUserRef.current?.email || "";
+  }, []);
+
+  const recomputePendingOutboxCount = useCallback(() => {
+    let count = 0;
+    for (const buildingPending of pendingIssueEditsRef.current.values()) {
+      for (const edit of buildingPending.values()) {
+        if (!edit.accepted) count++;
+      }
+    }
+    pendingOutboxCountRef.current = count;
+    setPendingOutboxCount(count);
+    if (count === 0) {
+      setPendingOutboxError("");
+    }
+    return count;
+  }, []);
+
   const registerPendingIssueEdit = useCallback((
     buildingId: string,
     issue: BimIssueModel,
     previous?: BimIssueModel,
+    outboxMeta?: { projectId?: string; summary?: string },
   ): PendingIssueEdit => {
     const pending = pendingIssueEditsRef.current.get(buildingId) ?? new Map<string, PendingIssueEdit>();
     const existing = pending.get(issue.id);
     const mutation = { issue, previous: existing ? existing.previous : previous };
     pending.set(issue.id, mutation);
     pendingIssueEditsRef.current.set(buildingId, pending);
+
+    const outboxUserId = getOutboxUserId();
+    const outboxProjectId = outboxMeta?.projectId ?? activeProjectIdRef.current;
+    if (!isReadOnly && outboxUserId && outboxProjectId) {
+      const nowUtc = new Date().toISOString();
+      void savePendingOutboxEdit({
+        schemaVersion: WEB_PENDING_OUTBOX_SCHEMA_VERSION,
+        userId: outboxUserId,
+        projectId: outboxProjectId,
+        buildingId,
+        issueId: issue.id,
+        issue,
+        summary: outboxMeta?.summary || "Web Portal edit",
+        queuedAtUtc: nowUtc,
+        updatedAtUtc: issue.updatedAtUtc || nowUtc,
+        attempts: 0,
+      });
+    }
+    recomputePendingOutboxCount();
     return mutation;
-  }, []);
+  }, [getOutboxUserId, isReadOnly, recomputePendingOutboxCount]);
 
   const pushWebUpdatesToCloud = useCallback(
     async (
@@ -1382,7 +1443,10 @@ function usePortalState(supabaseReady: boolean) {
       const stagedImport = isDelta ? undefined : stagedIssueImportsRef.current.get(b.id);
       const previousIssues = activeProject?.id === p.id && activeBuilding?.id === b.id ? activeBuilding.issues : undefined;
       const mutations = editedIssues.map((issue) => registerPendingIssueEdit(
-        b.id, issue, previousIssues?.find((previous) => previous.id === issue.id)
+        b.id,
+        issue,
+        previousIssues?.find((previous) => previous.id === issue.id),
+        { projectId: p.id, summary: summaryOverride || "Web Portal update" }
       ));
       const previousPush = issuePushQueuesRef.current.get(b.id);
       let completePush!: () => void;
@@ -1392,6 +1456,9 @@ function usePortalState(supabaseReady: boolean) {
       setCloudSyncBusy(true);
       setSyncError("");
       let accepted = false;
+      let lastFailureStatus: number | null = null;
+      let lastFailureIsNetwork = false;
+      let lastFailureMsg = "";
       try {
         let issuesToExport = editedIssues;
         if (!isDelta) {
@@ -1462,6 +1529,27 @@ function usePortalState(supabaseReady: boolean) {
               canonicalDisplayIds,
             });
           }
+          const outboxUserId = getOutboxUserId();
+          if (outboxUserId) {
+            const expectedMap: Record<string, string> = {};
+            const idsToRemove: string[] = [];
+            for (const mutation of mutations) {
+              idsToRemove.push(mutation.issue.id);
+              if (mutation.issue.updatedAtUtc) {
+                expectedMap[mutation.issue.id] = mutation.issue.updatedAtUtc;
+              }
+            }
+            if (deletion?.issueId) {
+              idsToRemove.push(deletion.issueId);
+            }
+            if (idsToRemove.length > 0) {
+              void removePendingOutboxEdits(outboxUserId, b.id, idsToRemove, {
+                expectedUpdatedAtUtcByIssueId: expectedMap,
+              });
+            }
+          }
+          recomputePendingOutboxCount();
+          setPendingOutboxError("");
           const nowPushUtc = new Date().toISOString();
           if (finalPkgId) {
             seenCloudPackageIdsRef.current.add(finalPkgId);
@@ -1594,6 +1682,9 @@ function usePortalState(supabaseReady: boolean) {
                   const errMsg =
                     errBody.error ||
                     `Failed to save .bimsync metadata to Supabase (HTTP ${commitRes.status})`;
+                  lastFailureStatus = commitRes.status;
+                  lastFailureIsNetwork = false;
+                  lastFailureMsg = errMsg;
                   if (commitRes.status >= 400) {
                     setSyncError(errMsg);
                     if (options?.throwOnError) {
@@ -1607,6 +1698,8 @@ function usePortalState(supabaseReady: boolean) {
                   lang === "th"
                     ? `อัปโหลด .bimsync ขึ้น Cloudflare R2 ไม่สำเร็จ (HTTP ${putRes.status})`
                     : `R2 upload failed for .bimsync (HTTP ${putRes.status})`;
+                lastFailureStatus = putRes.status;
+                lastFailureMsg = r2ErrMsg;
                 if (options?.throwOnError) {
                   throw new Error(r2ErrMsg);
                 }
@@ -1616,6 +1709,8 @@ function usePortalState(supabaseReady: boolean) {
             const preErr = (await preRes.json().catch(() => ({}))) as { error?: string };
             if (preRes.status >= 400 && preRes.status !== 503) {
               r2ErrMsg = preErr.error || `Cloud presign failed (HTTP ${preRes.status})`;
+              lastFailureStatus = preRes.status;
+              lastFailureMsg = r2ErrMsg;
               if (options?.throwOnError) {
                 throw new Error(r2ErrMsg);
               }
@@ -1626,6 +1721,12 @@ function usePortalState(supabaseReady: boolean) {
             r2Err instanceof Error
               ? r2Err.message
               : "Network error while uploading .bimsync to Cloudflare R2.";
+          if (lastFailureStatus === null) {
+            lastFailureIsNetwork = true;
+          }
+          if (!lastFailureMsg) {
+            lastFailureMsg = r2ErrMsg;
+          }
           if (options?.throwOnError) {
             throw r2Err instanceof Error ? r2Err : new Error(r2ErrMsg);
           }
@@ -1637,6 +1738,12 @@ function usePortalState(supabaseReady: boolean) {
               lang === "th"
                 ? `แพ็กเกจ .bimsync (${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB) ใหญ่เกินขีดจำกัด API (โปรดตรวจสอบ Cloudflare R2 / CORS)`
                 : `Cloud Sync package (${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB) exceeds serverless API limit (verify Cloudflare R2 / CORS).`;
+            if (!lastFailureMsg) {
+              lastFailureMsg = r2ErrMsg || sizeMsg;
+            }
+            if (lastFailureStatus === null && !lastFailureIsNetwork) {
+              lastFailureStatus = 413;
+            }
             setSyncError(r2ErrMsg || sizeMsg);
             if (options?.throwOnError) {
               throw new Error(r2ErrMsg || sizeMsg);
@@ -1686,6 +1793,9 @@ function usePortalState(supabaseReady: boolean) {
               (lang === "th"
                 ? `บันทึก .bimsync ลง Cloud ไม่สำเร็จ (HTTP ${res.status})`
                 : `Failed to save .bimsync package (HTTP ${res.status})`);
+            lastFailureStatus = res.status;
+            lastFailureIsNetwork = false;
+            lastFailureMsg = errMsg;
             setSyncError(errMsg);
             if (options?.throwOnError) {
               throw new Error(errMsg);
@@ -1699,29 +1809,61 @@ function usePortalState(supabaseReady: boolean) {
             : lang === "th"
               ? "อัปโหลด .bimsync ขึ้น Cloud ไม่สำเร็จ"
               : "Failed to upload .bimsync package to Cloud.";
+        if (lastFailureStatus === null) {
+          lastFailureIsNetwork = true;
+        }
+        if (!lastFailureMsg) {
+          lastFailureMsg = msg;
+        }
         setSyncError(msg);
         if (options?.throwOnError) {
           throw err instanceof Error ? err : new Error(msg);
         }
       } finally {
-        for (const mutation of accepted ? [] : mutations) {
-          const editedIssue = mutation.issue;
-          const pending = pendingIssueEditsRef.current.get(b.id);
-          if (discardFailedIssueEdit(pending, editedIssue.id, mutation)) {
-            issueRevisionsRef.current.delete(b.id);
-            const previous = mutation.previous;
-            updateBuilding(p.id, b.id, (current) => ({
-              ...current,
-              issues: current.issues.flatMap(issue => issue !== editedIssue ? [issue] : previous ? [previous] : []),
-            }));
+        if (!accepted && mutations.length > 0) {
+          const transient = isTransientPushError(lastFailureStatus, lastFailureIsNetwork);
+          const outboxUserId = getOutboxUserId();
+          if (!transient) {
+            const discardedIds: string[] = [];
+            const discardedMap: Record<string, string> = {};
+            for (const mutation of mutations) {
+              const editedIssue = mutation.issue;
+              const pending = pendingIssueEditsRef.current.get(b.id);
+              if (discardFailedIssueEdit(pending, editedIssue.id, mutation)) {
+                discardedIds.push(editedIssue.id);
+                if (editedIssue.updatedAtUtc) {
+                  discardedMap[editedIssue.id] = editedIssue.updatedAtUtc;
+                }
+                issueRevisionsRef.current.delete(b.id);
+                const previous = mutation.previous;
+                updateBuilding(p.id, b.id, (current) => ({
+                  ...current,
+                  issues: current.issues.flatMap(issue => issue !== editedIssue ? [issue] : previous ? [previous] : []),
+                }));
+              }
+            }
+            if (outboxUserId && discardedIds.length > 0) {
+              void removePendingOutboxEdits(outboxUserId, b.id, discardedIds, {
+                expectedUpdatedAtUtcByIssueId: discardedMap,
+              });
+            }
+          } else {
+            const failedIds = mutations.map((m) => m.issue.id);
+            if (outboxUserId && failedIds.length > 0) {
+              void markPendingOutboxError(outboxUserId, b.id, failedIds, lastFailureMsg);
+            }
+            if (lastFailureMsg) {
+              setPendingOutboxError(lastFailureMsg);
+            }
           }
         }
+        recomputePendingOutboxCount();
         setCloudSyncBusy(false);
         completePush();
         if (issuePushQueuesRef.current.get(b.id) === queuedPush) issuePushQueuesRef.current.delete(b.id);
       }
     },
-    [activeProject, activeBuilding, isReadOnly, authUser, projectMembers, lang, registerPendingIssueEdit, updateBuilding, authFetch]
+    [activeProject, activeBuilding, isReadOnly, authUser, projectMembers, lang, registerPendingIssueEdit, updateBuilding, authFetch, getOutboxUserId, recomputePendingOutboxCount]
   );
 
   const pushWebUpdatesRef = useRef(pushWebUpdatesToCloud);
@@ -1745,7 +1887,10 @@ function usePortalState(supabaseReady: boolean) {
     const previous = activeBuilding?.id === building.id
       ? activeBuilding.issues.find((issue) => issue.id === changedIssueId)
       : undefined;
-    registerPendingIssueEdit(building.id, editedIssue, previous);
+    registerPendingIssueEdit(building.id, editedIssue, previous, {
+      projectId: project.id,
+      summary,
+    });
     debouncedPushCoalescerRef.current ??= createDebouncedPushCoalescer<ProjectWorkspace, BuildingWorkspace>({
       onFlush(batch) {
         const pending = pendingIssueEditsRef.current.get(batch.building.id);
@@ -1765,16 +1910,78 @@ function usePortalState(supabaseReady: boolean) {
     debouncedPushCoalescerRef.current.enqueue(building.id, { project, building, changedIssueId, summary });
   }, [activeBuilding, effectiveReadOnly, registerPendingIssueEdit]);
 
+  const retryPendingOutboxNow = useCallback(async () => {
+    if (isReadOnly) return;
+    debouncedPushCoalescerRef.current?.flushAll();
+    const curProjects = projectsRef.current;
+    const tasks: Promise<void>[] = [];
+    for (const [bId, pendingMap] of pendingIssueEditsRef.current.entries()) {
+      const unaccepted = Array.from(pendingMap.values()).filter((edit) => !edit.accepted);
+      if (unaccepted.length === 0 || issuePushQueuesRef.current.has(bId)) continue;
+      let targetProj: ProjectWorkspace | undefined;
+      let targetBld: BuildingWorkspace | undefined;
+      for (const proj of curProjects) {
+        const found = proj.buildings.find((bld) => bld.id === bId);
+        if (found) {
+          targetProj = proj;
+          targetBld = found;
+          break;
+        }
+      }
+      if (!targetProj || !targetBld) continue;
+      const mergedIssues = overlayPendingIssueEdits(
+        targetBld.issues,
+        new Map(unaccepted.map((e) => [e.issue.id, e])),
+        new Set()
+      );
+      tasks.push(
+        pushWebUpdatesRef.current(
+          targetProj,
+          { ...targetBld, issues: mergedIssues },
+          undefined,
+          { changedIssueIds: unaccepted.map((e) => e.issue.id), fromDebouncedBatch: true }
+        )
+      );
+    }
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
+    }
+  }, [isReadOnly]);
+
   useEffect(() => {
     const flushWhenHidden = () => {
       if (document.visibilityState === "hidden") debouncedPushCoalescerRef.current?.flushAll();
     };
-    document.addEventListener("visibilitychange", flushWhenHidden);
-    return () => {
-      document.removeEventListener("visibilitychange", flushWhenHidden);
+    const flushOnPageHide = () => {
       debouncedPushCoalescerRef.current?.flushAll();
     };
-  }, []);
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      const hasPendingWork =
+        pendingOutboxCountRef.current > 0 ||
+        cloudSyncBusyRef.current ||
+        Boolean(debouncedPushCoalescerRef.current?.hasPending());
+      if (!hasPendingWork) return;
+      debouncedPushCoalescerRef.current?.flushAll();
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    const handleOnline = () => {
+      if (pendingOutboxCountRef.current > 0) {
+        void retryPendingOutboxNow();
+      }
+    };
+    document.addEventListener("visibilitychange", flushWhenHidden);
+    window.addEventListener("pagehide", flushOnPageHide);
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", flushWhenHidden);
+      window.removeEventListener("pagehide", flushOnPageHide);
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      window.removeEventListener("online", handleOnline);
+      debouncedPushCoalescerRef.current?.flushAll();
+    };
+  }, [retryPendingOutboxNow]);
 
   useEffect(() => {
     const buildingId = activeBuilding?.id;
@@ -1782,6 +1989,82 @@ function usePortalState(supabaseReady: boolean) {
       if (buildingId) debouncedPushCoalescerRef.current?.flush(buildingId);
     };
   }, [activeBuilding?.id]);
+
+  const hydrateAndReplayBuildingOutbox = useCallback(async (params: {
+    project: ProjectWorkspace;
+    building: BuildingWorkspace;
+    baseIssues: BimIssueModel[];
+    deletedIds: ReadonlySet<string>;
+    isCurrentPull: () => boolean;
+  }): Promise<{ overlaidIssues?: BimIssueModel[] }> => {
+    const { project: proj, building: bld, baseIssues, deletedIds, isCurrentPull } = params;
+    const outboxUserId = getOutboxUserId();
+    const curUser = authUserRef.current;
+    const canReplayOutbox =
+      !isReadOnly &&
+      Boolean(outboxUserId) &&
+      Boolean(curUser) &&
+      (curUser!.isDemo || canEditProjectContent(curUser, proj.id, projectMembersRef.current));
+    if (!canReplayOutbox || hydratedOutboxBuildingsRef.current.has(bld.id)) {
+      return {};
+    }
+    const persisted = await loadPendingOutboxForBuilding(outboxUserId, bld.id);
+    if (!isCurrentPull()) return {};
+    hydratedOutboxBuildingsRef.current.add(bld.id);
+    if (persisted.length === 0) return {};
+
+    const { toReplay, staleIds } = filterRecoverableOutboxEntries(persisted, {
+      serverIssues: baseIssues,
+      deletedIssueIds: deletedIds,
+    });
+    if (staleIds.length > 0) {
+      void removePendingOutboxEdits(outboxUserId, bld.id, staleIds);
+    }
+    if (toReplay.length === 0) return {};
+
+    let pending = pendingIssueEditsRef.current.get(bld.id);
+    if (!pending) {
+      pending = new Map<string, PendingIssueEdit>();
+      pendingIssueEditsRef.current.set(bld.id, pending);
+    }
+    const baseById = new Map(baseIssues.map((iss) => [iss.id, iss]));
+    const newlyHydrated: WebPendingOutboxEntry[] = [];
+    for (const entry of toReplay) {
+      if (!pending.has(entry.issueId)) {
+        pending.set(entry.issueId, {
+          issue: entry.issue,
+          previous: baseById.get(entry.issueId),
+        });
+        newlyHydrated.push(entry);
+      }
+    }
+    const overlaidIssues = overlayPendingIssueEdits(baseIssues, pending, deletedIds);
+    recomputePendingOutboxCount();
+
+    if (
+      newlyHydrated.length > 0 &&
+      !reAuthModalOpenRef.current &&
+      !issuePushQueuesRef.current.has(bld.id) &&
+      !replayingOutboxBuildingsRef.current.has(bld.id) &&
+      (typeof navigator === "undefined" || navigator.onLine !== false)
+    ) {
+      replayingOutboxBuildingsRef.current.add(bld.id);
+      const replayIds = newlyHydrated.map((entry) => entry.issueId);
+      const replaySummary = newlyHydrated[0].summary;
+      void Promise.resolve()
+        .then(() =>
+          pushWebUpdatesRef.current(proj, { ...bld, issues: overlaidIssues }, replaySummary, {
+            changedIssueIds: replayIds,
+            fromDebouncedBatch: true,
+          })
+        )
+        .finally(() => {
+          replayingOutboxBuildingsRef.current.delete(bld.id);
+        });
+    }
+
+    return { overlaidIssues };
+  }, [getOutboxUserId, isReadOnly, recomputePendingOutboxCount]);
 
   const pullCloudUpdatesForBuilding = useCallback(
     async (
@@ -1865,6 +2148,26 @@ function usePortalState(supabaseReady: boolean) {
         if (!("fallbackToLegacyPull" in snapshot)) {
           markLoad("loaded");
           if ("unchanged" in snapshot) {
+            const baseForUnchanged = b.issues.length ? b.issues : cached?.projectId === p.id ? cached.issues : [];
+            const unchangedDeletes = legacyIssueTombstonesRef.current.get(b.id) ?? new Set<string>();
+            const { overlaidIssues } = await hydrateAndReplayBuildingOutbox({
+              project: p,
+              building: b,
+              baseIssues: baseForUnchanged,
+              deletedIds: unchangedDeletes,
+              isCurrentPull,
+            });
+            if (!isCurrentPull()) return;
+            if (overlaidIssues) {
+              setProjects((prev) => prev.map((proj) => proj.id !== p.id ? proj : ({
+                ...proj,
+                buildings: proj.buildings.map((current) => current.id !== b.id ? current : ({
+                  ...current,
+                  issues: overlaidIssues,
+                  issueSummary: computeBuildingIssueSummary(overlaidIssues, current.issueSummary ?? undefined),
+                })),
+              })));
+            }
             if (!silent) setLastCloudPullUtc(snapshot.serverTimeUtc);
             return;
           }
@@ -1890,9 +2193,8 @@ function usePortalState(supabaseReady: boolean) {
             ...committedDeletes,
             ...Array.from(staged?.deletedIds ?? [], (id) => id.toLowerCase()),
           ]);
-          let issueRows = issuesWithImports;
+          const projectedById = new Map(projectedIssues.map((issue) => [issue.id, issue]));
           if (pending?.size) {
-            const projectedById = new Map(projectedIssues.map((issue) => [issue.id, issue]));
             for (const [id, edit] of pending) {
               if (
                 shouldEvictAcceptedPendingEdit(edit, {
@@ -1905,8 +2207,18 @@ function usePortalState(supabaseReady: boolean) {
                 pending.delete(id);
               }
             }
-            issueRows = overlayPendingIssueEdits(issuesWithImports, pending, deletedIds);
           }
+          const { overlaidIssues } = await hydrateAndReplayBuildingOutbox({
+            project: p,
+            building: b,
+            baseIssues: issuesWithImports,
+            deletedIds,
+            isCurrentPull,
+          });
+          if (!isCurrentPull()) return;
+          const issueRows = overlaidIssues
+            ?? (pending?.size ? overlayPendingIssueEdits(issuesWithImports, pending, deletedIds) : issuesWithImports);
+          recomputePendingOutboxCount();
           if (!stagedAtFetch || latestStage) {
             issueRevisionsRef.current.set(b.id, { revision: snapshot.revision, mediaExpiresAtUtc: snapshot.mediaExpiresAtUtc });
           }
@@ -2067,9 +2379,9 @@ function usePortalState(supabaseReady: boolean) {
           }
           legacyIssueTombstonesRef.current.set(b.id, tombstones);
           const pending = pendingIssueEditsRef.current.get(b.id);
+          const mergedById = new Map(computedMergedIssues.map((iss) => [iss.id, iss]));
           if (pending?.size) {
             const pulledPkgIds = new Set(parsedPackages.map(({ pkg }) => pkg.packageId).filter(Boolean));
-            const mergedById = new Map(computedMergedIssues.map((iss) => [iss.id, iss]));
             for (const [id, edit] of pending) {
               if (
                 tombstones.has(id.toLowerCase()) ||
@@ -2083,6 +2395,15 @@ function usePortalState(supabaseReady: boolean) {
               }
             }
           }
+          await hydrateAndReplayBuildingOutbox({
+            project: p,
+            building: b,
+            baseIssues: computedMergedIssues,
+            deletedIds: tombstones,
+            isCurrentPull,
+          });
+          if (!isCurrentPull()) return;
+          recomputePendingOutboxCount();
 
           const nextSummary = computeBuildingIssueSummary(computedMergedIssues, {
             lastPackageId:
@@ -2212,7 +2533,7 @@ function usePortalState(supabaseReady: boolean) {
         }
       }
     },
-    [isTH, isReadOnly, authFetch]
+    [isTH, isReadOnly, authFetch, hydrateAndReplayBuildingOutbox, recomputePendingOutboxCount]
   );
 
   const pullCloudUpdatesNow = useCallback(
@@ -2494,15 +2815,15 @@ function usePortalState(supabaseReady: boolean) {
   );
 
   const persistBuildingToCloud = useCallback(
-    async (projId: string, bldId: string, patch: BuildingMetadataPatch) => {
+    async (projId: string, bldId: string, patch: BuildingMetadataPatch): Promise<boolean> => {
       if (
         isReadOnly ||
         (!authUser?.isDemo && !canManageBuildingsOrModels(authUser, projId, projectMembers))
       ) {
-        return;
+        return false;
       }
       const tok = authAccessTokenRef.current;
-      if (supabaseReady && !tok && !authUserRef.current) return;
+      if (supabaseReady && !tok && !authUserRef.current) return false;
       setCloudWorkspaceStatus("saving");
       try {
         const res = await authFetch(
@@ -2519,17 +2840,31 @@ function usePortalState(supabaseReady: boolean) {
         );
         if (!res.ok) {
           const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-          if (errBody.error) setSyncError(errBody.error);
+          setSyncError(
+            errBody.error ||
+              (lang === "th"
+                ? `บันทึกข้อมูลอาคารลง Cloud ไม่สำเร็จ (HTTP ${res.status})`
+                : `Failed to save building metadata to Cloud (HTTP ${res.status})`)
+          );
           setCloudWorkspaceStatus("error");
-          return;
+          return false;
         }
         setCloudLastSyncUtc(new Date().toISOString());
         setCloudWorkspaceStatus("saved");
-      } catch {
+        return true;
+      } catch (err) {
+        setSyncError(
+          err instanceof Error
+            ? err.message
+            : lang === "th"
+              ? "เชื่อมต่อ Cloud ไม่สำเร็จระหว่างบันทึกข้อมูลอาคาร"
+              : "Network error while saving building metadata to Cloud."
+        );
         setCloudWorkspaceStatus("error");
+        return false;
       }
     },
-    [isReadOnly, supabaseReady, authUser, projectMembers, authFetch]
+    [isReadOnly, supabaseReady, authUser, projectMembers, authFetch, lang]
   );
 
   const handleCreateProject = async (input: {
@@ -2679,7 +3014,13 @@ function usePortalState(supabaseReady: boolean) {
     legacyIssueTombstonesRef.current.clear();
     setIssueLoadStates({});
     hydratedCloudBuildingIdsRef.current.clear();
+    hydratedOutboxBuildingsRef.current.clear();
+    replayingOutboxBuildingsRef.current.clear();
+    pendingOutboxCountRef.current = 0;
+    setPendingOutboxCount(0);
+    setPendingOutboxError("");
     void clearAllCachedBuildingIssues();
+    void clearAllPendingOutbox();
     setProjects([]);
     setProjectMembers([]);
     setCloudDirectories(undefined);
@@ -3494,6 +3835,9 @@ function usePortalState(supabaseReady: boolean) {
     lastCloudPullUtc,
     lastCloudPushUtc,
     cloudSyncBusy,
+    pendingOutboxCount,
+    pendingOutboxError,
+    retryPendingOutboxNow,
     lastPullUtcByBuildingRef,
     hydratedCloudBuildingIdsRef,
     cloudWorkspaceStatus,

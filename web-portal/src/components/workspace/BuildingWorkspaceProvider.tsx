@@ -4,6 +4,11 @@ import { mergeSourceHistory } from "@/lib/issue-snapshot-merge";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ParsedBimsyncPackage } from "@/lib/bimsync-parser";
 import type { IfcPreflightResult } from "@/lib/ifc-preflight";
+import {
+  applyBatchModelRemovalResult,
+  deleteCloudModelBatch,
+  deleteCloudModelEntry,
+} from "@/lib/cloud-model-delete";
 import { uploadFileToPresignedUrl, type CloudUploadProgress } from "@/lib/r2-client-upload";
 import type { ViewportCommandAction } from "@/components/TrackAViewport";
 import {
@@ -57,6 +62,7 @@ function useBuildingState() {
     reAuthModalOpen,
     reAuthResumeNonce,
     issueLoadStates,
+    setSyncError,
     showActionToast,
     activeProject,
     effectiveCanManageBuildings,
@@ -111,6 +117,7 @@ function useBuildingState() {
   const [publicationFilter, setPublicationFilter] = useState<"all" | "published" | "draft">("all");
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const lifecycleInFlight = useRef(false);
+  const removingModelIdsRef = useRef<Set<string>>(new Set());
   const [selectedIssueId, rememberIssueId] = useState("");
   const [clearedQueryIssue, setClearedQueryIssue] = useState<string | null>(null);
   const queryIssue = routeTab === "3d" ? resolveIssueIdFromQuery(issues, search.get("issue")) : null;
@@ -1103,11 +1110,54 @@ function useBuildingState() {
     });
   };
 
-  const handleWizardRemoveIfcModels = async () => {
-    if (!activeProject || !activeBuilding || effectiveReadOnly) return;
+  const handleWizardRemoveIfcModels = async (): Promise<boolean> => {
+    if (!activeProject || !activeBuilding || effectiveReadOnly) return false;
     const pId = activeProject.id;
     const bId = activeBuilding.id;
     const existingModels = activeBuilding.federatedModels.filter((m) => m.sourceKind !== "demo");
+    const hasCloudModels = existingModels.some((m) => Boolean(m.cloudId || m.r2Key));
+
+    if (effectiveCanManageBuildings && hasCloudModels) {
+      const tok = authAccessTokenRef.current;
+      const authHdrs: Record<string, string> = tok ? { Authorization: `Bearer ${tok}` } : {};
+      const batchResult = await deleteCloudModelBatch(existingModels, {
+        projectId: pId,
+        buildingId: bId,
+        authHeaders: authHdrs,
+        fetcher: (url, init) => authFetch(url, init, { mode: "interactive" }),
+      });
+
+      if (!batchResult.allSucceeded) {
+        updateBuilding(pId, bId, (b) => applyBatchModelRemovalResult(b, batchResult));
+        const firstErr = batchResult.failed[0]?.error || (isTH ? "เชื่อมต่อ Cloud ไม่สำเร็จ" : "Cloud error");
+        const errMsg = isTH
+          ? `ลบโมเดลบน Cloud ไม่สำเร็จ ${batchResult.failed.length}/${existingModels.length} ไฟล์ (${firstErr}) — ระบบคงโมเดลและข้อมูลกริดเดิมไว้`
+          : `Failed to remove ${batchResult.failed.length}/${existingModels.length} model(s) on Cloud (${firstErr}). Remaining models and grid metadata were kept.`;
+        setSyncError(errMsg);
+        showActionToast(errMsg);
+        return false;
+      }
+    }
+
+    const metaSaved = await persistBuildingToCloud(pId, bId, {
+      ifcGridAxes: [],
+      ifcStoreys: [],
+      ifcBoundsMeters: null,
+      ifcMeshCount: 0,
+      ifcUnitLabel: "",
+    });
+    if (!metaSaved) {
+      // Cloud models were already deleted if any existed; strip deleted models locally but keep toast clear.
+      updateBuilding(pId, bId, (b) => ({
+        ...b,
+        federatedModels: b.federatedModels.filter((m) => m.sourceKind === "demo"),
+      }));
+      const warnMsg = isTH
+        ? "ลบไฟล์โมเดลแล้ว แต่ล้างข้อมูลกริด/ชั้นบน Cloud ไม่สำเร็จ"
+        : "Deleted Cloud models, but failed to clear grid/storey metadata on Cloud.";
+      showActionToast(warnMsg);
+      return false;
+    }
 
     updateBuilding(pId, bId, (b) => ({
       ...b,
@@ -1118,36 +1168,10 @@ function useBuildingState() {
       ifcMeshCount: 0,
       ifcUnitLabel: undefined,
     }));
-
-    const tok = authAccessTokenRef.current;
-    const authHdrs: Record<string, string> = tok ? { Authorization: `Bearer ${tok}` } : {};
-    await Promise.all(
-      existingModels.map(async (m) => {
-        try {
-          const sp = m.cloudId
-            ? new URLSearchParams({ id: m.cloudId })
-            : new URLSearchParams({ projectId: pId, buildingId: bId, fileName: m.name });
-          await authFetch(
-            `/api/cloud-models?${sp.toString()}`,
-            {
-              method: "DELETE",
-              headers: authHdrs,
-            },
-            { mode: "interactive" }
-          );
-        } catch {
-          // ignore individual network failure
-        }
-      })
+    showActionToast(
+      isTH ? "ล้างรายการโมเดลและข้อมูลกริดบน Cloud แล้ว" : "Cleared IFC models and grid metadata on Cloud"
     );
-
-    await persistBuildingToCloud(pId, bId, {
-      ifcGridAxes: [],
-      ifcStoreys: [],
-      ifcBoundsMeters: null,
-      ifcMeshCount: 0,
-      ifcUnitLabel: "",
-    });
+    return true;
   };
 
   const handleWizardApplyBimsyncImport = async (
@@ -1288,43 +1312,47 @@ function useBuildingState() {
     });
   };
 
-  const handleRemoveModel = async (model: FederatedModelEntry) => {
+  const handleRemoveModel = async (model: FederatedModelEntry): Promise<boolean> => {
     const p = activeProject;
     const b = activeBuilding;
-    if (!p || !b) return;
-    updateBuilding(p.id, b.id, (curBld) => ({
-      ...curBld,
-      federatedModels: curBld.federatedModels.filter((m) => m.id !== model.id),
-    }));
+    if (!p || !b) return false;
+    if (removingModelIdsRef.current.has(model.id)) return false;
+    removingModelIdsRef.current.add(model.id);
 
-    if (!effectiveReadOnly && effectiveCanManageBuildings && (model.cloudId || model.r2Key)) {
-      const authHdrs: Record<string, string> = authAccessTokenRef.current
-        ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
-        : {};
-      try {
-        const sp = model.cloudId
-          ? new URLSearchParams({ id: model.cloudId })
-          : new URLSearchParams({
-            projectId: p.id,
-            buildingId: b.id,
-            fileName: model.name,
-          });
-        await authFetch(
-          `/api/cloud-models?${sp.toString()}`,
-          {
-            method: "DELETE",
-            headers: authHdrs,
-          },
-          { mode: "interactive" }
-        );
-      } catch {
-        // local removal already applied
+    try {
+      if (!effectiveReadOnly && effectiveCanManageBuildings && (model.cloudId || model.r2Key)) {
+        const authHdrs: Record<string, string> = authAccessTokenRef.current
+          ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
+          : {};
+        const outcome = await deleteCloudModelEntry(model, {
+          projectId: p.id,
+          buildingId: b.id,
+          authHeaders: authHdrs,
+          fetcher: (url, init) => authFetch(url, init, { mode: "interactive" }),
+        });
+        if (!outcome.ok) {
+          const reason = outcome.error || (isTH ? "เชื่อมต่อ Cloud ไม่สำเร็จ" : "Cloud error");
+          const errMsg = isTH
+            ? `ลบโมเดล "${model.name}" จาก Cloud ไม่สำเร็จ: ${reason}`
+            : `Failed to delete model "${model.name}" from Cloud: ${reason}`;
+          setSyncError(errMsg);
+          showActionToast(errMsg);
+          return false;
+        }
       }
-    }
 
-    showActionToast(
-      isTH ? `ลบโมเดล ${model.name} แล้ว` : `Removed model ${model.name}`
-    );
+      updateBuilding(p.id, b.id, (curBld) => ({
+        ...curBld,
+        federatedModels: curBld.federatedModels.filter((m) => m.id !== model.id),
+      }));
+
+      showActionToast(
+        isTH ? `ลบโมเดล ${model.name} แล้ว` : `Removed model ${model.name}`
+      );
+      return true;
+    } finally {
+      removingModelIdsRef.current.delete(model.id);
+    }
   };
 
   const handlePublishModelToCloudR2 = useCallback(

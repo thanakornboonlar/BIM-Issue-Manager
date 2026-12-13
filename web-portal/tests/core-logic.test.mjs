@@ -10678,3 +10678,267 @@ test("Admin-only Closed issue visibility across canViewIssueOnWeb, APIs, media g
   const reportSrc = fs.readFileSync(path.join(rootDir, "src/components/ClearanceReportPanel.tsx"), "utf8");
   assert.ok(reportSrc.includes("includeClosed"), "ClearanceReportPanel must hide Closed status chips and KPI card for non-admin");
 });
+
+test("Phase 3 R07: safe IFC model deletion verifies HTTP status and rolls back / preserves grid metadata on failure", async () => {
+  const cloudModelDelete = loadTsModule("src/lib/cloud-model-delete.ts", { "./types": {} });
+
+  // 1. Local-only model skips Cloud DELETE call
+  let calls = 0;
+  const localOutcome = await cloudModelDelete.deleteCloudModelEntry(
+    { id: "m-local", name: "local.ifc" },
+    {
+      projectId: "proj-1",
+      buildingId: "bld-1",
+      fetcher: async () => {
+        calls++;
+        throw new Error("Should not fetch");
+      },
+    }
+  );
+  assert.equal(localOutcome.ok, true);
+  assert.equal(calls, 0);
+
+  // 2. HTTP 404 is treated as idempotently deleted
+  const missingOutcome = await cloudModelDelete.deleteCloudModelEntry(
+    { id: "m-404", cloudId: "cm-404", name: "missing.ifc" },
+    {
+      projectId: "proj-1",
+      buildingId: "bld-1",
+      fetcher: async () => ({ ok: false, status: 404, json: async () => ({ ok: false, error: "Not found" }) }),
+    }
+  );
+  assert.equal(missingOutcome.ok, true);
+  assert.equal(missingOutcome.alreadyMissing, true);
+
+  // 3. HTTP 502 / 403 / ok:false / network throw return ok:false with message
+  const err502 = await cloudModelDelete.deleteCloudModelEntry(
+    { id: "m-502", r2Key: "models/a.ifc", name: "arch.ifc" },
+    {
+      projectId: "proj-1",
+      buildingId: "bld-1",
+      fetcher: async () => ({ ok: false, status: 502, json: async () => ({ ok: false, error: "R2 unavailable" }) }),
+    }
+  );
+  assert.equal(err502.ok, false);
+  assert.match(err502.error, /R2 unavailable/);
+
+  const netErr = await cloudModelDelete.deleteCloudModelEntry(
+    { id: "m-net", cloudId: "cm-net", name: "mep.ifc" },
+    {
+      projectId: "proj-1",
+      buildingId: "bld-1",
+      fetcher: async () => {
+        throw new Error("ECONNRESET");
+      },
+    }
+  );
+  assert.equal(netErr.ok, false);
+  assert.match(netErr.error, /ECONNRESET/);
+
+  // 4. Batch partial failure removes only succeeded model & preserves grid/storey metadata
+  const models = [
+    { id: "m1", cloudId: "cm1", name: "arch.ifc", discipline: "ARC", versionTag: "v1", fileHash: "h1", sizeBytes: 10, visible: true, elementCount: 1, sourceKind: "ifc" },
+    { id: "m2", cloudId: "cm2", name: "str.ifc", discipline: "STR", versionTag: "v1", fileHash: "h2", sizeBytes: 10, visible: true, elementCount: 1, sourceKind: "ifc" },
+  ];
+  const buildingSnap = {
+    federatedModels: models,
+    ifcGridAxes: [{ name: "A", axis: "X", startM: [0, 0, 0], endM: [10, 0, 0] }],
+    ifcStoreys: [{ name: "Level 1", elevationMeters: 0 }],
+    ifcBoundsMeters: { minX: 0, minY: 0, minZ: 0, maxX: 10, maxY: 10, maxZ: 5 },
+    ifcMeshCount: 42,
+    ifcUnitLabel: "m",
+  };
+
+  const partialBatch = await cloudModelDelete.deleteCloudModelBatch(models, {
+    projectId: "proj-1",
+    buildingId: "bld-1",
+    fetcher: async (url) => {
+      if (url.includes("cm1")) {
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      return { ok: false, status: 502, json: async () => ({ ok: false, error: "Supabase timeout" }) };
+    },
+  });
+  assert.equal(partialBatch.allSucceeded, false);
+  assert.equal(partialBatch.failed.length, 1);
+  const afterPartial = cloudModelDelete.applyBatchModelRemovalResult(buildingSnap, partialBatch);
+  assert.deepEqual(afterPartial.federatedModels.map((m) => m.id), ["m2"]);
+  assert.equal(afterPartial.ifcGridAxes.length, 1);
+  assert.equal(afterPartial.ifcStoreys.length, 1);
+  assert.equal(afterPartial.ifcMeshCount, 42);
+
+  // 5. Full batch success removes all models AND clears IFC metadata
+  const fullBatch = await cloudModelDelete.deleteCloudModelBatch(models, {
+    projectId: "proj-1",
+    buildingId: "bld-1",
+    fetcher: async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }),
+  });
+  assert.equal(fullBatch.allSucceeded, true);
+  const afterFull = cloudModelDelete.applyBatchModelRemovalResult(buildingSnap, fullBatch);
+  assert.equal(afterFull.federatedModels.length, 0);
+  assert.equal(afterFull.ifcGridAxes.length, 0);
+  assert.equal(afterFull.ifcStoreys.length, 0);
+  assert.equal(afterFull.ifcMeshCount, 0);
+  assert.equal(afterFull.ifcBoundsMeters, undefined);
+
+  // 6. Source checks for R07 integration
+  const bwpSrc = fs.readFileSync(path.join(rootDir, "src/components/workspace/BuildingWorkspaceProvider.tsx"), "utf8");
+  assert.ok(bwpSrc.includes("deleteCloudModelEntry") && bwpSrc.includes("deleteCloudModelBatch"));
+  const wizardSrc = fs.readFileSync(path.join(rootDir, "src/components/GuidedSetupWizard.tsx"), "utf8");
+  assert.ok(wizardSrc.includes("await onRemoveIfcModels()"));
+  const vpSrc = fs.readFileSync(path.join(rootDir, "src/components/TrackAViewport.tsx"), "utf8");
+  assert.ok(vpSrc.includes("const removed = await onRemoveModel(mdl);"));
+});
+
+test("Phase 3 R08: durable IndexedDB outbox persists, coalesces concurrently, guards timestamp races, and reconciles on reload", async () => {
+  const outbox = loadTsModule("src/lib/web-pending-outbox.ts", { "./local-db": localDb, "./types": {} });
+  const mem = localDb.createMemoryKvAdapter();
+
+  const makeIssue = (id, updatedAtUtc, timelineIds = []) => ({
+    id,
+    displayId: id,
+    title: `Title ${id}`,
+    description: "",
+    status: "Open",
+    priority: "High",
+    discipline: "MEP",
+    assignee: "Bob",
+    dueDate: "2026-12-31",
+    level: "L1",
+    location: "",
+    xMeters: 0,
+    yMeters: 0,
+    zMeters: 0,
+    floorId: "",
+    roomId: "",
+    pin2dXPct: 0,
+    pin2dYPct: 0,
+    createdBy: "Alice",
+    createdAtUtc: "2026-12-10T00:00:00Z",
+    updatedAtUtc,
+    images: [],
+    comments: [],
+    timeline: timelineIds.map((tlId) => ({
+      id: tlId,
+      kind: "StatusChanged",
+      actor: "Alice",
+      occurredAtUtc: updatedAtUtc,
+      summary: "Changed",
+    })),
+    customFieldValues: {},
+  });
+
+  // 1. Save + load round-trip and concurrent multi-issue write serialization
+  await Promise.all([
+    outbox.savePendingOutboxEdit({
+      schemaVersion: outbox.WEB_PENDING_OUTBOX_SCHEMA_VERSION,
+      userId: "User-A",
+      projectId: "proj-1",
+      buildingId: "bld-1",
+      issueId: "iss-1",
+      issue: makeIssue("iss-1", "2026-12-13T10:00:00Z", ["tl-1"]),
+      summary: "Edit 1",
+      queuedAtUtc: "2026-12-13T10:00:00Z",
+      updatedAtUtc: "2026-12-13T10:00:00Z",
+      attempts: 0,
+    }, mem),
+    outbox.savePendingOutboxEdit({
+      schemaVersion: outbox.WEB_PENDING_OUTBOX_SCHEMA_VERSION,
+      userId: "User-A",
+      projectId: "proj-1",
+      buildingId: "bld-1",
+      issueId: "iss-2",
+      issue: makeIssue("iss-2", "2026-12-13T10:00:01Z", ["tl-2"]),
+      summary: "Edit 2",
+      queuedAtUtc: "2026-12-13T10:00:01Z",
+      updatedAtUtc: "2026-12-13T10:00:01Z",
+      attempts: 0,
+    }, mem),
+  ]);
+
+  // Coalesce update to iss-1 preserves original queuedAtUtc
+  await outbox.savePendingOutboxEdit({
+    schemaVersion: outbox.WEB_PENDING_OUTBOX_SCHEMA_VERSION,
+    userId: "User-A",
+    projectId: "proj-1",
+    buildingId: "bld-1",
+    issueId: "iss-1",
+    issue: makeIssue("iss-1", "2026-12-13T10:00:05Z", ["tl-1", "tl-1b"]),
+    summary: "Edit 1 newer",
+    queuedAtUtc: "2026-12-13T10:00:05Z",
+    updatedAtUtc: "2026-12-13T10:00:05Z",
+    attempts: 0,
+  }, mem);
+
+  const loadedUserA = await outbox.loadPendingOutboxForBuilding("user-a", "bld-1", mem);
+  assert.equal(loadedUserA.length, 2);
+  const iss1Entry = loadedUserA.find((e) => e.issueId === "iss-1");
+  assert.equal(iss1Entry.queuedAtUtc, "2026-12-13T10:00:00Z");
+  assert.equal(iss1Entry.updatedAtUtc, "2026-12-13T10:00:05Z");
+
+  // User-scoped isolation: User-B sees none of User-A's edits
+  const loadedUserB = await outbox.loadPendingOutboxForBuilding("user-b", "bld-1", mem);
+  assert.equal(loadedUserB.length, 0);
+
+  // loadAllPendingOutboxForUser returns entries across user index
+  const allUserA = await outbox.loadAllPendingOutboxForUser("User-A", mem);
+  assert.equal(allUserA.length, 2);
+
+  // 2. markPendingOutboxError increments attempts and sets lastError
+  await outbox.markPendingOutboxError("User-A", "bld-1", ["iss-1"], "503 Service Unavailable", mem);
+  const afterErr = await outbox.loadPendingOutboxForBuilding("User-A", "bld-1", mem);
+  const iss1Err = afterErr.find((e) => e.issueId === "iss-1");
+  assert.equal(iss1Err.attempts, 1);
+  assert.equal(iss1Err.lastError, "503 Service Unavailable");
+
+  // 3. removePendingOutboxEdits guards against racing newer edit timestamp
+  await outbox.removePendingOutboxEdits(
+    "User-A",
+    "bld-1",
+    ["iss-1", "iss-2"],
+    {
+      expectedUpdatedAtUtcByIssueId: {
+        "iss-1": "2026-12-13T10:00:00Z", // stale -> must NOT delete iss-1 (at 10:00:05Z)
+        "iss-2": "2026-12-13T10:00:01Z", // matches -> deleted
+      },
+    },
+    mem
+  );
+  const afterRemove = await outbox.loadPendingOutboxForBuilding("User-A", "bld-1", mem);
+  assert.deepEqual(afterRemove.map((e) => e.issueId), ["iss-1"]);
+
+  // 4. filterRecoverableOutboxEntries skips deleted tombstones & committed edits, keeps newer local edits
+  const tombstones = new Set(["iss-del"]);
+  const filtered = outbox.filterRecoverableOutboxEntries(
+    [
+      { ...iss1Err, issueId: "iss-del", issue: makeIssue("iss-del", "2026-12-13T10:00:05Z") },
+      { ...iss1Err, issueId: "iss-committed", issue: makeIssue("iss-committed", "2026-12-13T10:00:00Z", ["tl-c1"]) },
+      iss1Err,
+    ],
+    {
+      deletedIssueIds: tombstones,
+      serverIssues: [
+        makeIssue("iss-committed", "2026-12-13T10:01:00Z", ["tl-c1"]),
+        makeIssue("iss-1", "2026-12-13T09:59:00Z", ["tl-1"]),
+      ],
+    }
+  );
+  assert.deepEqual(filtered.staleIds.sort(), ["iss-committed", "iss-del"]);
+  assert.deepEqual(filtered.toReplay.map((e) => e.issueId), ["iss-1"]);
+
+  // 5. Transient vs permanent HTTP status classification
+  assert.equal(outbox.isTransientPushError(undefined, true), true);
+  assert.equal(outbox.isTransientPushError(0, false), true);
+  assert.equal(outbox.isTransientPushError(408, false), true);
+  assert.equal(outbox.isTransientPushError(429, false), true);
+  assert.equal(outbox.isTransientPushError(503, false), true);
+  assert.equal(outbox.isTransientPushError(400, false), false);
+  assert.equal(outbox.isTransientPushError(403, false), false);
+  assert.equal(outbox.isTransientPushError(404, false), false);
+
+  // 6. UI & lifecycle wiring checks
+  const portalSrc = fs.readFileSync(path.join(rootDir, "src/components/portal/PortalProvider.tsx"), "utf8");
+  assert.ok(portalSrc.includes("beforeunload") && portalSrc.includes("pendingOutboxCount"));
+  const topbarSrc = fs.readFileSync(path.join(rootDir, "src/components/portal/PortalTopbar.tsx"), "utf8");
+  assert.ok(topbarSrc.includes("retryPendingOutboxNow") && topbarSrc.includes("pendingOutboxCount"));
+});

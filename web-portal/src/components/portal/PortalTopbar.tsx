@@ -3,7 +3,7 @@
 import { listCachedFrags } from "@/lib/frag-cache";
 import {
   ArrowRightLeft, AtSign, Bell, Box, CheckCheck, ChevronDown, ChevronRight,
-  Clock, Compass, Eye, FileText, LogOut, MessageSquare, Paperclip, PencilLine,
+  Clock, CloudUpload, Compass, Eye, FileText, LogOut, MessageSquare, Paperclip, PencilLine,
   PlusCircle, RefreshCw, RotateCcw, Settings, User, UserCheck, Users, X,
 } from "lucide-react";
 import {
@@ -230,6 +230,9 @@ export function PortalTopbar() {
     setSyncError,
     lastCloudPullUtc,
     cloudSyncBusy,
+    pendingOutboxCount,
+    pendingOutboxError,
+    retryPendingOutboxNow,
     lastPullUtcByBuildingRef,
     hydratedCloudBuildingIdsRef,
     cloudWorkspaceStatus,
@@ -335,7 +338,67 @@ export function PortalTopbar() {
             <span className="max-sm:sr-only">Read-Only</span>
           </span>
         ) : (
-          <div ref={localDbMenuRef} className="lg:relative">
+          <>
+            {pendingOutboxCount > 0 && (
+              <RichTooltip
+                layout="contents"
+                align="right"
+                title={
+                  isTH
+                    ? cloudSyncBusy
+                      ? `กำลังส่ง ${pendingOutboxCount} รายการขึ้น Cloud`
+                      : `รอส่ง ${pendingOutboxCount} รายการ (บันทึกในเบราว์เซอร์แล้ว)`
+                    : cloudSyncBusy
+                      ? `Uploading ${pendingOutboxCount} pending edit(s)`
+                      : `${pendingOutboxCount} unsent edit(s) saved locally`
+                }
+                description={
+                  isTH
+                    ? pendingOutboxError
+                      ? `การส่งล่าสุดขัดข้อง (${pendingOutboxError}) ระบบเก็บการแก้ไขไว้ใน IndexedDB แล้วและจะส่งซ้ำอัตโนมัติเมื่อเชื่อมต่อได้`
+                      : "ระบบสำรองการแก้ไขไว้ใน IndexedDB ของเบราว์เซอร์แล้ว เพื่อป้องกันข้อมูลสูญหายหากปิดแท็บ"
+                    : pendingOutboxError
+                      ? `Last push failed (${pendingOutboxError}). Edits are safely queued in IndexedDB and will auto-retry when online.`
+                      : "Your unsent edits are persisted safely in browser IndexedDB so closing the tab will not lose work."
+                }
+                hint={
+                  isTH
+                    ? "คลิกเพื่อลองส่งข้อมูลขึ้น Cloud ทันที"
+                    : "Click to retry uploading pending edits now."
+                }
+              >
+                <button
+                  type="button"
+                  onClick={() => void retryPendingOutboxNow()}
+                  className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand motion-reduce:transition-none max-lg:w-8 max-lg:justify-center max-lg:px-0 ${
+                    cloudSyncBusy
+                      ? "border-bim-brand/40 bg-bim-brandSoft text-bim-brandDark hover:brightness-95"
+                      : "border-bim-warn/40 bg-bim-warnSoft text-bim-warn hover:brightness-95"
+                  }`}
+                  aria-label={
+                    isTH
+                      ? `รอส่ง ${pendingOutboxCount} รายการขึ้น Cloud — คลิกเพื่อส่งซ้ำ`
+                      : `${pendingOutboxCount} unsent edit(s) queued — click to retry`
+                  }
+                >
+                  <CloudUpload
+                    className={`h-3.5 w-3.5 shrink-0 ${cloudSyncBusy ? "animate-pulse motion-reduce:animate-none" : ""}`}
+                    strokeWidth={2}
+                    aria-hidden
+                  />
+                  <span className="max-lg:sr-only tabular-nums">
+                    {cloudSyncBusy
+                      ? isTH
+                        ? `กำลังส่ง ${pendingOutboxCount} รายการ...`
+                        : `Saving ${pendingOutboxCount}...`
+                      : isTH
+                        ? `รอส่ง ${pendingOutboxCount} รายการ`
+                        : `${pendingOutboxCount} unsent`}
+                  </span>
+                </button>
+              </RichTooltip>
+            )}
+            <div ref={localDbMenuRef} className="lg:relative">
             <RichTooltip layout="contents" title={
                 isTH
                   ? "สถานะ Cloud Storage (Supabase + Cloudflare R2) — คลิกเพื่อดูรายละเอียด"
@@ -465,6 +528,42 @@ export function PortalTopbar() {
                       </div>
                     </div>
                   </div>
+                  {pendingOutboxCount > 0 && (
+                    <div className="rounded border border-bim-warn/40 bg-bim-warnSoft p-2 text-[10.5px] text-bim-warn">
+                      <div className="flex items-center justify-between gap-2 font-bold">
+                        <span>
+                          {isTH
+                            ? `คิวรอส่งในเครื่อง: ${pendingOutboxCount} รายการ`
+                            : `Local Outbox Queue: ${pendingOutboxCount} item(s)`}
+                        </span>
+                        <RichTooltip
+                          layout="contents"
+                          title={isTH ? "ส่งคิวที่ค้างตอนนี้" : "Retry queued edits now"}
+                          description={
+                            isTH
+                              ? "ส่งการแก้ไขประเด็นที่บันทึกค้างอยู่ใน IndexedDB ขึ้น Cloud ทันที"
+                              : "Flush pending issue edits from IndexedDB to Cloud now."
+                          }
+                          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when focused."}
+                        >
+                          <button
+                            type="button"
+                            disabled={cloudSyncBusy}
+                            onClick={() => void retryPendingOutboxNow()}
+                            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-bim-warn/40 bg-bim-surface px-2 text-[10px] font-bold text-bim-warn hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <CloudUpload className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
+                            <span>{isTH ? "ส่งซ้ำตอนนี้" : "Retry now"}</span>
+                          </button>
+                        </RichTooltip>
+                      </div>
+                      {pendingOutboxError && (
+                        <div className="mt-1 line-clamp-2 text-[10px] text-bim-danger">
+                          {pendingOutboxError}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <div className="flex gap-1.5 pt-1">
                     <RichTooltip layout="contents" title={isTH ? "รีเฟรช Cloud" : "Refresh Cloud"}
                       description={isTH ? "โหลด Workspace และข้อมูล Cloud ของอาคารปัจจุบันอีกครั้ง" : "Reload the workspace and the active building’s Cloud data."}
@@ -503,6 +602,7 @@ export function PortalTopbar() {
               </div>
             )}
           </div>
+          </>
         )}
 
         <TeamNotificationPopover />

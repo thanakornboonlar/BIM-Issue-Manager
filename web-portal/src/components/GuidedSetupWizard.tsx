@@ -52,7 +52,7 @@ interface GuidedSetupWizardProps {
     sourceFile?: File,
     onProgress?: (p: CloudUploadProgress) => void
   ) => Promise<void> | void;
-  onRemoveIfcModels: () => void;
+  onRemoveIfcModels: () => Promise<boolean> | boolean | void;
   onApplyBimsyncImport: (
     parsed: ParsedBimsyncPackage,
     onProgress?: (p: CloudUploadProgress) => void
@@ -743,12 +743,25 @@ export function GuidedSetupWizard({
                         <button
                           type="button"
                           disabled={ifcBusy}
-                          onClick={() => {
-                            onRemoveIfcModels();
-                            setLastAnchorText("");
-                            setIfcSuccessMsg("");
-                            setIfcError("");
-                            appendLog("WARN", isTH ? "ล้างรายการ .ifc เพื่ออัปโหลดใหม่" : "Cleared IFC models for re-upload");
+                          onClick={async () => {
+                            setIfcBusy(true);
+                            try {
+                              const removed = await onRemoveIfcModels();
+                              if (removed === false) {
+                                const msg = isTH
+                                  ? "ลบโมเดลบน Cloud ไม่สำเร็จ ระบบคงข้อมูลโมเดลและกริดเดิมไว้"
+                                  : "Failed to delete IFC models on Cloud. Existing models and grid metadata were kept.";
+                                setIfcError(msg);
+                                appendLog("BLOCK", msg);
+                                return;
+                              }
+                              setLastAnchorText("");
+                              setIfcSuccessMsg("");
+                              setIfcError("");
+                              appendLog("WARN", isTH ? "ล้างรายการ .ifc เพื่ออัปโหลดใหม่" : "Cleared IFC models for re-upload");
+                            } finally {
+                              setIfcBusy(false);
+                            }
                           }}
                           className="inline-flex h-8 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink2 hover:border-bim-danger hover:text-bim-danger disabled:cursor-not-allowed disabled:opacity-45"
                         >

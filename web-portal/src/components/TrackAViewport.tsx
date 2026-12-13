@@ -192,7 +192,7 @@ interface TrackAViewportProps {
     indexEntries: IfcElementIndexEntry[],
     replaceModelId?: string
   ) => void;
-  onRemoveModel?: (model: FederatedModelEntry) => Promise<void> | void;
+  onRemoveModel?: (model: FederatedModelEntry) => Promise<boolean | void> | boolean | void;
   onToggleModelVisible: (modelId: string) => void;
   onSelectIssue: (issueId: string) => void;
   onCaptureAfter: (dataUrl: string) => void;
@@ -4126,6 +4126,11 @@ export default function TrackAViewport({
       );
     if (!confirmed) return;
 
+    if (onRemoveModel) {
+      const removed = await onRemoveModel(mdl);
+      if (removed === false) return;
+    }
+
     if (modelsRootRef.current) {
       disposeAndRemoveModelGroup(modelsRootRef.current, mdl.id);
       restoredModelIdsRef.current.delete(mdl.id);
@@ -4138,7 +4143,6 @@ export default function TrackAViewport({
       setPickedElement(null);
       selectedMeshCenterRef.current = null;
     }
-    await onRemoveModel?.(mdl);
   };
 
   const handleExportBimfrag = async () => {
