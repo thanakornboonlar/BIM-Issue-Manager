@@ -46,6 +46,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         case 20: MigrateVersion20To21(connection, transaction); break;
                         case 21: MigrateVersion21To22(connection, transaction); break;
                         case 22: MigrateVersion22To23(connection, transaction); break;
+                        case 23: MigrateVersion23To24(connection, transaction); break;
                         default:
                             throw new InvalidDataException("No migration exists for schema version " + version + ".");
                     }
@@ -282,6 +283,58 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                           BuildingId = COALESCE((SELECT BuildingId FROM CloudSyncState WHERE Id = 1), '')
                       WHERE ProjectId = '' AND BuildingId = '';
                       UPDATE SchemaInfo SET Version = 23 WHERE Id = 1;";
+                cmd.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>
+        /// Schema v24: Adds QuarantinedCloudMutations (R05 recovery for 403 RBAC/suspended offline work)
+        /// and PendingMediaDownloads (R06 durable retry queue for failed image/attachment downloads).
+        /// </summary>
+        private static void MigrateVersion23To24(SQLiteConnection connection, SQLiteTransaction transaction)
+        {
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText =
+                    @"CREATE TABLE IF NOT EXISTS QuarantinedCloudMutations
+                      (
+                          Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                          MutationId TEXT NOT NULL,
+                          ProjectId TEXT NOT NULL DEFAULT '',
+                          BuildingId TEXT NOT NULL DEFAULT '',
+                          IssueId TEXT NOT NULL,
+                          Kind TEXT NOT NULL,
+                          ChangedFieldsJson TEXT NULL,
+                          PayloadJson TEXT NULL,
+                          CreatedAtUtc TEXT NOT NULL,
+                          QuarantinedAtUtc TEXT NOT NULL,
+                          Reason TEXT NULL,
+                          Scope TEXT NOT NULL DEFAULT 'IssueRbac'
+                      );
+                      CREATE INDEX IF NOT EXISTS IX_QuarantinedCloudMutations_Binding
+                      ON QuarantinedCloudMutations (ProjectId, BuildingId, IssueId);
+                      CREATE TABLE IF NOT EXISTS PendingMediaDownloads
+                      (
+                          Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                          ProjectId TEXT NOT NULL DEFAULT '',
+                          BuildingId TEXT NOT NULL DEFAULT '',
+                          IssueId TEXT NOT NULL,
+                          MediaId TEXT NOT NULL,
+                          Kind TEXT NOT NULL CHECK (Kind IN ('image', 'attachment')),
+                          MediaUrl TEXT NOT NULL DEFAULT '',
+                          ImageRole TEXT NULL,
+                          DisplayOrder INTEGER NOT NULL DEFAULT 0,
+                          FileName TEXT NULL,
+                          CreatedAtUtc TEXT NOT NULL,
+                          AttemptCount INTEGER NOT NULL DEFAULT 0,
+                          LastError TEXT NULL,
+                          UpdatedAtUtc TEXT NOT NULL,
+                          UNIQUE (ProjectId, BuildingId, IssueId, MediaId, Kind)
+                      );
+                      CREATE INDEX IF NOT EXISTS IX_PendingMediaDownloads_Binding
+                      ON PendingMediaDownloads (ProjectId, BuildingId, AttemptCount);
+                      UPDATE SchemaInfo SET Version = 24 WHERE Id = 1;";
                 cmd.ExecuteNonQuery();
             }
         }

@@ -528,6 +528,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                             "State", "InFlightBatchId", "MutationVersion", "ChangedFieldsJson",
                             "PayloadJson", "CreatedAtUtc", "AttemptCount", "LastError"
                         }
+                    },
+                    {
+                        "QuarantinedCloudMutations",
+                        new[]
+                        {
+                            "Id", "MutationId", "ProjectId", "BuildingId", "IssueId", "Kind",
+                            "ChangedFieldsJson", "PayloadJson", "CreatedAtUtc", "QuarantinedAtUtc",
+                            "Reason", "Scope"
+                        }
+                    },
+                    {
+                        "PendingMediaDownloads",
+                        new[]
+                        {
+                            "Id", "ProjectId", "BuildingId", "IssueId", "MediaId", "Kind",
+                            "MediaUrl", "ImageRole", "DisplayOrder", "FileName",
+                            "CreatedAtUtc", "AttemptCount", "LastError", "UpdatedAtUtc"
+                        }
                     }
                 };
                 foreach (var table in requiredColumns)

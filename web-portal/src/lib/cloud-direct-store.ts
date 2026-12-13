@@ -27,6 +27,7 @@ export type DirectMutationCommitResult =
       canonicalDisplayIds: Record<string, string>;
       committedIssues: BimIssueModel[];
       deletedIssueIds: string[];
+      deduplicated?: boolean;
     }
   | {
       ok: false;
@@ -54,7 +55,8 @@ export async function commitDirectBuildingIssueSnapshotMutation(params: {
   }
 
   const signal = params.signal ?? AbortSignal.timeout(20000);
-  const batchId = (params.request.batchId || "").trim() || randomUUID();
+  const explicitBatchId = (params.request.batchId || "").trim();
+  const batchId = explicitBatchId || randomUUID();
 
   // Catch up any queued legacy/.bimsync packages before mutating so package_cursor stays monotonic.
   try {
@@ -105,6 +107,29 @@ export async function commitDirectBuildingIssueSnapshotMutation(params: {
       }
     }
 
+    if (
+      explicitBatchId &&
+      current &&
+      (current.watermark_package_id === `direct:${explicitBatchId}` ||
+        current.last_sync_json?.recentDirectBatchIds?.includes(explicitBatchId))
+    ) {
+      const canonicalDisplayIds: Record<string, string> = {};
+      for (const issue of current.issues_json ?? []) {
+        if (issue?.id && issue?.displayId) {
+          canonicalDisplayIds[issue.id.toLowerCase()] = issue.displayId;
+        }
+      }
+      return {
+        ok: true,
+        revision: current.revision,
+        serverTimeUtc: current.watermark_created_utc ?? new Date().toISOString(),
+        canonicalDisplayIds,
+        committedIssues: [],
+        deletedIssueIds: [],
+        deduplicated: true,
+      };
+    }
+
     const suspended = await listSuspendedProjectMembers(svc, scope.projectId, signal);
     const teamMembers = excludeSuspendedTeamMembers(current?.team_members_json ?? [], suspended);
     const nowIso = new Date().toISOString();
@@ -131,6 +156,14 @@ export async function commitDirectBuildingIssueSnapshotMutation(params: {
       1
     );
 
+    const prevBatchIds = Array.isArray(current?.last_sync_json?.recentDirectBatchIds)
+      ? current.last_sync_json.recentDirectBatchIds
+      : [];
+    const recentDirectBatchIds = [
+      ...prevBatchIds.filter((id) => Boolean(id) && id !== batchId),
+      batchId,
+    ].slice(-32);
+
     const snapshot: SnapshotRow = {
       project_id: scope.projectId,
       building_id: scope.buildingId,
@@ -141,7 +174,9 @@ export async function commitDirectBuildingIssueSnapshotMutation(params: {
       issues_json: applied.issues,
       tombstones_json: applied.tombstones,
       team_members_json: teamMembers,
-      last_sync_json: applied.lastSync,
+      last_sync_json: applied.lastSync
+        ? { ...applied.lastSync, recentDirectBatchIds }
+        : null,
       updated_at_utc: nowIso,
       issue_summary_json: {
         ...computeBuildingIssueSummary(applied.issues, {

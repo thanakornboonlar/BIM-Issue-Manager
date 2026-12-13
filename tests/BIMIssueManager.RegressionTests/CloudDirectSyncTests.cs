@@ -564,72 +564,77 @@ namespace BIMIssueManager.RegressionTests
                 db.SaveCustomFieldDefinitions(new[] { new CustomFieldDefinition { Id = Guid.NewGuid(), Name = "Zone", FieldType = CustomFieldType.Text, DisplayOrder = 1, IsActive = true } });
 
                 // N03: While issueA Upsert is InFlight during FlushOutbox, concurrent UI Patch MUST NOT be swallowed!
-                var runUpsert = new ChannelSyncRunResult();
+                var upsertReqs = new List<CloudDirectMutateRequestDto>();
+                var sawInFlightAndPendingUpsert = false;
                 var flushedUpsert = engine.FlushOutbox(
                     bindingA,
                     null,
                     null,
                     req =>
                     {
+                        upsertReqs.Add(req);
                         // N01 check: non-admin Assignee must emit null CustomFields
                         True(req.CustomFields == null, "Non-admin binding must not send CustomFields in Mutate request");
-                        // Simulate user editing Priority on UI while Upsert HTTP call is InFlight
-                        issueA.Update("Building A Issue", "desc", IssueStatus.Open, IssuePriority.Critical, "Somchai");
-                        db.Update(issueA);
+                        if (upsertReqs.Count == 1)
+                        {
+                            // Simulate user editing Priority on UI while Upsert HTTP call is InFlight
+                            issueA.Update("Building A Issue", "desc", IssueStatus.Open, IssuePriority.Critical, "Somchai");
+                            db.Update(issueA);
+                            var midRows = db.GetPendingCloudMutations(proj, bldA);
+                            sawInFlightAndPendingUpsert =
+                                midRows.Any(r => r.Kind == "Upsert" && r.State == "InFlight")
+                                && midRows.Any(r => r.Kind == "Patch" && r.State == "Pending" && r.ChangedFields.Contains("Priority"));
+                        }
                         return new CloudDirectMutateResponseDto { Ok = true, StatusCode = HttpStatusCode.OK, Revision = 102 };
                     },
-                    runUpsert,
+                    new ChannelSyncRunResult(),
                     out _);
                 True(flushedUpsert, "Expected initial Upsert flush to succeed");
-
-                // Concurrent UI Patch MUST survive the 200 OK ACK of the InFlight Upsert!
-                var survivingAfterUpsert = db.GetPendingCloudMutations(proj, bldA);
-                Equal(1, survivingAfterUpsert.Count);
-                Equal("Patch", survivingAfterUpsert[0].Kind);
-                True(survivingAfterUpsert[0].ChangedFields.Contains("Priority"), "Concurrent Priority edit during InFlight Upsert must survive");
+                True(sawInFlightAndPendingUpsert, "Upsert InFlight and concurrent Priority Patch Pending must coexist safely");
+                Equal(2, upsertReqs.Count);
+                Equal("upsert", upsertReqs[0].Mutations[0].Mode);
+                Equal("patch", upsertReqs[1].Mutations[0].Mode);
+                True(upsertReqs[1].Mutations[0].ChangedFields.Contains("priority"), "Concurrent Priority edit during InFlight Upsert must reach Cloud");
+                Equal(0, db.GetPendingCloudMutationCount(proj, bldA));
 
                 // R03 check: LastAppliedRevision must remain 100 while LastPushedRevision became 102.
                 db.GetCloudSyncState(out _, out _, out var appliedRev, out var pushedRev, out _);
                 Equal(100L, appliedRev);
                 Equal(102L, pushedRev);
 
-                // R02: Now Patch (Priority) goes InFlight; simulate concurrent Status edit mid-flight!
-                CloudDirectMutateRequestDto firstPatchReq = null;
-                var runPatch1 = new ChannelSyncRunResult();
-                var flushedPatch1 = engine.FlushOutbox(
-                    bindingA,
-                    null,
-                    null,
-                    req =>
-                    {
-                        firstPatchReq = req;
-                        // Simulate user editing Status while Patch is InFlight
-                        issueA.Update("Building A Issue", "desc", IssueStatus.InProgress, IssuePriority.Critical, "Somchai");
-                        db.Update(issueA);
-                        return new CloudDirectMutateResponseDto { Ok = true, StatusCode = HttpStatusCode.OK, Revision = 103 };
-                    },
-                    runPatch1,
-                    out _);
-                True(flushedPatch1, "First patch should flush");
-                Equal(1, firstPatchReq.Mutations.Count);
-
-                // The concurrent Status Patch must NOT have been merged & deleted with the InFlight Priority Patch!
-                var survivingAfterPatch = db.GetPendingCloudMutations(proj, bldA);
-                Equal(1, survivingAfterPatch.Count);
-                Equal("Patch", survivingAfterPatch[0].Kind);
-                True(survivingAfterPatch[0].ChangedFields.Contains("Status"), "Concurrent Status edit during InFlight Patch must survive");
-
-                // Flush second batch as TeamAdmin to verify N01 sends CustomFields for admin & clears remaining outbox.
+                // R02: Now Patch (Priority) goes InFlight; simulate concurrent Status edit mid-flight + TeamAdmin N01 check!
+                issueA.Update("Building A Issue", "desc", IssueStatus.Open, IssuePriority.High, "Somchai");
+                db.Update(issueA);
                 var adminBindingA = new CloudSyncBinding { ApiBaseUrl = "https://portal.test", ProjectId = proj, BuildingId = bldA, EffectiveRole = "TeamAdmin" };
-                CloudDirectMutateRequestDto adminReq = null;
+                var patchReqs = new List<CloudDirectMutateRequestDto>();
+                var sawInFlightAndPendingPatch = false;
                 True(engine.FlushOutbox(
                     adminBindingA,
                     null,
                     null,
-                    req => { adminReq = req; return new CloudDirectMutateResponseDto { Ok = true, StatusCode = HttpStatusCode.OK, Revision = 104 }; },
+                    req =>
+                    {
+                        patchReqs.Add(req);
+                        if (patchReqs.Count == 1)
+                        {
+                            // Simulate user editing Status while Priority Patch is InFlight
+                            issueA.Update("Building A Issue", "desc", IssueStatus.InProgress, IssuePriority.High, "Somchai");
+                            db.Update(issueA);
+                            var midRows = db.GetPendingCloudMutations(proj, bldA);
+                            sawInFlightAndPendingPatch =
+                                midRows.Count(r => r.Kind == "Patch") == 2
+                                && midRows.Any(r => r.State == "InFlight" && r.ChangedFields.Contains("Priority"))
+                                && midRows.Any(r => r.State == "Pending" && r.ChangedFields.Contains("Status"));
+                        }
+                        return new CloudDirectMutateResponseDto { Ok = true, StatusCode = HttpStatusCode.OK, Revision = 104 };
+                    },
                     new ChannelSyncRunResult(),
                     out _), "Admin flush should succeed");
-                True(adminReq.CustomFields != null && adminReq.CustomFields.Count == 1, "Admin binding should include CustomFields");
+                True(sawInFlightAndPendingPatch, "InFlight Priority Patch and concurrent Pending Status Patch must remain separate rows");
+                Equal(2, patchReqs.Count);
+                True(patchReqs[0].CustomFields != null && patchReqs[0].CustomFields.Count == 1, "Admin binding should include CustomFields");
+                True(patchReqs[0].Mutations[0].ChangedFields.Contains("priority"), "First batch must push Priority");
+                True(patchReqs[1].Mutations[0].ChangedFields.Contains("status"), "Second batch must push concurrent Status edit");
                 Equal(0, db.GetPendingCloudMutationCount(proj, bldA));
 
                 // N02: Cross-thread UI edit running while ApplySnapshotToDatabase downloads media must NOT be suppressed.
@@ -684,6 +689,295 @@ namespace BIMIssueManager.RegressionTests
                 var reclaimedAfterCrash = db.ClaimPendingCloudMutations(proj, bldA, "retry-batch");
                 Equal(1, reclaimedAfterCrash.Count);
                 Equal("retry-batch", reclaimedAfterCrash[0].InFlightBatchId);
+            });
+
+            RunFiles("CloudDirect Phase 2: R04/N05 chunking + byte split, R05 quarantine/recovery, R06 media retry, R09/N06 delta presign, N04 hydration", scope =>
+            {
+                var db = scope.Database;
+                var imgSvc = new IssueImageService(db);
+                var attSvc = new IssueAttachmentService(db);
+                var engine = new CloudDirectSyncEngine(db, imgSvc, attSvc, scope.ModelKey, "model.nwf", "navisworks", "Autodesk Navisworks");
+
+                var proj = "11111111-1111-4111-8111-111111111111";
+                var bld = "22222222-2222-4222-8222-222222222222";
+                var binding = new CloudSyncBinding { ApiBaseUrl = "https://portal.test", ProjectId = proj, BuildingId = bld, EffectiveRole = "TeamAdmin" };
+                db.SetCloudSyncState(proj, bld, 10, DateTime.UtcNow);
+                db.CloudOutboxEnabled = true;
+                db.CloudOutboxProjectId = proj;
+                db.CloudOutboxBuildingId = bld;
+
+                // 1. R04: 55 issues chunked by maxIssuesPerBatch=20 -> 3 sequential batches (20 + 20 + 15)
+                for (var i = 0; i < 55; i++)
+                {
+                    db.Add(new Issue("Chunked #" + i, "desc", IssueStatus.Open, IssuePriority.Normal, "Somchai"));
+                }
+                Equal(55, db.GetPendingCloudMutationCount(proj, bld));
+
+                var batchCounts = new List<int>();
+                var rev = 11L;
+                var chunkFlushed = engine.FlushOutbox(
+                    binding,
+                    null,
+                    null,
+                    req =>
+                    {
+                        batchCounts.Add(req.Mutations.Count);
+                        return new CloudDirectMutateResponseDto { Ok = true, StatusCode = HttpStatusCode.OK, Revision = rev++ };
+                    },
+                    new ChannelSyncRunResult(),
+                    out _,
+                    maxIssuesPerBatch: 20,
+                    maxPayloadBytes: CloudDirectSyncEngine.MaxDirectMutatePayloadBytes);
+                True(chunkFlushed, "Chunked FlushOutbox should succeed");
+                Equal(3, batchCounts.Count);
+                Equal(20, batchCounts[0]);
+                Equal(20, batchCounts[1]);
+                Equal(15, batchCounts[2]);
+                Equal(0, db.GetPendingCloudMutationCount(proj, bld));
+
+                // 2. N05 (Desktop byte-size split): 4 issues split cleanly when maxPayloadBytes is small
+                for (var i = 0; i < 4; i++)
+                {
+                    db.Add(new Issue("Sized #" + i + " " + new string('X', 250), "long payload body", IssueStatus.Open, IssuePriority.Normal, "Somchai"));
+                }
+                var subBatchCounts = new List<int>();
+                var subBatchIds = new List<string>();
+                True(engine.FlushOutbox(
+                    binding,
+                    null,
+                    null,
+                    req =>
+                    {
+                        subBatchCounts.Add(req.Mutations.Count);
+                        subBatchIds.Add(req.BatchId);
+                        return new CloudDirectMutateResponseDto { Ok = true, StatusCode = HttpStatusCode.OK, Revision = rev++ };
+                    },
+                    new ChannelSyncRunResult(),
+                    out _,
+                    maxIssuesPerBatch: 20,
+                    maxPayloadBytes: 1200), "Byte-split FlushOutbox should succeed");
+                True(subBatchCounts.Count >= 2, "Expected multiple byte-bounded sub-batches");
+                Equal(subBatchIds.Distinct().Count(), subBatchIds.Count);
+                Equal(0, db.GetPendingCloudMutationCount(proj, bld));
+
+                // 3. R05: 403 Quarantine & Requeue Recovery (both RoleOrProject empty ViolatedIssueIds and partial IssueRbac)
+                var q1 = new Issue("Quarantine 1", "desc", IssueStatus.Open, IssuePriority.Normal, "Somchai");
+                var q2 = new Issue("Quarantine 2", "desc", IssueStatus.Open, IssuePriority.Normal, "Somchai");
+                db.Add(q1);
+                db.Add(q2);
+
+                // Partial RBAC 403 quarantines ONLY q1 and releases q2 back to Pending
+                var runPartial403 = new ChannelSyncRunResult();
+                var resPartial403 = engine.FlushOutbox(
+                    binding,
+                    null,
+                    null,
+                    _ => new CloudDirectMutateResponseDto
+                    {
+                        Ok = false,
+                        StatusCode = HttpStatusCode.Forbidden,
+                        Error = "Cannot edit q1",
+                        ViolatedIssueIds = new List<string> { q1.Id.ToString("D") }
+                    },
+                    runPartial403,
+                    out var refreshOnIssue403);
+                True(!resPartial403, "403 should stop flush");
+                True(refreshOnIssue403, "Per-issue 403 should request snapshot refresh");
+                Equal(1, db.GetQuarantinedCloudMutationCount(proj, bld));
+                Equal(q1.Id, db.GetQuarantinedCloudMutations(proj, bld)[0].IssueId);
+                Equal("IssueRbac", db.GetQuarantinedCloudMutations(proj, bld)[0].Scope);
+                Equal(1, db.GetPendingCloudMutationCount(proj, bld));
+                Equal(q2.Id, db.GetPendingCloudMutations(proj, bld)[0].IssueId);
+
+                // Role/suspension 403 (empty ViolatedIssueIds) preserves q2 in QuarantinedCloudMutations instead of wiping!
+                var runRole403 = new ChannelSyncRunResult();
+                var resRole403 = engine.FlushOutbox(
+                    binding,
+                    null,
+                    null,
+                    _ => new CloudDirectMutateResponseDto
+                    {
+                        Ok = false,
+                        StatusCode = HttpStatusCode.Forbidden,
+                        Error = "Access suspended"
+                    },
+                    runRole403,
+                    out var refreshOnRole403);
+                True(!resRole403, "Suspension 403 should stop flush");
+                True(!refreshOnRole403, "Role/suspension 403 should not force RBAC rollback refresh");
+                Equal(0, db.GetPendingCloudMutationCount(proj, bld));
+                Equal(2, db.GetQuarantinedCloudMutationCount(proj, bld));
+
+                // Requeue restores quarantined offline mutations back to PendingCloudMutations and flushes cleanly!
+                Equal(1, db.RequeueQuarantinedCloudMutations(proj, bld, new[] { q2.Id }));
+                Equal(1, db.GetQuarantinedCloudMutationCount(proj, bld));
+                Equal(1, db.GetPendingCloudMutationCount(proj, bld));
+                True(engine.FlushOutbox(
+                    binding,
+                    null,
+                    null,
+                    _ => new CloudDirectMutateResponseDto { Ok = true, StatusCode = HttpStatusCode.OK, Revision = rev++ },
+                    new ChannelSyncRunResult(),
+                    out _), "Requeued mutation should flush cleanly");
+                Equal(1, db.DiscardQuarantinedCloudMutations(proj, bld, new[] { q1.Id }));
+                Equal(0, db.GetQuarantinedCloudMutationCount(proj, bld));
+
+                // 4. R09 + N06: Delta-only Media Presign (only queued MediaId presigned) + fail-closed when presign fails
+                var mIssue = new Issue("Delta Media Issue", "desc", IssueStatus.Open, IssuePriority.Normal, "Somchai");
+                using (db.SuppressLocalMutationNotifications())
+                {
+                    db.Add(mIssue);
+                }
+                IssueImage firstImg;
+                IssueImage secondImg;
+                using (var bmp = new Bitmap(4, 4))
+                {
+                    using (db.SuppressLocalMutationNotifications())
+                    {
+                        firstImg = imgSvc.AddSnapshot(mIssue.Id, bmp);
+                    }
+                    // Queue ONLY secondImg via normal AddSnapshot
+                    secondImg = imgSvc.AddSnapshot(mIssue.Id, bmp);
+                }
+
+                // Failing presign must throw and preserve Pending outbox (never upload issue without its photo)
+                Throws<InvalidOperationException>(() => engine.FlushOutbox(
+                    binding,
+                    _ => new CloudDirectMediaPresignResponseDto { Ok = false, Error = "Presign unavailable" },
+                    null,
+                    _ => new CloudDirectMutateResponseDto { Ok = true, StatusCode = HttpStatusCode.OK, Revision = rev++ },
+                    new ChannelSyncRunResult(),
+                    out _));
+                Equal(1, db.GetPendingCloudMutationCount(proj, bld));
+
+                // Successful presign must request ONLY secondImg.Id (not firstImg.Id)
+                var presignedMediaIds = new List<string>();
+                True(engine.FlushOutbox(
+                    binding,
+                    req =>
+                    {
+                        presignedMediaIds.AddRange(req.Files.Select(f => f.MediaId));
+                        return new CloudDirectMediaPresignResponseDto
+                        {
+                            Ok = true,
+                            Items = req.Files.Select(f => new CloudDirectMediaPresignItemDto
+                            {
+                                MediaId = f.MediaId,
+                                AlreadyExists = true,
+                                R2Key = "media/p/" + f.Sha256 + "." + f.Ext,
+                                ArchivePackageId = "direct",
+                                ArchivePath = "images/" + f.IssueId + "_" + f.MediaId + "." + f.Ext,
+                                UploadReceipt = "rcpt-" + f.MediaId
+                            }).ToList()
+                        };
+                    },
+                    (u, b, ct) => { },
+                    _ => new CloudDirectMutateResponseDto { Ok = true, StatusCode = HttpStatusCode.OK, Revision = rev++ },
+                    new ChannelSyncRunResult(),
+                    out _), "Delta media flush should succeed");
+                Equal(1, presignedMediaIds.Count);
+                Equal(secondImg.Id.ToString("D"), presignedMediaIds[0]);
+
+                // 5. N04 + R06: Pending local issue retains local Priority edit while absorbing remote comment + media retry queue!
+                mIssue.Update("Delta Media Issue", "desc", IssueStatus.Open, IssuePriority.Critical, "Somchai");
+                db.Update(mIssue);
+                Equal(1, db.GetPendingCloudMutationCount(proj, bld));
+
+                var teammateCommentId = "c-" + Guid.NewGuid().ToString("D");
+                var remoteAfterImgId = Guid.NewGuid();
+                var remoteAttId = Guid.NewGuid();
+                var snapN04 = new CloudDirectSnapshotResponseDto
+                {
+                    Ok = true,
+                    Revision = rev++,
+                    Issues = new List<CloudDirectIssueDto>
+                    {
+                        new CloudDirectIssueDto
+                        {
+                            Id = mIssue.Id.ToString("D"),
+                            DisplayId = "ISSUE-010",
+                            Title = "Remote Overwrite Attempt",
+                            Status = "Open",
+                            Priority = "Low",
+                            UpdatedAtUtc = DateTime.UtcNow.ToString("o"),
+                            Timeline = new List<CloudDirectTimelineEntryDto>
+                            {
+                                new CloudDirectTimelineEntryDto
+                                {
+                                    Id = teammateCommentId,
+                                    Kind = "CommentAdded",
+                                    Category = "COMMENT",
+                                    Actor = "Teammate",
+                                    OccurredAtUtc = DateTime.UtcNow.ToString("o"),
+                                    CommentBody = "Added photo from web"
+                                }
+                            },
+                            Images = new List<CloudDirectMediaRefDto>
+                            {
+                                new CloudDirectMediaRefDto
+                                {
+                                    Id = remoteAfterImgId.ToString("D"),
+                                    ImageRole = "After",
+                                    DisplayOrder = 0,
+                                    MediaUrl = "/api/issues/media?id=" + remoteAfterImgId.ToString("D")
+                                }
+                            },
+                            Attachments = new List<CloudDirectMediaRefDto>
+                            {
+                                new CloudDirectMediaRefDto
+                                {
+                                    Id = remoteAttId.ToString("D"),
+                                    FileName = "detail.pdf",
+                                    FileSizeBytes = 4,
+                                    MediaUrl = "/api/issues/media?id=" + remoteAttId.ToString("D")
+                                }
+                            }
+                        }
+                    }
+                };
+
+                // Simulate network failure on media download during ApplySnapshotToDatabase -> R06 queues both failed downloads + N04 keeps local Priority + adds comment!
+                var runN04 = new ChannelSyncRunResult();
+                engine.ApplySnapshotToDatabase(
+                    binding,
+                    snapN04,
+                    downloadMediaFn: _ => throw new IOException("Simulated network drop"),
+                    isPullOnly: false,
+                    previousRevision: rev - 2,
+                    runResult: runN04);
+
+                var reloadedIssue = db.GetAll().Single(i => i.Id == mIssue.Id);
+                Equal(IssuePriority.Critical, reloadedIssue.Priority); // N04: Local pending priority preserved!
+                Equal("Delta Media Issue", reloadedIssue.Title);
+                Equal(1, db.GetComments(mIssue.Id).Count); // N04: Remote comment hydrated despite pending edit!
+                Equal(2, db.GetPendingMediaDownloadCount(proj, bld)); // R06: Failed image + attachment persisted in retry queue!
+
+                // R06 Retry when URL returns null -> signals needsUrlRefresh == true and increments AttemptCount
+                engine.RetryPendingMediaDownloads(binding, _ => null, new ChannelSyncRunResult(), out var needsUrlRefresh);
+                True(needsUrlRefresh, "Null media download should trigger URL refresh");
+                True(db.GetPendingMediaDownloads(proj, bld).All(d => d.AttemptCount == 2), "Retry attempt counter should increment");
+
+                // R06 Retry when network recovers -> downloads and clears PendingMediaDownloads even without new snapshot revision!
+                byte[] validPng;
+                using (var bmp = new Bitmap(2, 2))
+                using (var ms = new MemoryStream())
+                {
+                    bmp.Save(ms, ImageFormat.Png);
+                    validPng = ms.ToArray();
+                }
+                var runRetryOk = new ChannelSyncRunResult();
+                var hydratedCount = engine.RetryPendingMediaDownloads(
+                    binding,
+                    url => url.Contains(remoteAfterImgId.ToString("D")) ? validPng : Encoding.UTF8.GetBytes("%PDF"),
+                    runRetryOk,
+                    out var refreshAfterRecovery);
+                Equal(2, hydratedCount);
+                True(!refreshAfterRecovery, "Successful retry should not need URL refresh");
+                Equal(0, db.GetPendingMediaDownloadCount(proj, bld));
+                Equal(1, runRetryOk.ImagesAdded);
+                Equal(1, runRetryOk.AttachmentsAdded);
+                True(db.GetIssueImages(mIssue.Id).Any(im => im.Id == remoteAfterImgId), "Retried After image must exist locally");
+                True(db.GetIssueAttachments(mIssue.Id).Any(at => at.Id == remoteAttId), "Retried attachment must exist locally");
             });
         }
     }

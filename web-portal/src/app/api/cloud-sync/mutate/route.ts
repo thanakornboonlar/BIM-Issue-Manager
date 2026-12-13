@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { mapWithConcurrency } from "@/lib/building-issue-cache";
 import {
   MAX_DIRECT_MUTATIONS_PER_BATCH,
   type CloudDirectMutateRequest,
@@ -70,26 +71,52 @@ export async function POST(req: NextRequest) {
       actor = { displayName: auth.user.displayName, email: auth.user.email };
     }
 
-    // Verify R2 receipts for any newly attached direct media entries before committing.
+    // Verify R2 receipts for any newly attached direct media entries in bounded parallel before committing (N05).
     const r2Ready = isR2Configured();
     if (r2Ready) {
+      type MediaCheckTarget = {
+        item: { id: string; contentSha256?: string; r2Key?: string; archivePackageId?: string; archivePath?: string };
+        fileName: string;
+      };
+      const checkMedia = async (
+        item: MediaCheckTarget["item"],
+        fileName: string
+      ) => {
+        if (item.archivePackageId !== DIRECT_MEDIA_PACKAGE_ID) return;
+        const ext = /\.([a-z0-9]{1,10})$/i.exec(item.archivePath || "")?.[1] ?? "";
+        const sha = (item.contentSha256 || "").trim().toLowerCase();
+        if (!sha || !ext) {
+          throw new Error(`Direct media '${item.id}' is missing contentSha256 or archivePath extension.`);
+        }
+        const expectedKey = buildContentAddressedMediaR2Key(projectId, sha, ext);
+        if (item.r2Key && item.r2Key !== expectedKey) {
+          throw new Error(`Direct media '${item.id}' has an invalid r2Key.`);
+        }
+        // Receipts are matched inside loop below via passed map; bind receipt per target.
+      };
+
+      const targets: { item: MediaCheckTarget["item"]; fileName: string; receipt: string }[] = [];
       for (const patch of mutations) {
         const receipts = patch?.mediaReceipts ?? {};
-        const checkMedia = async (
-          item: { id: string; contentSha256?: string; r2Key?: string; archivePackageId?: string; archivePath?: string },
-          fileName: string
-        ) => {
-          if (item.archivePackageId !== DIRECT_MEDIA_PACKAGE_ID) return;
+        for (const img of patch.upsertImages ?? []) {
+          if (img.archivePackageId !== DIRECT_MEDIA_PACKAGE_ID) continue;
+          const receipt = receipts[img.id] ?? receipts[img.id.toLowerCase()] ?? "";
+          targets.push({ item: img, fileName: "", receipt });
+        }
+        for (const att of patch.upsertAttachments ?? []) {
+          if (att.archivePackageId !== DIRECT_MEDIA_PACKAGE_ID) continue;
+          const fileName = att.fileName || "";
+          const receipt = receipts[att.id] ?? receipts[att.id.toLowerCase()] ?? "";
+          targets.push({ item: att, fileName, receipt });
+        }
+      }
+
+      if (targets.length > 0) {
+        await mapWithConcurrency(targets, 8, async ({ item, fileName, receipt }) => {
+          await checkMedia(item, fileName);
           const ext = /\.([a-z0-9]{1,10})$/i.exec(item.archivePath || "")?.[1] ?? "";
           const sha = (item.contentSha256 || "").trim().toLowerCase();
-          if (!sha || !ext) {
-            throw new Error(`Direct media '${item.id}' is missing contentSha256 or archivePath extension.`);
-          }
           const expectedKey = buildContentAddressedMediaR2Key(projectId, sha, ext);
-          if (item.r2Key && item.r2Key !== expectedKey) {
-            throw new Error(`Direct media '${item.id}' has an invalid r2Key.`);
-          }
-          const receipt = receipts[item.id] ?? receipts[item.id.toLowerCase()] ?? "";
           if (
             !verifyUploadReceipt(receipt, {
               scope: "issue_media",
@@ -106,14 +133,7 @@ export async function POST(req: NextRequest) {
           if (!exists.ok) {
             throw new Error(`Uploaded media '${item.id}' was not found in R2 storage.`);
           }
-        };
-
-        for (const img of patch.upsertImages ?? []) {
-          await checkMedia(img, "");
-        }
-        for (const att of patch.upsertAttachments ?? []) {
-          await checkMedia(att, att.fileName || "");
-        }
+        });
       }
     }
 

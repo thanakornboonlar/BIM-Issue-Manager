@@ -355,15 +355,210 @@ test("issue_media upload receipt verifies matching scope and rejects tampering",
   );
 });
 
-test("cloud-client-handshake defaults match v4.0.1.0 and schema v23", () => {
+test("cloud-client-handshake defaults match v4.0.1.0 and schema v24", () => {
   assert.equal(DEFAULT_LATEST_CLIENT_VERSION, "4.0.1.0");
-  assert.equal(DEFAULT_LATEST_SCHEMA_VERSION, "23");
+  assert.equal(DEFAULT_LATEST_SCHEMA_VERSION, "24");
   const status = evaluateClientHandshake({
     clientVersion: "4.0.1.0",
-    schemaVersion: 23,
+    schemaVersion: 24,
     hostApp: "Navisworks",
   });
   assert.equal(status.clientUpdateStatus, "up_to_date");
+});
+
+test("N05: commitDirectBuildingIssueSnapshotMutation deduplicates retried batchId and keeps recentDirectBatchIds ring buffer", async () => {
+  const scope = {
+    projectId: "11111111-1111-4111-8111-111111111111",
+    buildingId: "22222222-2222-4222-8222-222222222222",
+  };
+  let committedRow = {
+    project_id: scope.projectId,
+    building_id: scope.buildingId,
+    revision: 10,
+    package_cursor: 1,
+    watermark_package_id: "direct:batch-first",
+    watermark_created_utc: "2026-12-13T10:00:00.000Z",
+    issues_json: [sampleIssue({ id: scope.projectId, displayId: "ISSUE-001", assignee: "Somchai", status: "Open" })],
+    tombstones_json: [],
+    team_members_json: [],
+    last_sync_json: {
+      packageId: "direct:batch-first",
+      sourceModelName: "m.nwf",
+      sourceHostApp: "Autodesk Navisworks",
+      coordinateMode: "Shared",
+      issueCount: 1,
+      imageCount: 0,
+      beforeCount: 0,
+      afterCount: 0,
+      teamMemberCount: 0,
+      tombstoneCount: 0,
+      recentDirectBatchIds: ["batch-old-1", "batch-first"],
+      deletedSourceTombstones: [],
+    },
+    issue_summary_json: { totalIssues: 1, openIssues: 1, closedIssues: 0 },
+    updated_at_utc: "2026-12-13T10:00:00.000Z",
+  };
+
+  let rpcCalls = 0;
+  const fakeSvc = {
+    from: () => {
+      const q = {
+        select: () => q,
+        eq: () => q,
+        abortSignal: () => q,
+        maybeSingle: async () => ({ data: [], error: null }),
+        then: (resolve) => resolve({ data: [], error: null }),
+      };
+      return q;
+    },
+    rpc: (fn, args) => ({
+      abortSignal: async () => {
+        if (fn === "fn_commit_building_issue_snapshot") {
+          rpcCalls++;
+          committedRow = args.payload;
+          return { data: true, error: null };
+        }
+        return { data: true, error: null };
+      },
+    }),
+  };
+
+  const cloudDirectStore = loadTsModule("src/lib/cloud-direct-store.ts", {
+    "./building-issue-cache": loadTsModule("src/lib/building-issue-cache.ts"),
+    "./cloud-direct-mutate": { applyCloudDirectMutations },
+    "./cloud-issues-store": {
+      decorateIssueMedia: (issues) => issues,
+      excludeSuspendedTeamMembers: (m) => m,
+      getBuildingIssueSnapshot: async () => ({ unchanged: true, revision: committedRow.revision, serverTimeUtc: "2026-12-13T10:00:00.000Z" }),
+      isIssueWorkspaceId: () => true,
+      isMissingIssueSnapshotSchema: () => false,
+      listSuspendedProjectMembers: async () => [],
+      loadSnapshot: async () => committedRow,
+      syncCommittedProjection: async () => {},
+    },
+    "./r2-storage": signUploadReceipt ? loadTsModule("src/lib/r2-storage.ts") : {},
+    "./supabase": { createServiceSupabase: () => fakeSvc },
+  });
+
+  // Retrying an older batch present in recentDirectBatchIds must return deduplicated without bumping revision
+  const dupOld = await cloudDirectStore.commitDirectBuildingIssueSnapshotMutation({
+    scope,
+    request: { projectId: scope.projectId, buildingId: scope.buildingId, batchId: "batch-old-1", mutations: [] },
+    actor: { displayName: "Somchai", email: "somchai@example.com" },
+    isAdmin: true,
+    client: fakeSvc,
+  });
+  assert.equal(dupOld.ok, true);
+  assert.equal(dupOld.deduplicated, true);
+  assert.equal(dupOld.revision, 10);
+  assert.equal(rpcCalls, 0);
+
+  // Fresh batch commits normally and appends batchId to recentDirectBatchIds
+  const fresh = await cloudDirectStore.commitDirectBuildingIssueSnapshotMutation({
+    scope,
+    request: {
+      projectId: scope.projectId,
+      buildingId: scope.buildingId,
+      batchId: "batch-new-1",
+      mutations: [
+        {
+          id: scope.projectId,
+          mode: "patch",
+          changedFields: ["status"],
+          issue: { id: scope.projectId, status: "InProgress", updatedAtUtc: "2026-12-13T10:01:00.000Z" },
+        },
+      ],
+    },
+    actor: { displayName: "Somchai", email: "somchai@example.com" },
+    isAdmin: true,
+    client: fakeSvc,
+  });
+  assert.equal(fresh.ok, true);
+  assert.equal(fresh.revision, 11);
+  assert.equal(rpcCalls, 1);
+  assert.equal(committedRow.last_sync_json.recentDirectBatchIds.includes("batch-new-1"), true);
+
+  // Retrying the newly committed batch also deduplicates cleanly
+  const dupNew = await cloudDirectStore.commitDirectBuildingIssueSnapshotMutation({
+    scope,
+    request: { projectId: scope.projectId, buildingId: scope.buildingId, batchId: "batch-new-1", mutations: [] },
+    actor: { displayName: "Somchai", email: "somchai@example.com" },
+    isAdmin: true,
+    client: fakeSvc,
+  });
+  assert.equal(dupNew.ok, true);
+  assert.equal(dupNew.deduplicated, true);
+  assert.equal(dupNew.revision, 11);
+  assert.equal(rpcCalls, 1);
+});
+
+test("N05: /api/cloud-sync/mutate verifies multiple R2 objects in bounded parallel via mapWithConcurrency", async () => {
+  const { NextRequest, NextResponse } = require("next/server");
+  const buildingIssueCache = loadTsModule("src/lib/building-issue-cache.ts");
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  const buildingId = "22222222-2222-4222-8222-222222222222";
+  const r2Lib = loadTsModule("src/lib/r2-storage.ts");
+
+  let inFlight = 0;
+  let peakConcurrency = 0;
+  let checkedKeys = 0;
+  const images = Array.from({ length: 6 }, (_, i) => {
+    const sha = String(i + 1).repeat(64).slice(0, 64);
+    const id = `img-${i}`;
+    return {
+      img: { id, archivePackageId: "direct", archivePath: `images/i_${id}.png`, contentSha256: sha, imageRole: "Before", displayOrder: i },
+      receipt: r2Lib.signUploadReceipt(
+        { scope: "issue_media", projectId, buildingId, storageKey: `media/${projectId}/${sha}.png`, fileName: "", packageId: id },
+        "test-secret"
+      ),
+    };
+  });
+
+  const route = loadTsModule("src/app/api/cloud-sync/mutate/route.ts", {
+    "next/server": { NextResponse },
+    "@/lib/building-issue-cache": buildingIssueCache,
+    "@/lib/cloud-direct-mutate": loadTsModule("src/lib/cloud-direct-mutate.ts"),
+    "@/lib/cloud-direct-store": {
+      DIRECT_MEDIA_PACKAGE_ID: "direct",
+      commitDirectBuildingIssueSnapshotMutation: async () => ({
+        ok: true, revision: 2, serverTimeUtc: "2026-12-13T10:00:00.000Z", canonicalDisplayIds: {}, committedIssues: [], deletedIssueIds: [],
+      }),
+    },
+    "@/lib/cloud-issues-store": { isIssueWorkspaceId: () => true },
+    "@/lib/cloud-sync-desktop-auth": { authorizeDesktopCloudSync: async () => ({ ok: true, effectiveRole: "TeamAdmin", verifiedActor: "Admin", user: { email: "a@b.com" } }) },
+    "@/lib/r2-storage": {
+      ...r2Lib,
+      isR2Configured: () => true,
+      verifyUploadReceipt: (r, exp) => r2Lib.verifyUploadReceipt(r, exp, "test-secret"),
+      verifyR2ObjectExists: async () => {
+        checkedKeys++;
+        inFlight++;
+        peakConcurrency = Math.max(peakConcurrency, inFlight);
+        await new Promise((r) => setTimeout(r, 15));
+        inFlight--;
+        return { ok: true, contentLength: 100 };
+      },
+    },
+    "@/lib/server-auth": {
+      extractBearerToken: () => "tok",
+      authenticateWebRequest: async () => ({ ok: true, user: { displayName: "Admin", email: "a@b.com", isSuperAdmin: true, projectRole: "TeamAdmin" } }),
+    },
+  });
+
+  const mediaReceipts = Object.fromEntries(images.map(({ img, receipt }) => [img.id, receipt]));
+  const resp = await route.POST(new NextRequest("https://portal.test/api/cloud-sync/mutate", {
+    method: "POST",
+    body: JSON.stringify({
+      projectId,
+      buildingId,
+      sourceClient: "navisworks",
+      mutations: [{ id: "iss-1", mode: "upsert", issue: { id: "iss-1", title: "T" }, upsertImages: images.map((x) => x.img), mediaReceipts }],
+    }),
+  }));
+  const json = await resp.json();
+  assert.equal(json.ok, true);
+  assert.equal(checkedKeys, 6);
+  assert.ok(peakConcurrency >= 2, `Expected parallel R2 existence checks, observed peak=${peakConcurrency}`);
 });
 
 test("N01: applyCloudDirectMutations protects lastSync.customFields from non-admins and empty arrays", () => {

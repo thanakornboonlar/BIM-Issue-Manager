@@ -383,6 +383,32 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     }
                 }
 
+                // R06: Retry previously failed image/attachment downloads even when server snapshot reports Unchanged.
+                if (_database.GetPendingMediaDownloadCount(_binding.ProjectId, _binding.BuildingId) > 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    _directEngine.RetryPendingMediaDownloads(
+                        _binding,
+                        url => CloudSyncClient.DownloadSignedMedia(_binding, url, cancellationToken),
+                        runResult,
+                        out var needsUrlRefresh);
+                    if (needsUrlRefresh)
+                    {
+                        var refreshSnap = CloudSyncClient.FetchSnapshot(_binding, sinceRevision: null, cancellationToken: cancellationToken);
+                        if (refreshSnap != null && !refreshSnap.Unchanged)
+                        {
+                            _directEngine.ApplySnapshotToDatabase(
+                                _binding,
+                                refreshSnap,
+                                url => CloudSyncClient.DownloadSignedMedia(_binding, url, cancellationToken),
+                                isPullOnly,
+                                previousRevision: Math.Max(1L, lastRev),
+                                runResult,
+                                enqueueLocalOnlyOnInitialSync: false);
+                        }
+                    }
+                }
+
                 if (PendingConflictCount > 0)
                 {
                     ClearRetainedConflicts();

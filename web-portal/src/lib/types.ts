@@ -385,6 +385,8 @@ export interface SyncImportSummary {
    * carried the key (older Desktop builds), `[]` when the directory explicitly has no rules.
    */
   clashAutoAssignRules?: ClashAutoAssignRuleModel[];
+  /** Ring buffer (cap 32) of recently committed Cloud-Direct batchIds for retry idempotency (N05). */
+  recentDirectBatchIds?: string[];
 }
 
 export interface BuildingWorkspace {

@@ -13,7 +13,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase : IDisposable
     {
-        internal const int CurrentSchemaVersion = 23;
+        internal const int CurrentSchemaVersion = 24;
         internal bool CloudOutboxEnabled { get; set; }
         internal string CloudOutboxProjectId { get; set; } = string.Empty;
         internal string CloudOutboxBuildingId { get; set; } = string.Empty;
@@ -2116,7 +2116,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     });
                 if (requestedOrder.Count > 0)
                 {
-                    EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Media", payloadJson: requestedOrder[0].ToString("D"));
+                    EnqueueCloudMutationInTransaction(connection, transaction, issueId, "Media", payloadJson: "order");
                 }
                 transaction.Commit();
                 return true;
@@ -5743,7 +5743,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             };
         }
 
-        internal IList<PendingCloudMutation> ClaimPendingCloudMutations(string projectId, string buildingId, string batchId)
+        internal IList<PendingCloudMutation> ClaimPendingCloudMutations(string projectId, string buildingId, string batchId, int maxIssues = 0)
         {
             if (IsReadOnly) return new List<PendingCloudMutation>();
             var proj = (projectId ?? string.Empty).Trim();
@@ -5805,6 +5805,41 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     adopt.ExecuteNonQuery();
                 }
 
+                // R04: When chunking, cap distinct IssueIds claimed per batch without splitting one issue across batches.
+                HashSet<Guid> allowedIssueIds = null;
+                if (maxIssues > 0)
+                {
+                    allowedIssueIds = new HashSet<Guid>();
+                    using var capCmd = connection.CreateCommand();
+                    capCmd.Transaction = transaction;
+                    capCmd.CommandText =
+                        @"SELECT IssueId
+                          FROM PendingCloudMutations
+                          WHERE UPPER(ProjectId) = UPPER(@ProjectId)
+                            AND UPPER(BuildingId) = UPPER(@BuildingId)
+                            AND State = 'Pending'
+                          GROUP BY IssueId
+                          ORDER BY MIN(Seq) ASC
+                          LIMIT @MaxIssues;";
+                    capCmd.Parameters.AddWithValue("@ProjectId", proj);
+                    capCmd.Parameters.AddWithValue("@BuildingId", bld);
+                    capCmd.Parameters.AddWithValue("@MaxIssues", maxIssues);
+                    using var cr = capCmd.ExecuteReader();
+                    while (cr.Read())
+                    {
+                        if (Guid.TryParse(cr.GetString(0), out var gid) && gid != Guid.Empty)
+                        {
+                            allowedIssueIds.Add(gid);
+                        }
+                    }
+
+                    if (allowedIssueIds.Count == 0)
+                    {
+                        transaction.Commit();
+                        return claimed;
+                    }
+                }
+
                 // 3. Read Pending rows for this exact binding and atomically mark them InFlight.
                 using (var select = connection.CreateCommand())
                 {
@@ -5823,7 +5858,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     while (reader.Read())
                     {
                         var parsed = ReadPendingCloudMutation(reader);
-                        if (parsed != null) claimed.Add(parsed);
+                        if (parsed != null && (allowedIssueIds == null || allowedIssueIds.Contains(parsed.IssueId)))
+                        {
+                            claimed.Add(parsed);
+                        }
                     }
                 }
 
@@ -5937,6 +5975,423 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 cmd.ExecuteNonQuery();
                 transaction.Commit();
             }
+        }
+
+        // ---------------- R05: 403 Quarantine & Recovery (Schema v24) ----------------
+
+        internal int QuarantineInFlightCloudMutations(string batchId, IEnumerable<Guid> issueIds, string reason, string scope)
+        {
+            if (IsReadOnly || string.IsNullOrWhiteSpace(batchId)) return 0;
+            HashSet<Guid> filter = null;
+            if (issueIds != null)
+            {
+                filter = new HashSet<Guid>(issueIds.Where(g => g != Guid.Empty));
+                if (filter.Count == 0) return 0;
+            }
+
+            var cleanBatch = batchId.Trim();
+            var cleanReason = (reason ?? string.Empty).Trim();
+            var cleanScope = string.IsNullOrWhiteSpace(scope) ? "IssueRbac" : scope.Trim();
+            var quarantinedAt = FormatUtc(DateTime.UtcNow);
+            var candidates = new List<PendingCloudMutation>();
+
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var select = connection.CreateCommand())
+                {
+                    select.Transaction = transaction;
+                    select.CommandText =
+                        @"SELECT Seq, MutationId, ProjectId, BuildingId, IssueId, Kind, State, InFlightBatchId, MutationVersion,
+                                 ChangedFieldsJson, PayloadJson, CreatedAtUtc, AttemptCount, LastError
+                          FROM PendingCloudMutations
+                          WHERE InFlightBatchId = @BatchId AND State = 'InFlight'
+                          ORDER BY Seq ASC;";
+                    select.Parameters.AddWithValue("@BatchId", cleanBatch);
+                    using var reader = select.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        var row = ReadPendingCloudMutation(reader);
+                        if (row != null && (filter == null || filter.Contains(row.IssueId)))
+                        {
+                            candidates.Add(row);
+                        }
+                    }
+                }
+
+                if (candidates.Count == 0)
+                {
+                    transaction.Commit();
+                    return 0;
+                }
+
+                using (var ins = connection.CreateCommand())
+                {
+                    ins.Transaction = transaction;
+                    ins.CommandText =
+                        @"INSERT INTO QuarantinedCloudMutations
+                          (MutationId, ProjectId, BuildingId, IssueId, Kind, ChangedFieldsJson, PayloadJson, CreatedAtUtc, QuarantinedAtUtc, Reason, Scope)
+                          VALUES (@MutationId, @ProjectId, @BuildingId, @IssueId, @Kind, @ChangedFieldsJson, @PayloadJson, @CreatedAtUtc, @QuarantinedAtUtc, @Reason, @Scope);";
+                    var pMutId = ins.Parameters.AddWithValue("@MutationId", string.Empty);
+                    var pProj = ins.Parameters.AddWithValue("@ProjectId", string.Empty);
+                    var pBld = ins.Parameters.AddWithValue("@BuildingId", string.Empty);
+                    var pIss = ins.Parameters.AddWithValue("@IssueId", string.Empty);
+                    var pKind = ins.Parameters.AddWithValue("@Kind", string.Empty);
+                    var pFields = ins.Parameters.AddWithValue("@ChangedFieldsJson", (object)DBNull.Value);
+                    var pPayload = ins.Parameters.AddWithValue("@PayloadJson", (object)DBNull.Value);
+                    var pCreated = ins.Parameters.AddWithValue("@CreatedAtUtc", string.Empty);
+                    ins.Parameters.AddWithValue("@QuarantinedAtUtc", quarantinedAt);
+                    ins.Parameters.AddWithValue("@Reason", string.IsNullOrEmpty(cleanReason) ? (object)DBNull.Value : cleanReason);
+                    ins.Parameters.AddWithValue("@Scope", cleanScope);
+
+                    using var del = connection.CreateCommand();
+                    del.Transaction = transaction;
+                    del.CommandText = "DELETE FROM PendingCloudMutations WHERE Seq = @Seq AND State = 'InFlight' AND InFlightBatchId = @BatchId;";
+                    del.Parameters.AddWithValue("@BatchId", cleanBatch);
+                    var pDelSeq = del.Parameters.AddWithValue("@Seq", 0L);
+
+                    foreach (var row in candidates)
+                    {
+                        var cfJson = row.ChangedFields != null && row.ChangedFields.Count > 0
+                            ? SerializeStringList(row.ChangedFields)
+                            : null;
+                        pMutId.Value = row.MutationId.ToString("D");
+                        pProj.Value = row.ProjectId ?? string.Empty;
+                        pBld.Value = row.BuildingId ?? string.Empty;
+                        pIss.Value = row.IssueId.ToString("D");
+                        pKind.Value = row.Kind ?? string.Empty;
+                        pFields.Value = string.IsNullOrEmpty(cfJson) ? (object)DBNull.Value : cfJson;
+                        pPayload.Value = string.IsNullOrEmpty(row.PayloadJson) ? (object)DBNull.Value : row.PayloadJson;
+                        pCreated.Value = FormatUtc(row.CreatedAtUtc);
+                        ins.ExecuteNonQuery();
+
+                        pDelSeq.Value = row.Seq;
+                        del.ExecuteNonQuery();
+                    }
+                }
+
+                transaction.Commit();
+            }
+
+            return candidates.Count;
+        }
+
+        internal int GetQuarantinedCloudMutationCount(string projectId = null, string buildingId = null)
+        {
+            var proj = (projectId ?? string.Empty).Trim();
+            var bld = (buildingId ?? string.Empty).Trim();
+            var scoped = !string.IsNullOrEmpty(proj) && !string.IsNullOrEmpty(bld);
+
+            using var connection = OpenConnection();
+            using var cmd = connection.CreateCommand();
+            if (scoped)
+            {
+                cmd.CommandText = "SELECT COUNT(*) FROM QuarantinedCloudMutations WHERE UPPER(ProjectId) = UPPER(@ProjectId) AND UPPER(BuildingId) = UPPER(@BuildingId);";
+                cmd.Parameters.AddWithValue("@ProjectId", proj);
+                cmd.Parameters.AddWithValue("@BuildingId", bld);
+            }
+            else
+            {
+                cmd.CommandText = "SELECT COUNT(*) FROM QuarantinedCloudMutations;";
+            }
+            return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+
+        internal IList<QuarantinedCloudMutation> GetQuarantinedCloudMutations(string projectId = null, string buildingId = null)
+        {
+            var proj = (projectId ?? string.Empty).Trim();
+            var bld = (buildingId ?? string.Empty).Trim();
+            var scoped = !string.IsNullOrEmpty(proj) && !string.IsNullOrEmpty(bld);
+
+            var result = new List<QuarantinedCloudMutation>();
+            using var connection = OpenConnection();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = scoped
+                ? @"SELECT Id, MutationId, ProjectId, BuildingId, IssueId, Kind, ChangedFieldsJson, PayloadJson, CreatedAtUtc, QuarantinedAtUtc, Reason, Scope
+                    FROM QuarantinedCloudMutations
+                    WHERE UPPER(ProjectId) = UPPER(@ProjectId) AND UPPER(BuildingId) = UPPER(@BuildingId)
+                    ORDER BY Id ASC;"
+                : @"SELECT Id, MutationId, ProjectId, BuildingId, IssueId, Kind, ChangedFieldsJson, PayloadJson, CreatedAtUtc, QuarantinedAtUtc, Reason, Scope
+                    FROM QuarantinedCloudMutations
+                    ORDER BY Id ASC;";
+            if (scoped)
+            {
+                cmd.Parameters.AddWithValue("@ProjectId", proj);
+                cmd.Parameters.AddWithValue("@BuildingId", bld);
+            }
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                if (!Guid.TryParse(reader.GetString(1), out var mutId)) continue;
+                if (!Guid.TryParse(reader.GetString(4), out var issueId)) continue;
+                result.Add(new QuarantinedCloudMutation
+                {
+                    Id = Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture),
+                    MutationId = mutId,
+                    ProjectId = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                    BuildingId = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                    IssueId = issueId,
+                    Kind = reader.GetString(5),
+                    ChangedFields = DeserializeStringList(reader.IsDBNull(6) ? null : reader.GetString(6)),
+                    PayloadJson = reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
+                    CreatedAtUtc = ParseUtc(reader.GetString(8)),
+                    QuarantinedAtUtc = ParseUtc(reader.GetString(9)),
+                    Reason = reader.IsDBNull(10) ? string.Empty : reader.GetString(10),
+                    Scope = reader.IsDBNull(11) ? "IssueRbac" : reader.GetString(11)
+                });
+            }
+            return result;
+        }
+
+        internal int RequeueQuarantinedCloudMutations(string projectId, string buildingId, IEnumerable<Guid> issueIds = null)
+        {
+            if (IsReadOnly) return 0;
+            var proj = (projectId ?? string.Empty).Trim();
+            var bld = (buildingId ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(proj) || string.IsNullOrEmpty(bld)) return 0;
+
+            HashSet<Guid> filter = null;
+            if (issueIds != null)
+            {
+                filter = new HashSet<Guid>(issueIds.Where(g => g != Guid.Empty));
+                if (filter.Count == 0) return 0;
+            }
+
+            var toRestore = GetQuarantinedCloudMutations(proj, bld)
+                .Where(q => filter == null || filter.Contains(q.IssueId))
+                .ToList();
+            if (toRestore.Count == 0) return 0;
+
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using var del = connection.CreateCommand();
+                del.Transaction = transaction;
+                del.CommandText = "DELETE FROM QuarantinedCloudMutations WHERE Id = @Id;";
+                var pDelId = del.Parameters.AddWithValue("@Id", 0L);
+
+                foreach (var q in toRestore)
+                {
+                    var cfJson = q.ChangedFields != null && q.ChangedFields.Count > 0
+                        ? SerializeStringList(q.ChangedFields)
+                        : null;
+                    InsertOutboxRow(
+                        connection,
+                        transaction,
+                        q.ProjectId,
+                        q.BuildingId,
+                        q.IssueId.ToString("D"),
+                        q.Kind,
+                        cfJson,
+                        q.PayloadJson,
+                        FormatUtc(q.CreatedAtUtc));
+
+                    pDelId.Value = q.Id;
+                    del.ExecuteNonQuery();
+                }
+
+                transaction.Commit();
+            }
+
+            return toRestore.Count;
+        }
+
+        internal int DiscardQuarantinedCloudMutations(string projectId, string buildingId, IEnumerable<Guid> issueIds = null)
+        {
+            if (IsReadOnly) return 0;
+            var proj = (projectId ?? string.Empty).Trim();
+            var bld = (buildingId ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(proj) || string.IsNullOrEmpty(bld)) return 0;
+
+            HashSet<Guid> filter = null;
+            if (issueIds != null)
+            {
+                filter = new HashSet<Guid>(issueIds.Where(g => g != Guid.Empty));
+                if (filter.Count == 0) return 0;
+            }
+
+            var targets = GetQuarantinedCloudMutations(proj, bld)
+                .Where(q => filter == null || filter.Contains(q.IssueId))
+                .ToList();
+            if (targets.Count == 0) return 0;
+
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText = "DELETE FROM QuarantinedCloudMutations WHERE Id = @Id;";
+                var pId = cmd.Parameters.AddWithValue("@Id", 0L);
+                foreach (var t in targets)
+                {
+                    pId.Value = t.Id;
+                    cmd.ExecuteNonQuery();
+                }
+                transaction.Commit();
+            }
+
+            return targets.Count;
+        }
+
+        // ---------------- R06: Persistent Media Download Retry Queue (Schema v24) ----------------
+
+        internal void UpsertPendingMediaDownload(PendingMediaDownload item)
+        {
+            if (IsReadOnly || item == null || item.IssueId == Guid.Empty || item.MediaId == Guid.Empty) return;
+            var proj = (item.ProjectId ?? string.Empty).Trim();
+            var bld = (item.BuildingId ?? string.Empty).Trim();
+            var kind = string.Equals(item.Kind, "attachment", StringComparison.OrdinalIgnoreCase) ? "attachment" : "image";
+            var nowText = FormatUtc(DateTime.UtcNow);
+            var createdText = FormatUtc(item.CreatedAtUtc == default ? DateTime.UtcNow : item.CreatedAtUtc);
+
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText =
+                    @"INSERT INTO PendingMediaDownloads
+                      (ProjectId, BuildingId, IssueId, MediaId, Kind, MediaUrl, ImageRole, DisplayOrder, FileName, CreatedAtUtc, AttemptCount, LastError, UpdatedAtUtc)
+                      VALUES (@ProjectId, @BuildingId, @IssueId, @MediaId, @Kind, @MediaUrl, @ImageRole, @DisplayOrder, @FileName, @CreatedAtUtc, 1, @LastError, @UpdatedAtUtc)
+                      ON CONFLICT(ProjectId, BuildingId, IssueId, MediaId, Kind) DO UPDATE SET
+                          MediaUrl = CASE WHEN excluded.MediaUrl <> '' THEN excluded.MediaUrl ELSE PendingMediaDownloads.MediaUrl END,
+                          ImageRole = CASE WHEN excluded.ImageRole IS NOT NULL AND excluded.ImageRole <> '' THEN excluded.ImageRole ELSE PendingMediaDownloads.ImageRole END,
+                          DisplayOrder = excluded.DisplayOrder,
+                          FileName = CASE WHEN excluded.FileName IS NOT NULL AND excluded.FileName <> '' THEN excluded.FileName ELSE PendingMediaDownloads.FileName END,
+                          AttemptCount = PendingMediaDownloads.AttemptCount + 1,
+                          LastError = excluded.LastError,
+                          UpdatedAtUtc = excluded.UpdatedAtUtc;";
+                cmd.Parameters.AddWithValue("@ProjectId", proj);
+                cmd.Parameters.AddWithValue("@BuildingId", bld);
+                cmd.Parameters.AddWithValue("@IssueId", item.IssueId.ToString("D"));
+                cmd.Parameters.AddWithValue("@MediaId", item.MediaId.ToString("D"));
+                cmd.Parameters.AddWithValue("@Kind", kind);
+                cmd.Parameters.AddWithValue("@MediaUrl", (item.MediaUrl ?? string.Empty).Trim());
+                cmd.Parameters.AddWithValue("@ImageRole", string.IsNullOrWhiteSpace(item.ImageRole) ? (object)DBNull.Value : item.ImageRole.Trim());
+                cmd.Parameters.AddWithValue("@DisplayOrder", item.DisplayOrder);
+                cmd.Parameters.AddWithValue("@FileName", string.IsNullOrWhiteSpace(item.FileName) ? (object)DBNull.Value : item.FileName.Trim());
+                cmd.Parameters.AddWithValue("@CreatedAtUtc", createdText);
+                cmd.Parameters.AddWithValue("@LastError", string.IsNullOrWhiteSpace(item.LastError) ? (object)DBNull.Value : item.LastError.Trim());
+                cmd.Parameters.AddWithValue("@UpdatedAtUtc", nowText);
+                cmd.ExecuteNonQuery();
+                transaction.Commit();
+            }
+        }
+
+        internal void RemovePendingMediaDownload(string projectId, string buildingId, Guid issueId, Guid mediaId, string kind)
+        {
+            if (IsReadOnly || issueId == Guid.Empty || mediaId == Guid.Empty) return;
+            var proj = (projectId ?? string.Empty).Trim();
+            var bld = (buildingId ?? string.Empty).Trim();
+            var cleanKind = string.Equals(kind, "attachment", StringComparison.OrdinalIgnoreCase) ? "attachment" : "image";
+
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText =
+                    @"DELETE FROM PendingMediaDownloads
+                      WHERE UPPER(ProjectId) = UPPER(@ProjectId)
+                        AND UPPER(BuildingId) = UPPER(@BuildingId)
+                        AND IssueId = @IssueId
+                        AND MediaId = @MediaId
+                        AND Kind = @Kind;";
+                cmd.Parameters.AddWithValue("@ProjectId", proj);
+                cmd.Parameters.AddWithValue("@BuildingId", bld);
+                cmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                cmd.Parameters.AddWithValue("@MediaId", mediaId.ToString("D"));
+                cmd.Parameters.AddWithValue("@Kind", cleanKind);
+                cmd.ExecuteNonQuery();
+                transaction.Commit();
+            }
+        }
+
+        internal void RemovePendingMediaDownloadsForIssue(string projectId, string buildingId, Guid issueId)
+        {
+            if (IsReadOnly || issueId == Guid.Empty) return;
+            var proj = (projectId ?? string.Empty).Trim();
+            var bld = (buildingId ?? string.Empty).Trim();
+
+            using (SuppressLocalMutationNotifications())
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText =
+                    @"DELETE FROM PendingMediaDownloads
+                      WHERE UPPER(ProjectId) = UPPER(@ProjectId)
+                        AND UPPER(BuildingId) = UPPER(@BuildingId)
+                        AND IssueId = @IssueId;";
+                cmd.Parameters.AddWithValue("@ProjectId", proj);
+                cmd.Parameters.AddWithValue("@BuildingId", bld);
+                cmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                cmd.ExecuteNonQuery();
+                transaction.Commit();
+            }
+        }
+
+        internal int GetPendingMediaDownloadCount(string projectId, string buildingId)
+        {
+            var proj = (projectId ?? string.Empty).Trim();
+            var bld = (buildingId ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(proj) || string.IsNullOrEmpty(bld)) return 0;
+
+            using var connection = OpenConnection();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM PendingMediaDownloads WHERE UPPER(ProjectId) = UPPER(@ProjectId) AND UPPER(BuildingId) = UPPER(@BuildingId);";
+            cmd.Parameters.AddWithValue("@ProjectId", proj);
+            cmd.Parameters.AddWithValue("@BuildingId", bld);
+            return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+
+        internal IList<PendingMediaDownload> GetPendingMediaDownloads(string projectId, string buildingId)
+        {
+            var proj = (projectId ?? string.Empty).Trim();
+            var bld = (buildingId ?? string.Empty).Trim();
+            var result = new List<PendingMediaDownload>();
+            if (string.IsNullOrEmpty(proj) || string.IsNullOrEmpty(bld)) return result;
+
+            using var connection = OpenConnection();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText =
+                @"SELECT Id, ProjectId, BuildingId, IssueId, MediaId, Kind, MediaUrl, ImageRole, DisplayOrder, FileName, CreatedAtUtc, AttemptCount, LastError, UpdatedAtUtc
+                  FROM PendingMediaDownloads
+                  WHERE UPPER(ProjectId) = UPPER(@ProjectId) AND UPPER(BuildingId) = UPPER(@BuildingId)
+                  ORDER BY AttemptCount ASC, Id ASC;";
+            cmd.Parameters.AddWithValue("@ProjectId", proj);
+            cmd.Parameters.AddWithValue("@BuildingId", bld);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                if (!Guid.TryParse(reader.GetString(3), out var issueId)) continue;
+                if (!Guid.TryParse(reader.GetString(4), out var mediaId)) continue;
+                result.Add(new PendingMediaDownload
+                {
+                    Id = Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture),
+                    ProjectId = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                    BuildingId = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                    IssueId = issueId,
+                    MediaId = mediaId,
+                    Kind = reader.GetString(5),
+                    MediaUrl = reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
+                    ImageRole = reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
+                    DisplayOrder = reader.IsDBNull(8) ? 0 : Convert.ToInt32(reader.GetValue(8), CultureInfo.InvariantCulture),
+                    FileName = reader.IsDBNull(9) ? string.Empty : reader.GetString(9),
+                    CreatedAtUtc = ParseUtc(reader.GetString(10)),
+                    AttemptCount = reader.IsDBNull(11) ? 0 : Convert.ToInt32(reader.GetValue(11), CultureInfo.InvariantCulture),
+                    LastError = reader.IsDBNull(12) ? string.Empty : reader.GetString(12),
+                    UpdatedAtUtc = ParseUtc(reader.GetString(13))
+                });
+            }
+            return result;
         }
 
         internal void RemovePendingCloudMutations(IEnumerable<long> seqs)

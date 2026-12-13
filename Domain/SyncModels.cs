@@ -302,6 +302,40 @@ namespace BIMIssueManager.AddIn.Domain
         public string LastError { get; set; } = string.Empty;
     }
 
+    public sealed class QuarantinedCloudMutation
+    {
+        public long Id { get; set; }
+        public Guid MutationId { get; set; }
+        public string ProjectId { get; set; } = string.Empty;
+        public string BuildingId { get; set; } = string.Empty;
+        public Guid IssueId { get; set; }
+        public string Kind { get; set; } = string.Empty;
+        public List<string> ChangedFields { get; set; } = new List<string>();
+        public string PayloadJson { get; set; } = string.Empty;
+        public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+        public DateTime QuarantinedAtUtc { get; set; } = DateTime.UtcNow;
+        public string Reason { get; set; } = string.Empty;
+        public string Scope { get; set; } = "IssueRbac";
+    }
+
+    public sealed class PendingMediaDownload
+    {
+        public long Id { get; set; }
+        public string ProjectId { get; set; } = string.Empty;
+        public string BuildingId { get; set; } = string.Empty;
+        public Guid IssueId { get; set; }
+        public Guid MediaId { get; set; }
+        public string Kind { get; set; } = "image";
+        public string MediaUrl { get; set; } = string.Empty;
+        public string ImageRole { get; set; } = string.Empty;
+        public int DisplayOrder { get; set; }
+        public string FileName { get; set; } = string.Empty;
+        public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+        public int AttemptCount { get; set; }
+        public string LastError { get; set; } = string.Empty;
+        public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
+    }
+
     public sealed class ChannelSyncSnapshot
     {
         public ChannelAutoSyncStatus Status { get; set; }
