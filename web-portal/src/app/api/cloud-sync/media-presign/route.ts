@@ -19,8 +19,8 @@ const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp"]);
 const BLOCKED_ATTACHMENT_EXTENSIONS = new Set([
-  "exe", "dll", "bat", "cmd", "ps1", "msi", "scr", "vbs", "js", "jse",
-  "wsf", "wsh", "com", "pif", "cpl", "hta", "reg", "lnk",
+  "exe", "dll", "bat", "cmd", "ps1", "msi", "msp", "scr", "vbs", "vbe", "js", "jse",
+  "wsf", "wsh", "com", "pif", "cpl", "hta", "reg", "lnk", "chm", "iso", "vhd", "vhdx", "jar", "msc", "url", "scf",
 ]);
 
 interface MediaPresignFileInput {

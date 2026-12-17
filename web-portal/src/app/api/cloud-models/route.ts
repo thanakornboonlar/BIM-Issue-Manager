@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import {
   deactivateCloudBuildingModel,
   deactivateCloudBuildingModelByFileName,
@@ -199,7 +199,14 @@ export async function POST(req: NextRequest) {
     });
 
     if (saved.ok && oldStorageKeyToDelete && isR2Configured()) {
-      void deleteR2Object(oldStorageKeyToDelete);
+      const staleKey = oldStorageKeyToDelete;
+      after(async () => {
+        try {
+          await deleteR2Object(staleKey);
+        } catch {
+          // Best-effort cleanup of replaced IFC model in R2
+        }
+      });
     }
 
     if (!saved.ok) {

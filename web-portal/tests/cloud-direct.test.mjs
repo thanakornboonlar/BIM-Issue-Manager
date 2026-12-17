@@ -815,3 +815,15 @@ test("Audit #13/#14: Mutate checks real R2 contentLength, media proxy streams, a
   assert.equal(resulting?.closedBy, "Alice");
   assert.equal(resulting?.closedAtUtc, "2026-12-13T10:05:00.000Z");
 });
+
+test("Audit round-2 #4/#5: Cloud model R2 cleanup uses after(), workspace store bounds auth lookups & deletes parent first, presign blocks dangerous extensions", () => {
+  const modelsRouteSrc = fs.readFileSync(path.join(rootDir, "src/app/api/cloud-models/route.ts"), "utf8");
+  assert.match(modelsRouteSrc, /after\(async\s*\(\)\s*=>/);
+  const wsStoreSrc = fs.readFileSync(path.join(rootDir, "src/lib/cloud-workspace-store.ts"), "utf8");
+  assert.match(wsStoreSrc, /mapWithConcurrency\(uniqueUids,\s*8/);
+  assert.ok(wsStoreSrc.indexOf('svc.from("projects").delete()') < wsStoreSrc.indexOf('svc.from("cloud_sync_tokens").delete()'));
+  const presignSrc = fs.readFileSync(path.join(rootDir, "src/app/api/cloud-sync/media-presign/route.ts"), "utf8");
+  for (const ext of ["chm", "iso", "jar", "vhd", "url"]) {
+    assert.ok(presignSrc.includes(`"${ext}"`), `Blocked extension '${ext}' must be in media-presign`);
+  }
+});

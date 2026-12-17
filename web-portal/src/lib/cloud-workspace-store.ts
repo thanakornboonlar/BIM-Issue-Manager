@@ -14,6 +14,7 @@ import {
   type ProjectRole,
 } from "./auth-rbac";
 import { parseModelOriginOffset, DEFAULT_ORIGIN_OFFSET } from "./coord-3d";
+import { mapWithConcurrency } from "./building-issue-cache";
 import { isMissingModelOriginOffset, listCloudBuildingModels } from "./cloud-models-store";
 import {
   createR2PresignedUrl,
@@ -489,7 +490,8 @@ export async function listCloudWorkspace(
           .from("cloud_sync_packages")
           .select("building_id,package_id,issue_count,created_at_utc")
           .in("project_id", projectIds)
-          .order("created_at_utc", { ascending: false });
+          .order("created_at_utc", { ascending: false })
+          .limit(Math.min(1000, Math.max(200, projectIds.length * 50)));
       } catch {
         return { data: null, error: { message: "unavailable" } };
       }
@@ -605,29 +607,27 @@ export async function listCloudWorkspace(
             .filter(Boolean)
         )
       );
-      await Promise.all(
-        uniqueUids.map(async (uid) => {
-          try {
-            const { data } = await svc.auth.admin.getUserById(uid);
-            if (data?.user?.user_metadata) {
-              const um = data.user.user_metadata as Record<string, unknown>;
-              authMetaByUserId.set(uid, parseUserProfileMetadata(um));
-              if (typeof um.bim_display_name === "string" && um.bim_display_name.trim()) {
-                savedNameByUserId.set(uid, um.bim_display_name.trim().slice(0, 80));
-              }
-              authPresenceByUserId.set(uid, parsePresenceMetadata(um));
+      await mapWithConcurrency(uniqueUids, 8, async (uid) => {
+        try {
+          const { data } = await svc.auth.admin.getUserById(uid);
+          if (data?.user?.user_metadata) {
+            const um = data.user.user_metadata as Record<string, unknown>;
+            authMetaByUserId.set(uid, parseUserProfileMetadata(um));
+            if (typeof um.bim_display_name === "string" && um.bim_display_name.trim()) {
+              savedNameByUserId.set(uid, um.bim_display_name.trim().slice(0, 80));
             }
-            if (data?.user?.app_metadata) {
-              authSuspByUserId.set(
-                uid,
-                parseAccountSuspensionMetadata(data.user.app_metadata as Record<string, unknown>)
-              );
-            }
-          } catch {
-            // ignore individual user lookup failures
+            authPresenceByUserId.set(uid, parsePresenceMetadata(um));
           }
-        })
-      );
+          if (data?.user?.app_metadata) {
+            authSuspByUserId.set(
+              uid,
+              parseAccountSuspensionMetadata(data.user.app_metadata as Record<string, unknown>)
+            );
+          }
+        } catch {
+          // ignore individual user lookup failures
+        }
+      });
     }
 
     const projectMembers: ProjectMemberRecord[] = ((memRes.data ?? []) as Array<Record<string, unknown>>).map((mr) => {
@@ -1069,9 +1069,10 @@ export async function deleteCloudProject(
 
   const svc = resolveSupabase(options);
   if (svc) {
-    const [mdlKeysRes, pkgKeysRes] = await Promise.all([
+    const [mdlKeysRes, pkgKeysRes, bldSetupRes] = await Promise.all([
       svc.from("cloud_building_models").select("storage_key").eq("project_id", id),
       svc.from("cloud_sync_packages").select("storage_key").eq("project_id", id),
+      svc.from("buildings").select("setup_state_json").eq("project_id", id),
     ]);
 
     const r2Keys: string[] = [];
@@ -1081,14 +1082,12 @@ export async function deleteCloudProject(
     for (const r of pkgKeysRes.data ?? []) {
       if (r.storage_key) r2Keys.push(String(r.storage_key));
     }
+    for (const r of (bldSetupRes.data ?? []) as Array<{ setup_state_json?: { clashReport?: { storageKey?: string } } }>) {
+      const clashKey = r?.setup_state_json?.clashReport?.storageKey;
+      if (typeof clashKey === "string" && clashKey.trim()) r2Keys.push(clashKey.trim());
+    }
 
-    await Promise.all([
-      svc.from("cloud_building_models").delete().eq("project_id", id),
-      svc.from("cloud_sync_packages").delete().eq("project_id", id),
-      svc.from("cloud_sync_tokens").delete().eq("project_id", id),
-      svc.from("cloud_sync_logs").delete().eq("project_id", id),
-    ]);
-
+    // Delete parent project first so a failed delete never leaves a live project with wiped child records.
     const { error: delErr } = await svc.from("projects").delete().eq("id", id);
     if (delErr) {
       return {
@@ -1098,6 +1097,13 @@ export async function deleteCloudProject(
         error: `Failed to delete project in Supabase: ${delErr.message}`,
       };
     }
+
+    await Promise.all([
+      svc.from("cloud_building_models").delete().eq("project_id", id),
+      svc.from("cloud_sync_packages").delete().eq("project_id", id),
+      svc.from("cloud_sync_tokens").delete().eq("project_id", id),
+      svc.from("cloud_sync_logs").delete().eq("project_id", id),
+    ]);
 
     let deletedR2Count = 0;
     try {
@@ -1312,6 +1318,7 @@ export async function updateCloudBuilding(
     if (typeof patch.buildingName === "string" && patch.buildingName.trim()) {
       dbPatch.building_name = patch.buildingName.trim().slice(0, 160);
     }
+    // shortcut: JS read-modify-write on setup_state_json, upgrade to SQL jsonb || RPC if concurrent building setup edits grow
     if (patch.setupState || patch.issueSummary) {
       let existingSetup: BuildingSetupState | undefined;
       try {

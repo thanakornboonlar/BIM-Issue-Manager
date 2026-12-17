@@ -1474,6 +1474,65 @@ namespace BIMIssueManager.RegressionTests
                 Equal(0, mappedCleared.ElementRefs.Count);
                 True(!mappedCleared.PinMetersX.HasValue && !mappedCleared.PinMetersY.HasValue && !mappedCleared.PinMetersZ.HasValue, "Cleared pin must stay null");
                 True(mappedCleared.CameraPose == null, "Cleared camera pose must stay null");
+
+                // Final audit #2/#3/#5: Attachment dangerous extensions blocked, FlushOutbox releases InFlight on InvalidOperationException, and media delete removes disk file.
+                True(!IssueAttachmentService.IsExtensionAllowed("payload.lnk"), ".lnk must be blocked");
+                True(!IssueAttachmentService.IsExtensionAllowed("help.chm"), ".chm must be blocked");
+                True(!IssueAttachmentService.IsExtensionAllowed("disk.iso"), ".iso must be blocked");
+                True(IssueAttachmentService.IsExtensionAllowed("drawing.pdf"), ".pdf must be allowed");
+
+                var mediaDelIssue = new Issue("Media Del Test", "desc", IssueStatus.Open, IssuePriority.Normal, "Alice");
+                using (db.SuppressLocalMutationNotifications()) { db.Add(mediaDelIssue); }
+                IssueImage imgToDelete;
+                using (var bmp = new Bitmap(2, 2))
+                using (db.SuppressLocalMutationNotifications())
+                {
+                    imgToDelete = imgSvc.AddSnapshot(mediaDelIssue.Id, bmp);
+                }
+                var imgDiskPath = imgSvc.GetImagePath(imgToDelete);
+                True(File.Exists(imgDiskPath), "Image file must exist before remote deletion");
+
+                // Apply snapshot with DeletedImageIds -> removes SQLite row AND deletes file on disk via MediaJournal.
+                engine.ApplySnapshotToDatabase(
+                    binding,
+                    new CloudDirectSnapshotResponseDto
+                    {
+                        Ok = true,
+                        Revision = 7,
+                        Issues = new List<CloudDirectIssueDto>
+                        {
+                            new CloudDirectIssueDto
+                            {
+                                Id = mediaDelIssue.Id.ToString("D"),
+                                DisplayId = "ISSUE-003",
+                                Title = "Media Del Test",
+                                Status = "Open",
+                                Priority = "Normal",
+                                UpdatedAtUtc = DateTime.UtcNow.ToString("O"),
+                                DeletedImageIds = new List<string> { imgToDelete.Id.ToString("D") }
+                            }
+                        }
+                    },
+                    null,
+                    isPullOnly: false,
+                    previousRevision: 6,
+                    new ChannelSyncRunResult());
+                Equal(0, db.GetIssueImages(mediaDelIssue.Id).Count);
+                True(!File.Exists(imgDiskPath), "Remote Cloud-Direct media deletion must remove file on disk");
+
+                // FlushOutbox throwing InvalidOperationException must release InFlight rows back to Pending with AttemptCount >= 1.
+                mediaDelIssue.Update("Retry After 500", "desc", IssueStatus.Open, IssuePriority.High, "Alice");
+                db.Update(mediaDelIssue);
+                Throws<InvalidOperationException>(() => engine.FlushOutbox(
+                    binding,
+                    null,
+                    null,
+                    _ => new CloudDirectMutateResponseDto { Ok = false, StatusCode = HttpStatusCode.InternalServerError, Error = "Server 500" },
+                    new ChannelSyncRunResult(),
+                    out _));
+                var afterFail = db.GetPendingCloudMutations(proj, bld).Where(m => m.IssueId == mediaDelIssue.Id).ToList();
+                Equal(1, afterFail.Count);
+                True(afterFail[0].AttemptCount >= 1, "Failed InvalidOperationException flush must release InFlight and increment AttemptCount");
             });
         }
     }

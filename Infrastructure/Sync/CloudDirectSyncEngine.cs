@@ -585,13 +585,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             return anyPushed;
                         }
 
-                        _database.ReleaseInFlightCloudMutations(batchId, resp.Error, incrementAttempts: true);
                         throw new InvalidOperationException(string.IsNullOrWhiteSpace(resp.Error) ? "Cloud Direct mutation failed." : resp.Error);
                     }
-                }
-                catch (InvalidOperationException)
-                {
-                    throw;
                 }
                 catch (Exception ex)
                 {
@@ -1000,7 +995,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     }
                     if (delImgs.Count > 0 || delAtts.Count > 0)
                     {
-                        _database.ApplyMediaDeletionsFromSync(issueId, delImgs, delAtts, "Cloud Sync", mediaActivityTime);
+                        var delFiles = _database.GetIssueImages(issueId).Where(i => delImgs.Contains(i.Id)).Select(_imageService.GetImagePath)
+                            .Concat(_database.GetIssueAttachments(issueId).Where(a => delAtts.Contains(a.Id)).Select(_attachmentService.GetAttachmentPath))
+                            .Where(p => !string.IsNullOrWhiteSpace(p))
+                            .ToArray();
+                        MediaJournal.Remove(_database, delFiles, () =>
+                            _database.ApplyMediaDeletionsFromSync(issueId, delImgs, delAtts, "Cloud Sync", mediaActivityTime));
                     }
 
                     // 3c. Hydrate images

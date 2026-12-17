@@ -727,10 +727,21 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             out SpatialPoint3D resolvedPinFeet,
             out AffineTransform3D winningTransform,
             out bool applyWinningTransform,
-            out string coordLabel)
+            out string coordLabel,
+            (AffineTransform3D Direct, AffineTransform3D Inverse)? cachedTransforms = null)
         {
             var mode = DetermineCoordinateMode(issue);
-            GetSharedTransforms(doc, out var directShared, out var inverseShared);
+            AffineTransform3D directShared;
+            AffineTransform3D inverseShared;
+            if (cachedTransforms.HasValue)
+            {
+                directShared = cachedTransforms.Value.Direct;
+                inverseShared = cachedTransforms.Value.Inverse;
+            }
+            else
+            {
+                GetSharedTransforms(doc, out directShared, out inverseShared);
+            }
 
             var candidates = mode == CoordinateSystemMode.Shared
                 ? new (AffineTransform3D Transform, bool Apply, string Label)[]
@@ -1163,6 +1174,8 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             }
 
             var markers = new List<PushpinMarker3D>(issuesCopy.Count);
+            GetSharedTransforms(doc, out var sharedDirect, out var sharedInverse);
+            var cachedTransforms = (sharedDirect, sharedInverse);
 
             // Pass 1: Issues matching active model elements (also populates calibration delta if needed)
             foreach (var item in matchedPass)
@@ -1175,7 +1188,8 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                     out var pinFeet,
                     out _,
                     out _,
-                    out _))
+                    out _,
+                    cachedTransforms))
                 {
                     continue;
                 }
@@ -1200,7 +1214,8 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                     out var pinFeet,
                     out _,
                     out _,
-                    out _))
+                    out _,
+                    cachedTransforms))
                 {
                     continue;
                 }

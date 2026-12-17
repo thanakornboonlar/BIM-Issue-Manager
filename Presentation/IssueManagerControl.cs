@@ -4264,7 +4264,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 },
                 tryPostComment: (issue, note) =>
                 {
-                    if (issue == null || _database == null || !EnsureDatabaseWritable() || string.IsNullOrWhiteSpace(note))
+                    if (issue == null || _database == null || !EnsureDatabaseWritable() || !CanCurrentUserContributeToIssue(issue) || string.IsNullOrWhiteSpace(note))
                     {
                         return false;
                     }

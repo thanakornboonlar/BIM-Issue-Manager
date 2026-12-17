@@ -18,7 +18,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Attachments
             {
                 ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".vbe",
                 ".js", ".jse", ".wsf", ".wsh", ".msi", ".msp",
-                ".scr", ".com", ".pif", ".hta", ".cpl", ".reg", ".dll"
+                ".scr", ".com", ".pif", ".hta", ".cpl", ".reg", ".dll",
+                ".chm", ".lnk", ".iso", ".vhd", ".vhdx", ".jar", ".msc", ".url", ".scf"
             },
             StringComparer.OrdinalIgnoreCase);
 
