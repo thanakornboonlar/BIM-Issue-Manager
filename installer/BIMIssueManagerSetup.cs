@@ -1329,7 +1329,12 @@ namespace BIMIssueManagerSetup
                     Directory.Delete(path, true);
                     return;
                 }
-                catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException)
+                catch (UnauthorizedAccessException ex)
+                {
+                    lastError = ex;
+                    System.Threading.Thread.Sleep(200);
+                }
+                catch (IOException ex)
                 {
                     lastError = ex;
                     System.Threading.Thread.Sleep(200);

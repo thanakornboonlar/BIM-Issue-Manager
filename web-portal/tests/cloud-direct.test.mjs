@@ -713,8 +713,8 @@ test("N01: applyCloudDirectMutations protects lastSync.customFields from non-adm
   assert.deepEqual(adminUpdateRes.lastSync?.customFields, updatedFields);
 });
 
-test("Audit #1/#2/#3/#4: Attachment archivePath parity, RBAC collision block, RLS lockdown & global suspend", async () => {
-  const bimsyncParser = await loadTsModule(path.join(rootDir, "src/lib/bimsync-parser.ts"), {});
+test("Audit #1/#2/#3/#4: Attachment archivePath parity, RBAC collision block, RLS lockdown & global suspend", () => {
+  const bimsyncParser = loadTsModule("src/lib/bimsync-parser.ts");
   assert.equal(bimsyncParser.isIssueMediaArchivePath("files/iss_att_spec.pdf", "attachment"), true);
   assert.equal(bimsyncParser.isIssueMediaArchivePath("attachments/iss_att_spec.pdf", "attachment"), true);
   assert.equal(bimsyncParser.isIssueMediaArchivePath("files/iss_att_spec.pdf", "image"), false);
@@ -728,8 +728,8 @@ test("Audit #1/#2/#3/#4: Attachment archivePath parity, RBAC collision block, RL
     { id: "tm-alice", displayName: "Alice", email: "alice@corp.com", role: "MEP" },
     { id: "tm-bob", displayName: "Bob", email: "bob@corp.com", role: "AR" },
   ];
-  const aliceAssigned = makeIssue({ id: "aaaaaaaa-1111-4111-8111-111111111111", assignee: "Alice", status: "Open", isPublished: true });
-  const aliceDraft = makeIssue({ id: "aaaaaaaa-2222-4111-8111-111111111111", createdBy: "Alice", assignee: "Alice", status: "Open", isPublished: false });
+  const aliceAssigned = sampleIssue({ id: "aaaaaaaa-1111-4111-8111-111111111111", assignee: "Alice", status: "Open", isPublished: true });
+  const aliceDraft = sampleIssue({ id: "aaaaaaaa-2222-4111-8111-111111111111", createdBy: "Alice", assignee: "Alice", status: "Open", isPublished: false });
 
   const spoofEdit = applyCloudDirectMutations({
     existingIssues: [aliceAssigned, aliceDraft],
@@ -752,7 +752,7 @@ test("Audit #1/#2/#3/#4: Attachment archivePath parity, RBAC collision block, RL
     existingIssues: [aliceAssigned, aliceDraft],
     existingTombstones: [],
     teamMembers: team,
-    request: { projectId: "proj-1", buildingId: "bld-1", batchId: "b-spoof-del", mutations: [], deletedIssueIds: [aliceDraft.id] },
+    request: { projectId: "proj-1", buildingId: "bld-1", batchId: "b-spoof-del", mutations: [], deleteIssueIds: [aliceDraft.id] },
     actor: { displayName: "Alice", email: "bob@corp.com" },
     isAdmin: false,
     serverTimeUtc: "2026-12-13T10:11:00.000Z",
@@ -776,7 +776,7 @@ test("Audit #13/#14: Mutate checks real R2 contentLength, media proxy streams, a
   const mediaRouteSrc = fs.readFileSync(path.join(rootDir, "src/app/api/issues/media/route.ts"), "utf8");
   assert.match(mediaRouteSrc, /proxied\.body/);
 
-  const closedIssue = makeIssue({
+  const closedIssue = sampleIssue({
     id: "bbbbbbbb-1111-4111-8111-111111111111",
     assignee: "Bob",
     status: "Closed",
@@ -784,7 +784,7 @@ test("Audit #13/#14: Mutate checks real R2 contentLength, media proxy streams, a
     closedAtUtc: "2026-12-13T10:05:00.000Z",
     updatedAtUtc: "2026-12-13T10:05:00.000Z",
     timeline: [
-      { id: "tl-close", kind: "status", author: "Alice", atUtc: "2026-12-13T10:05:00.000Z", text: "Closed" },
+      { id: "tl-close", kind: "StatusChanged", category: "STATUS", actor: "Alice", occurredAtUtc: "2026-12-13T10:05:00.000Z", fieldName: "Status", previousValue: "Open", newValue: "Closed" },
     ],
   });
 

@@ -1749,6 +1749,7 @@ const cloudModelsStore = loadTsModule("src/lib/cloud-models-store.ts", {
 });
 const cloudWorkspaceStore = loadTsModule("src/lib/cloud-workspace-store.ts", {
   "./auth-rbac": authRbac,
+  "./building-issue-cache": buildingIssueCache,
   "./coord-3d": coord3d,
   "./cloud-models-store": cloudModelsStore,
   "./r2-storage": r2Storage,
@@ -5971,6 +5972,7 @@ test("Hub & Building Issue Speed Optimization: summary counts, IndexedDB cache, 
       in() { return chain; },
       ilike() { return chain; },
       order() { return chain; },
+      limit() { return chain; },
       then(resolve) { return Promise.resolve(res).then(resolve); },
     };
     return chain;

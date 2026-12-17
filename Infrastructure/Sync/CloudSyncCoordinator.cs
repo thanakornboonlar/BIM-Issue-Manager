@@ -523,7 +523,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         FirstFailedAtUtc = q.QuarantinedAtUtc,
                         LastFailedAtUtc = q.QuarantinedAtUtc,
                         QuarantinedAtUtc = q.QuarantinedAtUtc,
-                        LastError = q.ErrorMessage ?? string.Empty,
+                        LastError = q.Reason ?? string.Empty,
                         IsQuarantined = true
                     });
                 }

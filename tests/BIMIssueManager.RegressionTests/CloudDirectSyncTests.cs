@@ -1349,7 +1349,7 @@ namespace BIMIssueManager.RegressionTests
                 var engine = new CloudDirectSyncEngine(db, imgSvc, attSvc, scope.ModelKey, "model.nwf", "navisworks", "Autodesk Navisworks");
                 var binding = new CloudSyncBinding
                 {
-                    DatabaseId = db.Owner.DatabaseId,
+                    DatabaseId = db.Owner.DatabaseId.ToString("D"),
                     ModelKeyHash = db.ModelKeyHash,
                     ProjectId = proj,
                     BuildingId = bld,
