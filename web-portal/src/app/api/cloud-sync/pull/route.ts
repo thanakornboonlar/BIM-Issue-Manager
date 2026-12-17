@@ -37,14 +37,14 @@ export async function GET(req: NextRequest) {
       const authz = await authorizeDesktopCloudSync(req, {
         projectId,
         buildingId,
-        minRole: "member",
+        minRole: "admin",
         rawPairingToken: rawToken,
       });
       if (!authz.ok) {
         return NextResponse.json({ error: authz.error }, { status: authz.status });
       }
     } else {
-      const auth = await authenticateWebRequest(req, { projectId, minRole: "member" });
+      const auth = await authenticateWebRequest(req, { projectId, minRole: "admin" });
       if (!auth.ok) {
         return NextResponse.json({ error: auth.error }, { status: auth.status });
       }

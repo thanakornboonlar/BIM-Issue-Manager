@@ -860,7 +860,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             EnsureSecureEndpoint(resolvedUrl, "Cloud Direct media download");
 
             using var portalReq = new HttpRequestMessage(HttpMethod.Get, resolvedUrl);
-            if (resolvedUrl.StartsWith(baseUrl, StringComparison.OrdinalIgnoreCase))
+            if (DesktopAuthSession.IsSamePortalOrigin(resolvedUrl, baseUrl))
             {
                 ApplyAuth(portalReq, binding.Token);
             }

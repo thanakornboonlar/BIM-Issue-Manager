@@ -411,9 +411,9 @@ export function applyCloudDirectMutations(input: ApplyCloudDirectMutationsInput)
     };
   }
 
+  const verifiedDisplayName = resolveVerifiedActorDisplayName(input.actor, input.teamMembers);
   const verifiedActor =
-    resolveVerifiedActorDisplayName(input.actor, input.teamMembers) ||
-    normText(input.actor.displayName) ||
+    verifiedDisplayName ||
     normText(input.actor.email) ||
     "BIM Coordinator";
 
@@ -475,12 +475,12 @@ export function applyCloudDirectMutations(input: ApplyCloudDirectMutationsInput)
     },
     existingIssues: input.existingIssues ?? [],
     actorTokens: buildUserIdentityTokens({
-      displayName: verifiedActor,
+      displayName: verifiedDisplayName,
       email: input.actor.email,
       teamMembers: input.teamMembers,
     }),
     creatorTokens: buildUserIdentityTokens({
-      displayName: verifiedActor,
+      displayName: verifiedDisplayName,
       email: input.actor.email,
     }),
     isAdmin: input.isAdmin,

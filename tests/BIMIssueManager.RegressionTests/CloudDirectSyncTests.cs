@@ -10,6 +10,8 @@ using System.Threading.Tasks;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Attachments;
 using BIMIssueManager.AddIn.Infrastructure.Images;
+using BIMIssueManager.AddIn.Infrastructure.Settings;
+using BIMIssueManager.AddIn.Infrastructure.Spatial;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
 
@@ -1272,6 +1274,186 @@ namespace BIMIssueManager.RegressionTests
                 Equal("bld-ro", bld);
                 Equal(15L, rev);
                 Equal(1, db.GetPendingCloudMutationCount());
+            });
+
+            RunFiles("Audit #5/#6/#8/#9/#11: Tombstone 403 recovery, snapshot pull UI-edit race, origin check, RBAC contribute & scalar settings merge", scope =>
+            {
+                // Audit #8: Origin check must reject lookalike prefix domain.
+                True(!DesktopAuthSession.IsSamePortalOrigin("https://portal.example.com.attacker.tld/img.png", "https://portal.example.com"),
+                    "Lookalike prefix domain must not match portal origin");
+                True(DesktopAuthSession.IsSamePortalOrigin("https://portal.example.com/api/issues/media?x=1", "https://portal.example.com"),
+                    "Same origin must match");
+
+                // Audit #9: Shared participant contribute check (Admin, Assignee, Watcher, Draft creator = true; None = false).
+                var team = new List<TeamMemberEntry>
+                {
+                    new TeamMemberEntry { DisplayName = "Alice", Email = "alice@corp.com", Role = "MEP", DisciplineCode = "MEP" },
+                    new TeamMemberEntry { DisplayName = "Bob", Email = "bob@corp.com", Role = "AR", DisciplineCode = "AR" },
+                    new TeamMemberEntry { DisplayName = "Charlie", Email = "charlie@corp.com", Role = "ST", DisciplineCode = "ST" }
+                };
+                var published = new Issue("Pipe Clash", "desc", IssueStatus.Open, IssuePriority.Normal, "Alice",
+                    watchers: new[] { "[AR]" }, isPublished: true);
+                True(RevitCoordinateMath.CanContributeToIssue(true, published, team, "charlie@corp.com"), "Admin can contribute");
+                True(RevitCoordinateMath.CanContributeToIssue(false, published, team, "alice@corp.com"), "Assignee can contribute");
+                True(RevitCoordinateMath.CanContributeToIssue(false, published, team, "bob@corp.com"), "Watcher can contribute");
+                True(!RevitCoordinateMath.CanContributeToIssue(false, published, team, "charlie@corp.com"), "Non-participant cannot contribute");
+
+                // Audit #11: Concurrent scalar settings changes are preserved when another host saves only a CloudSyncBinding.
+                var prevSettings = AppSettingsService.CustomSettingsFilePath;
+                AppSettingsService.CustomSettingsFilePath = Path.Combine(scope.Root, "audit-settings.xml");
+                try
+                {
+                    var initial = new AppSettings { Language = AppLanguage.English, UserDisplayName = "Initial" };
+                    AppSettingsService.Save(initial);
+                    var revitBaseline = AppSettingsService.Load();
+
+                    // Navisworks changes Language and UserDisplayName and saves.
+                    var nwEdit = revitBaseline.Clone();
+                    nwEdit.Language = AppLanguage.Thai;
+                    nwEdit.UserDisplayName = "Navis User";
+                    AppSettingsService.Save(nwEdit, revitBaseline);
+
+                    // Revit only updates a CloudSyncBinding using its older baseline.
+                    var revitEdit = revitBaseline.Clone();
+                    revitEdit.UpsertCloudSyncBinding(new CloudSyncBinding
+                    {
+                        DatabaseId = Guid.NewGuid().ToString("D"),
+                        ModelKeyHash = "hash-1",
+                        ProjectId = "p1",
+                        BuildingId = "b1",
+                        ApiBaseUrl = "https://portal.example.com",
+                        LastPullWatermarkUtc = DateTime.UtcNow
+                    });
+                    AppSettingsService.Save(revitEdit, revitBaseline);
+
+                    var merged = AppSettingsService.Load();
+                    Equal(AppLanguage.Thai, merged.Language);
+                    Equal("Navis User", merged.UserDisplayName);
+                    Equal(1, merged.CloudSyncBindings.Count);
+                }
+                finally
+                {
+                    AppSettingsService.CustomSettingsFilePath = prevSettings;
+                }
+
+                // Audit #5 & #6: Tombstone 403 delete recovery + edit saved during media download is not overwritten.
+                var db = scope.Database;
+                var proj = "proj-audit";
+                var bld = "bld-audit";
+                db.CloudOutboxEnabled = true;
+                db.CloudOutboxProjectId = proj;
+                db.CloudOutboxBuildingId = bld;
+
+                var imgSvc = new IssueImageService(db);
+                var attSvc = new IssueAttachmentService(db);
+                var engine = new CloudDirectSyncEngine(db, imgSvc, attSvc, scope.ModelKey, "model.nwf", "navisworks", "Autodesk Navisworks");
+                var binding = new CloudSyncBinding
+                {
+                    DatabaseId = db.Owner.DatabaseId,
+                    ModelKeyHash = db.ModelKeyHash,
+                    ProjectId = proj,
+                    BuildingId = bld,
+                    ApiBaseUrl = "https://portal.example.com"
+                };
+
+                var blockedDeleteIssue = new Issue("Keep Me", "desc", IssueStatus.Open, IssuePriority.Normal, "Alice");
+                var raceIssue = new Issue("Original Title", "desc", IssueStatus.Open, IssuePriority.Normal, "Alice");
+                using (db.SuppressLocalMutationNotifications())
+                {
+                    db.Add(blockedDeleteIssue);
+                    db.Add(raceIssue);
+                }
+                db.SetCloudSyncState(proj, bld, 5, DateTime.UtcNow);
+
+                // Delete locally -> creates tombstone + Delete outbox row -> server returns 403 -> quarantined!
+                db.DeleteIssue(blockedDeleteIssue.Id);
+                Equal(0, db.GetAll().Count(i => i.Id == blockedDeleteIssue.Id));
+                var flush403 = engine.FlushOutbox(
+                    binding,
+                    null,
+                    null,
+                    _ => new CloudDirectMutateResponseDto
+                    {
+                        Ok = false,
+                        StatusCode = HttpStatusCode.Forbidden,
+                        Error = "Not allowed to delete",
+                        ViolatedIssueIds = new List<string> { blockedDeleteIssue.Id.ToString("D") }
+                    },
+                    new ChannelSyncRunResult(),
+                    out var needsRefresh);
+                True(!flush403, "403 delete must stop flush");
+                True(needsRefresh, "403 delete must trigger snapshot refresh");
+
+                // Snapshot pull restores blockedDeleteIssue (despite local tombstone) AND protects raceIssue edited during media download.
+                byte[] pngBytes;
+                using (var bmp = new Bitmap(2, 2))
+                using (var ms = new MemoryStream())
+                {
+                    bmp.Save(ms, ImageFormat.Png);
+                    pngBytes = ms.ToArray();
+                }
+                var snap = new CloudDirectSnapshotResponseDto
+                {
+                    Ok = true,
+                    Revision = 6,
+                    Issues = new List<CloudDirectIssueDto>
+                    {
+                        new CloudDirectIssueDto
+                        {
+                            Id = blockedDeleteIssue.Id.ToString("D"),
+                            DisplayId = "ISSUE-001",
+                            Title = "Keep Me",
+                            Status = "Open",
+                            Priority = "Normal",
+                            UpdatedAtUtc = DateTime.UtcNow.ToString("O"),
+                            Images = new List<CloudDirectMediaRefDto>
+                            {
+                                new CloudDirectMediaRefDto
+                                {
+                                    Id = Guid.NewGuid().ToString("D"),
+                                    MediaUrl = "/api/issues/media?fake=1",
+                                    ArchivePackageId = "direct",
+                                    ArchivePath = "images/a.png"
+                                }
+                            }
+                        },
+                        new CloudDirectIssueDto
+                        {
+                            Id = raceIssue.Id.ToString("D"),
+                            DisplayId = "ISSUE-002",
+                            Title = "Stale Server Title",
+                            Status = "Open",
+                            Priority = "Normal",
+                            UpdatedAtUtc = DateTime.UtcNow.ToString("O")
+                        }
+                    }
+                };
+
+                var editedDuringDownload = false;
+                engine.ApplySnapshotToDatabase(
+                    binding,
+                    snap,
+                    url =>
+                    {
+                        // Simulate UI thread saving an edit to raceIssue while media downloads over the network!
+                        if (!editedDuringDownload)
+                        {
+                            editedDuringDownload = true;
+                            raceIssue.Update("Fresh Local Edit", "desc", IssueStatus.InProgress, IssuePriority.High, "Alice");
+                            db.Update(raceIssue);
+                        }
+                        return pngBytes;
+                    },
+                    isPullOnly: false,
+                    previousRevision: 5,
+                    new ChannelSyncRunResult());
+
+                var restored = db.GetAll().FirstOrDefault(i => i.Id == blockedDeleteIssue.Id);
+                True(restored != null, "403-rejected local delete must be restored from server snapshot without tombstone crash");
+                var preserved = db.GetAll().FirstOrDefault(i => i.Id == raceIssue.Id);
+                Equal("Fresh Local Edit", preserved.Title);
+                db.GetCloudSyncState(out _, out _, out var appliedRev, out _, out _);
+                Equal(6L, appliedRev);
             });
         }
     }

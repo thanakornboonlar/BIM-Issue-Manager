@@ -3446,7 +3446,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var issue = _bindingSource.Current as Issue;
-            if (issue == null)
+            if (issue == null || !CanCurrentUserContributeToIssue(issue))
             {
                 return;
             }
@@ -4126,7 +4126,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var issue = _bindingSource.Current as Issue;
-            if (issue == null)
+            if (issue == null || !CanCurrentUserContributeToIssue(issue))
             {
                 return;
             }
@@ -4451,7 +4451,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            OpenIssueImages(issue, viewOnly: _database.IsReadOnly);
+            OpenIssueImages(issue, viewOnly: !IsDatabaseWritableForUser() || !CanCurrentUserContributeToIssue(issue));
         }
 
         private void RefreshAutoVerifyBanner(bool resetDismiss)
@@ -6609,6 +6609,20 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private bool CanCurrentUserContributeToIssue(Issue issue)
+        {
+            if (issue == null)
+            {
+                return false;
+            }
+
+            return RevitCoordinateMath.CanContributeToIssue(
+                IsCurrentUserTeamAdmin(),
+                issue,
+                LoadKnownTeamDirectoryMembersSafe(),
+                GetCurrentUserIdentityTokens());
+        }
+
         private bool CanCurrentUserChangeIssueStatus(Issue issue)
         {
             if (issue == null)
@@ -8408,8 +8422,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 ? Loc.Get("Common.NotSet")
                 : Loc.RootCausePresetLabel(issue.RootCause);
 
-            _commentInputTextBox.Enabled = IsDatabaseWritableForUser();
-            _postCommentButton.Enabled = IsDatabaseWritableForUser();
+            var canContribute = IsDatabaseWritableForUser() && CanCurrentUserContributeToIssue(issue);
+            _commentInputTextBox.Enabled = canContribute;
+            _postCommentButton.Enabled = canContribute;
 
             IList<IssueComment> comments = new List<IssueComment>();
             if (_database != null)
@@ -8496,7 +8511,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var issue = _bindingSource.Current as Issue;
-            if (issue == null)
+            if (issue == null || !CanCurrentUserContributeToIssue(issue))
             {
                 return;
             }
@@ -9933,12 +9948,12 @@ namespace BIMIssueManager.AddIn.Presentation
         private void IssueImagesButton_Click(object sender, EventArgs e)
         {
             var issue = _bindingSource.Current as Issue;
-            if (issue == null)
+            if (issue == null || !CanCurrentUserContributeToIssue(issue))
             {
                 return;
             }
 
-            OpenIssueImages(issue, !IsDatabaseWritableForUser());
+            OpenIssueImages(issue, !IsDatabaseWritableForUser() || !CanCurrentUserContributeToIssue(issue));
         }
 
         private void IssueAttachmentsButton_Click(object sender, EventArgs e)
@@ -9952,7 +9967,7 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 using (var dialog = new IssueAttachmentsForm(issue, _attachmentService,
-                    viewOnly: !IsDatabaseWritableForUser() || !CanCurrentUserChangeIssueStatus(issue)))
+                    viewOnly: !IsDatabaseWritableForUser() || !CanCurrentUserContributeToIssue(issue)))
                 {
                     dialog.ShowDialog(this);
                 }
@@ -10070,7 +10085,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             try
             {
-                var canSwitchToManage = IsDatabaseWritableForUser();
+                var canSwitchToManage = IsDatabaseWritableForUser() && CanCurrentUserContributeToIssue(issue);
                 var canApproveAndClose = canSwitchToManage && CanCurrentUserChangeIssueStatus(issue) && issue.Status != IssueStatus.Closed;
                 var shouldReload = !viewOnly;
                 var approveClose = false;
@@ -10561,7 +10576,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var issue = _bindingSource.Current as Issue;
-            if (issue == null)
+            if (issue == null || !CanCurrentUserContributeToIssue(issue))
             {
                 return;
             }
@@ -10684,7 +10699,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private void HistoryButton_Click(object sender, EventArgs e)
         {
             var issue = _bindingSource.Current as Issue;
-            if (issue == null)
+            if (issue == null || !CanCurrentUserContributeToIssue(issue))
             {
                 return;
             }
@@ -10710,7 +10725,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var issue = _bindingSource.Current as Issue;
-            if (issue == null)
+            if (issue == null || !CanCurrentUserContributeToIssue(issue))
             {
                 return;
             }

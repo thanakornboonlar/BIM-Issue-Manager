@@ -58,7 +58,7 @@ export function subscribeBuildingSnapshotRealtime(params: {
       }).catch(() => { /* The normal polling loop covers failed realtime refreshes. */ });
     }, params.debounceMs ?? 300);
   };
-  const filter = { schema: "public", table: "cloud_building_issue_snapshots", filter: `project_id=eq.${projectId}` };
+  const filter = { schema: "public", table: "cloud_building_revision_signals", filter: `project_id=eq.${projectId}` };
   const channel = client.channel(`issue-snapshot:${projectId}:${buildingId}:${++subscriptionSequence}`);
   const cleanup = () => {
     disposed = true;

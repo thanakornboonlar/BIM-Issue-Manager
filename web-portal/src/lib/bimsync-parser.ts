@@ -119,7 +119,7 @@ export function isIssueMediaArchivePath(path: string, kind?: "image" | "attachme
   if (segments.length < 2 || segments.some((part) => !part || part === "." || part === "..")) return false;
   const root = segments[0];
   return kind === "image" ? root === "images" || root === "media" :
-    kind === "attachment" ? root === "files" : ["images", "media", "files"].includes(root);
+    kind === "attachment" ? root === "files" || root === "attachments" : ["images", "media", "files", "attachments"].includes(root);
 }
 
 export async function extractSingleMediaFromBimsync(bytes: Uint8Array | JSZip, path: string): Promise<Uint8Array | null> {

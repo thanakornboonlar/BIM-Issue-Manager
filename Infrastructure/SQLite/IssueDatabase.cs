@@ -3551,7 +3551,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             Guid? receipt,
             long? preferredIssueNumber = null,
             string actorOverride = null,
-            bool allowDeletedSourceReuse = false)
+            bool allowDeletedSourceReuse = false,
+            bool allowDeletedIssueReuse = false)
         {
             if (issue == null)
             {
@@ -3561,6 +3562,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
+                if (allowDeletedIssueReuse)
+                {
+                    // Authoritative Cloud-Direct server snapshot recovery (e.g. after a 403-rejected local delete
+                    // or binding with a stale local tombstone): clear the local GUID tombstone before inserting.
+                    using (var delTombCmd = connection.CreateCommand())
+                    {
+                        delTombCmd.Transaction = transaction;
+                        delTombCmd.CommandText = "DELETE FROM DeletedIssueTombstones WHERE IssueId = @IssueId COLLATE NOCASE;";
+                        delTombCmd.Parameters.AddWithValue("@IssueId", issue.Id.ToString("D"));
+                        delTombCmd.ExecuteNonQuery();
+                    }
+                }
+
                 if (allowDeletedSourceReuse
                     && issue.SourceType != IssueSourceType.Manual
                     && !string.IsNullOrWhiteSpace(issue.SourceReference))

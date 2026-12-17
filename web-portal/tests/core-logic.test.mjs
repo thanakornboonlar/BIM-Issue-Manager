@@ -1236,7 +1236,7 @@ test("R9 Realtime filters workspace and revision, coalesces events, and stops on
   const channel = {
     on(_type, filter, listener) {
       assert.equal(filter.filter, `project_id=eq.${projectId}`);
-      assert.equal(filter.table, "cloud_building_issue_snapshots");
+      assert.equal(filter.table, "cloud_building_revision_signals");
       listeners.set(filter.event, listener);
       return channel;
     },
@@ -10929,6 +10929,7 @@ test("Phase 3 R08: durable IndexedDB outbox persists, coalesces concurrently, gu
   // 5. Transient vs permanent HTTP status classification
   assert.equal(outbox.isTransientPushError(undefined, true), true);
   assert.equal(outbox.isTransientPushError(0, false), true);
+  assert.equal(outbox.isTransientPushError(401, false), true);
   assert.equal(outbox.isTransientPushError(408, false), true);
   assert.equal(outbox.isTransientPushError(429, false), true);
   assert.equal(outbox.isTransientPushError(503, false), true);

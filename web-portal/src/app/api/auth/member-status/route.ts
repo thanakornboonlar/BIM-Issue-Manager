@@ -343,37 +343,22 @@ export async function PATCH(req: NextRequest) {
         // non-fatal
       }
     }
+  }
 
-    if (action === "reactivate") {
-      try {
-        await supabase
-          .from("project_members")
-          .update({
-            is_suspended: false,
-            suspended_at_utc: null,
-            suspended_reason: "",
-            suspended_by: "",
-          })
-          .ilike("email", email);
-      } catch {
-        // non-fatal
-      }
-    }
-  } else {
-    // Invited user without an Auth account yet: toggle project_members across all projects for this email
-    try {
-      await supabase
-        .from("project_members")
-        .update({
-          is_suspended: action === "suspend",
-          suspended_at_utc: action === "suspend" ? nowIso : null,
-          suspended_reason: action === "suspend" ? reason : "",
-          suspended_by: action === "suspend" ? auth.user.email : "",
-        })
-        .ilike("email", email);
-    } catch {
-      // ignore if migration 010 columns missing
-    }
+  // Keep project_members.is_suspended synchronized immediately for both suspend and reactivate
+  // so Supabase RLS blocks direct PostgREST access without waiting for JWT expiry.
+  try {
+    await supabase
+      .from("project_members")
+      .update({
+        is_suspended: action === "suspend",
+        suspended_at_utc: action === "suspend" ? nowIso : null,
+        suspended_reason: action === "suspend" ? reason : "",
+        suspended_by: action === "suspend" ? auth.user.email : "",
+      })
+      .ilike("email", email);
+  } catch {
+    // non-fatal if migration 010 columns missing
   }
 
   return NextResponse.json(

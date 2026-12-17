@@ -105,10 +105,14 @@ export async function POST(req: NextRequest) {
         }
 
         const r2Key = buildContentAddressedMediaR2Key(projectId, sha256, ext);
+        const safeAttachmentName = sanitizeR2Segment(fileName || `file.${ext}`, `file.${ext}`);
+        const attachmentNameWithExt = safeAttachmentName.toLowerCase().endsWith(`.${ext}`)
+          ? safeAttachmentName
+          : `${safeAttachmentName}.${ext}`;
         const archivePath =
           kind === "image"
             ? `images/${sanitizeR2Segment(issueId, "issue")}_${sanitizeR2Segment(mediaId, "img")}.${ext}`
-            : `attachments/${sanitizeR2Segment(issueId, "issue")}_${sanitizeR2Segment(mediaId, "att")}_${sanitizeR2Segment(fileName || `file.${ext}`, `file.${ext}`)}`;
+            : `files/${sanitizeR2Segment(issueId, "issue")}_${sanitizeR2Segment(mediaId, "att")}_${attachmentNameWithExt}`;
 
         const uploadReceipt = signUploadReceipt({
           scope: "issue_media",

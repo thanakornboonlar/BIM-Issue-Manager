@@ -866,8 +866,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 }
             }
 
+            using (_database.BeginWrite())
             using (_database.SuppressLocalMutationNotifications())
             {
+                // Re-read pending outbox IDs inside the write lock so UI edits saved during media download are never overwritten.
+                pendingIssueIds = new HashSet<Guid>(_database.GetPendingCloudMutations(binding.ProjectId, binding.BuildingId).Select(m => m.IssueId));
+
                 // 1. Custom field definitions
                 if (snapshot.CustomFields != null && snapshot.CustomFields.Count > 0)
                 {
@@ -928,7 +932,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                                 receipt,
                                 preferredIssueNumber: number > 0 ? (long?)number : null,
                                 actorOverride: mapped.CreatedBy,
-                                allowDeletedSourceReuse: true);
+                                allowDeletedSourceReuse: true,
+                                allowDeletedIssueReuse: true);
                             runResult.AddedCount++;
                         }
                         else

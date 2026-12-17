@@ -363,6 +363,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 }
 
                 // Pull incremental server snapshot (always follow Push with Pull from last applied revision so interleaved remote edits are never skipped).
+                var pulledSnapshot = false;
                 if (forceFullPull || lastRev > 0 || runResult.PushedDelta)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -372,6 +373,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         cancellationToken: cancellationToken);
                     if (nextSnap != null && !nextSnap.Unchanged)
                     {
+                        pulledSnapshot = true;
                         _directEngine.ApplySnapshotToDatabase(
                             _binding,
                             nextSnap,
@@ -415,8 +417,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 }
 
                 runResult.PendingConflictFiles.Clear();
-                _binding.LastPullWatermarkUtc = nowUtc;
-                bindingUpdated = true;
+                if (pulledSnapshot || runResult.PushedDelta || runResult.AddedCount > 0 || runResult.UpdatedCount > 0 || runResult.DeletedCount > 0 || bindingUpdated || !_binding.LastPullWatermarkUtc.HasValue)
+                {
+                    _binding.LastPullWatermarkUtc = nowUtc;
+                    bindingUpdated = true;
+                }
 
                 if (bindingUpdated)
                 {

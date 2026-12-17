@@ -262,7 +262,7 @@ export function isTransientPushError(
 ): boolean {
   if (isNetworkError) return true;
   if (status === undefined || status === null || status === 0) return true;
-  if (status === 408 || status === 429) return true;
+  if (status === 401 || status === 408 || status === 429) return true;
   if (status >= 500) return true;
   return false;
 }

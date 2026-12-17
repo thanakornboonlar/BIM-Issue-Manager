@@ -428,13 +428,32 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                 try
                 {
                     var latest = ReadSettings(path);
+                    MergeScalarSettings(latest, settings, baseline);
                     MergeBindings(latest, settings, baseline);
                     MergeCloudBindings(latest, settings, baseline);
-                    WriteSettings(path, settings, latest);
+                    WriteSettings(path, latest, latest);
                     settings.OneDriveSyncBindings = latest.OneDriveSyncBindings;
                     settings.CloudSyncBindings = latest.CloudSyncBindings;
                 }
                 finally { mutex.ReleaseMutex(); }
+            }
+        }
+
+        private static void MergeScalarSettings(AppSettings latest, AppSettings proposed, AppSettings baseline)
+        {
+            foreach (var prop in typeof(AppSettings).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+            {
+                if (!prop.CanRead || !prop.CanWrite || prop.GetIndexParameters().Length > 0) continue;
+                if (prop.Name == nameof(AppSettings.OneDriveSyncBindings) || prop.Name == nameof(AppSettings.CloudSyncBindings)) continue;
+                var nextVal = prop.GetValue(proposed);
+                if (baseline == null || !Equals(nextVal, prop.GetValue(baseline)))
+                {
+                    prop.SetValue(latest, nextVal);
+                }
+                else
+                {
+                    prop.SetValue(proposed, prop.GetValue(latest));
+                }
             }
         }
 

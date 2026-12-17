@@ -517,6 +517,27 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             return isTeamAdmin || role == IssueParticipantRole.Assignee || role == IssueParticipantRole.Watcher;
         }
 
+        public static bool CanContributeToIssue(
+            bool isTeamAdmin,
+            Issue issue,
+            IList<TeamMemberEntry> teamMembers,
+            params string[] userIdentityTokens)
+        {
+            if (issue == null)
+            {
+                return false;
+            }
+
+            if (isTeamAdmin || IsIssueDraftCreator(issue, userIdentityTokens))
+            {
+                return true;
+            }
+
+            return CanAttachMediaInRevit(
+                GetUserIssueRole(issue, teamMembers, isTeamAdmin, userIdentityTokens),
+                isTeamAdmin);
+        }
+
         public static bool IsIssueDraftCreator(Issue issue, params string[] userIdentityTokens)
         {
             if (issue == null || issue.IsPublished)

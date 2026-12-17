@@ -712,3 +712,60 @@ test("N01: applyCloudDirectMutations protects lastSync.customFields from non-adm
   assert.equal(adminUpdateRes.ok, true);
   assert.deepEqual(adminUpdateRes.lastSync?.customFields, updatedFields);
 });
+
+test("Audit #1/#2/#3/#4: Attachment archivePath parity, RBAC collision block, RLS lockdown & global suspend", async () => {
+  const bimsyncParser = await loadTsModule(path.join(rootDir, "src/lib/bimsync-parser.ts"), {});
+  assert.equal(bimsyncParser.isIssueMediaArchivePath("files/iss_att_spec.pdf", "attachment"), true);
+  assert.equal(bimsyncParser.isIssueMediaArchivePath("attachments/iss_att_spec.pdf", "attachment"), true);
+  assert.equal(bimsyncParser.isIssueMediaArchivePath("files/iss_att_spec.pdf", "image"), false);
+
+  const presignSrc = fs.readFileSync(path.join(rootDir, "src/app/api/cloud-sync/media-presign/route.ts"), "utf8");
+  assert.match(presignSrc, /`files\/\$\{sanitizeR2Segment\(issueId/);
+  assert.match(presignSrc, /endsWith\(`\.\$\{ext\}`\)/);
+
+  // Audit #2: Colliding displayName ("Alice") for bob@corp.com must NOT gain Alice's Assignee or Draft rights.
+  const team = [
+    { id: "tm-alice", displayName: "Alice", email: "alice@corp.com", role: "MEP" },
+    { id: "tm-bob", displayName: "Bob", email: "bob@corp.com", role: "AR" },
+  ];
+  const aliceAssigned = makeIssue({ id: "aaaaaaaa-1111-4111-8111-111111111111", assignee: "Alice", status: "Open", isPublished: true });
+  const aliceDraft = makeIssue({ id: "aaaaaaaa-2222-4111-8111-111111111111", createdBy: "Alice", assignee: "Alice", status: "Open", isPublished: false });
+
+  const spoofEdit = applyCloudDirectMutations({
+    existingIssues: [aliceAssigned, aliceDraft],
+    existingTombstones: [],
+    teamMembers: team,
+    request: {
+      projectId: "proj-1",
+      buildingId: "bld-1",
+      batchId: "b-spoof-edit",
+      mutations: [{ id: aliceAssigned.id, mode: "patch", changedFields: ["status"], issue: { id: aliceAssigned.id, status: "Pending", updatedAtUtc: "2026-12-13T10:10:00.000Z" } }],
+    },
+    actor: { displayName: "Alice", email: "bob@corp.com" },
+    isAdmin: false,
+    serverTimeUtc: "2026-12-13T10:10:00.000Z",
+  });
+  assert.equal(spoofEdit.ok, false);
+  assert.equal(spoofEdit.status, 403);
+
+  const spoofDraftDel = applyCloudDirectMutations({
+    existingIssues: [aliceAssigned, aliceDraft],
+    existingTombstones: [],
+    teamMembers: team,
+    request: { projectId: "proj-1", buildingId: "bld-1", batchId: "b-spoof-del", mutations: [], deletedIssueIds: [aliceDraft.id] },
+    actor: { displayName: "Alice", email: "bob@corp.com" },
+    isAdmin: false,
+    serverTimeUtc: "2026-12-13T10:11:00.000Z",
+  });
+  assert.equal(spoofDraftDel.ok, false);
+  assert.equal(spoofDraftDel.status, 403);
+
+  // Audit #3 & #4: Migration 017 revokes direct raw snapshot SELECT, pull requires admin, global suspend updates project_members.
+  const mig017 = fs.readFileSync(path.join(rootDir, "supabase/migrations/017_lockdown_snapshot_rls_and_realtime_signal.sql"), "utf8");
+  assert.ok(mig017.includes("REVOKE ALL ON public.cloud_building_issue_snapshots FROM anon, authenticated"));
+  assert.ok(mig017.includes("ALTER PUBLICATION supabase_realtime ADD TABLE public.cloud_building_revision_signals"));
+  const pullSrc = fs.readFileSync(path.join(rootDir, "src/app/api/cloud-sync/pull/route.ts"), "utf8");
+  assert.ok(!pullSrc.includes('minRole: "member"'));
+  const memberStatusSrc = fs.readFileSync(path.join(rootDir, "src/app/api/auth/member-status/route.ts"), "utf8");
+  assert.ok(memberStatusSrc.includes("is_suspended: action === \"suspend\""));
+});
