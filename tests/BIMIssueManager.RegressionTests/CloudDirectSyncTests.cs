@@ -1454,6 +1454,26 @@ namespace BIMIssueManager.RegressionTests
                 Equal("Fresh Local Edit", preserved.Title);
                 db.GetCloudSyncState(out _, out _, out var appliedRev, out _, out _);
                 Equal(6L, appliedRev);
+
+                // Audit #16: Clearing the last custom field, pin, camera pose, and element refs propagates cleanly.
+                var cfId = Guid.NewGuid();
+                var withSpatial = new Issue(
+                    "Spatial Clear Test", "desc", IssueStatus.Open, IssuePriority.Normal, "Alice",
+                    customFieldValues: new[] { new KeyValuePair<Guid, string>(cfId, "North") },
+                    pinMetersX: 1.5, pinMetersY: 2.5, pinMetersZ: 3.5);
+                withSpatial.SetElementRefs(new[] { new IssueElementRef { IdKind = "revit", RevitElementId = 42, SourceModelFile = "m.rvt" } });
+                withSpatial.SetCameraPose(new IssueCameraPose { PosX = 1, PosY = 2, PosZ = 3, DirX = 0, DirY = 1, DirZ = 0 });
+
+                var clearedSource = new Issue("Spatial Clear Test", "desc", IssueStatus.Open, IssuePriority.Normal, "Alice");
+                var clearedDto = CloudDirectSyncEngine.ToIssueDto(clearedSource);
+                clearedDto.Id = withSpatial.Id.ToString("D");
+                True(clearedDto.CustomFieldValues != null && clearedDto.CustomFieldValues.Count == 0, "Cleared CustomFieldValues must serialize as empty dict");
+                True(clearedDto.ElementRefs != null && clearedDto.ElementRefs.Count == 0, "Cleared ElementRefs must serialize as empty list");
+                var mappedCleared = CloudDirectSyncEngine.FromIssueDto(clearedDto, withSpatial, CoordinateSystemMode.Shared);
+                Equal(0, mappedCleared.CustomFieldValues.Count);
+                Equal(0, mappedCleared.ElementRefs.Count);
+                True(!mappedCleared.PinMetersX.HasValue && !mappedCleared.PinMetersY.HasValue && !mappedCleared.PinMetersZ.HasValue, "Cleared pin must stay null");
+                True(mappedCleared.CameraPose == null, "Cleared camera pose must stay null");
             });
         }
     }

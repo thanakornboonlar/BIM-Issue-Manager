@@ -249,6 +249,7 @@ function buildPatchedCandidate(
   const existingFieldMs = latestTimelineMsByField(existing.timeline ?? [], serverIso);
   const fallbackPatchMs = resolveEffectiveTimestampMs(patch.issue.updatedAtUtc, serverIso);
 
+  let statusApplied = false;
   for (const field of normalizedKeys) {
     if (!Object.prototype.hasOwnProperty.call(patch.issue, field)) continue;
     const lwwKey = FIELD_LWW_TIMELINE_KEY[field];
@@ -271,9 +272,12 @@ function buildPatchedCandidate(
     } else {
       Object.assign(next, { [field]: incomingValue });
     }
+    if (field === "status") {
+      statusApplied = true;
+    }
   }
 
-  if (normalizedKeys.has("status")) {
+  if (statusApplied) {
     if (next.status === "Closed") {
       const patchClosedBy = normText(patch.issue.closedBy);
       next.closedBy = patchClosedBy || verifiedActor || existing.closedBy || "";

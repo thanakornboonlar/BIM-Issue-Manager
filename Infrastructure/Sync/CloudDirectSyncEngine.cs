@@ -1291,17 +1291,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         internal static CloudDirectIssueDto ToIssueDto(Issue issue)
         {
-            Dictionary<string, string> cfDict = null;
+            var cfDict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (issue.CustomFieldValues != null && issue.CustomFieldValues.Count > 0)
             {
-                cfDict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var pair in issue.CustomFieldValues)
                 {
                     cfDict[pair.Key.ToString("D")] = pair.Value ?? string.Empty;
                 }
             }
 
-            List<CloudDirectElementRefDto> elemDtos = null;
+            var elemDtos = new List<CloudDirectElementRefDto>();
             if (issue.ElementRefs != null && issue.ElementRefs.Count > 0)
             {
                 elemDtos = issue.ElementRefs.Select(e => new CloudDirectElementRefDto
@@ -1417,15 +1416,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     }
                 }
             }
-            else if (local?.CustomFieldValues != null)
-            {
-                foreach (var kv in local.CustomFieldValues)
-                {
-                    cfMap[kv.Key] = kv.Value;
-                }
-            }
 
-            IReadOnlyList<IssueElementRef> elemRefs = local?.ElementRefs;
+            IReadOnlyList<IssueElementRef> elemRefs = Array.Empty<IssueElementRef>();
             if (dto.ElementRefs != null)
             {
                 var mappedRefs = new List<IssueElementRef>();
@@ -1452,7 +1444,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 elemRefs = mappedRefs;
             }
 
-            IssueCameraPose cameraPose = local?.CameraPose;
+            IssueCameraPose cameraPose = null;
             if (dto.CameraPose != null)
             {
                 cameraPose = new IssueCameraPose
@@ -1486,9 +1478,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             // preferredIssueNumber passed to AddFromSync assigns the canonical number afterward.
             var num = local != null ? local.IssueNumber : 0L;
 
-            var pinMetersX = dto.PinMetersX ?? local?.PinMetersX;
-            var pinMetersY = dto.PinMetersY ?? local?.PinMetersY;
-            var pinMetersZ = dto.PinMetersZ ?? local?.PinMetersZ;
+            var pinMetersX = dto.PinMetersX;
+            var pinMetersY = dto.PinMetersY;
+            var pinMetersZ = dto.PinMetersZ;
 
             return new Issue(
                 id,

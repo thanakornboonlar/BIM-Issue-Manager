@@ -45,9 +45,17 @@ namespace BIMIssueManager.AddIn.Presentation
                     }
                     finally
                     {
-                        Enabled = true;
-                        UseWaitCursor = false;
-                        _countLabel.Text = previousCountText;
+                        if (!IsControlDisposingOrDisposed())
+                        {
+                            Enabled = true;
+                            UseWaitCursor = false;
+                            _countLabel.Text = previousCountText;
+                        }
+                    }
+
+                    if (IsControlDisposingOrDisposed())
+                    {
+                        return;
                     }
 
                     if (operationError != null)
@@ -68,12 +76,15 @@ namespace BIMIssueManager.AddIn.Presentation
             }
             catch (Exception exception)
             {
-                MessageBox.Show(
-                    this,
-                    Loc.TextFormat("An unexpected error occurred during backup: {0}", "เกิดข้อผิดพลาดระหว่างการสำรองข้อมูล: {0}", exception.Message),
-                    Loc.Get("Common.AppTitle"),
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
+                if (!IsControlDisposingOrDisposed())
+                {
+                    MessageBox.Show(
+                        this,
+                        Loc.TextFormat("An unexpected error occurred during backup: {0}", "เกิดข้อผิดพลาดระหว่างการสำรองข้อมูล: {0}", exception.Message),
+                        Loc.Get("Common.AppTitle"),
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
             }
         }
 
@@ -150,9 +161,12 @@ namespace BIMIssueManager.AddIn.Presentation
                     }
                     finally
                     {
-                        Enabled = true;
-                        UseWaitCursor = false;
-                        _countLabel.Text = previousCountText;
+                        if (!IsControlDisposingOrDisposed())
+                        {
+                            Enabled = true;
+                            UseWaitCursor = false;
+                            _countLabel.Text = previousCountText;
+                        }
                     }
 
                     if (IsControlDisposingOrDisposed() || _database != database)
@@ -197,12 +211,15 @@ namespace BIMIssueManager.AddIn.Presentation
             }
             catch (Exception exception)
             {
-                MessageBox.Show(
-                    this,
-                    Loc.TextFormat("An unexpected error occurred during restore: {0}", "เกิดข้อผิดพลาดระหว่างการกู้คืนข้อมูล: {0}", exception.Message),
-                    Loc.Get("Common.AppTitle"),
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
+                if (!IsControlDisposingOrDisposed())
+                {
+                    MessageBox.Show(
+                        this,
+                        Loc.TextFormat("An unexpected error occurred during restore: {0}", "เกิดข้อผิดพลาดระหว่างการกู้คืนข้อมูล: {0}", exception.Message),
+                        Loc.Get("Common.AppTitle"),
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
             }
         }
 

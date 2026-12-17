@@ -769,3 +769,49 @@ test("Audit #1/#2/#3/#4: Attachment archivePath parity, RBAC collision block, RL
   const memberStatusSrc = fs.readFileSync(path.join(rootDir, "src/app/api/auth/member-status/route.ts"), "utf8");
   assert.ok(memberStatusSrc.includes("is_suspended: action === \"suspend\""));
 });
+
+test("Audit #13/#14: Mutate checks real R2 contentLength, media proxy streams, and stale status patch preserves closedBy/closedAtUtc", () => {
+  const mutateSrc = fs.readFileSync(path.join(rootDir, "src/app/api/cloud-sync/mutate/route.ts"), "utf8");
+  assert.match(mutateSrc, /exists\.contentLength\s*>\s*maxBytes/);
+  const mediaRouteSrc = fs.readFileSync(path.join(rootDir, "src/app/api/issues/media/route.ts"), "utf8");
+  assert.match(mediaRouteSrc, /proxied\.body/);
+
+  const closedIssue = makeIssue({
+    id: "bbbbbbbb-1111-4111-8111-111111111111",
+    assignee: "Bob",
+    status: "Closed",
+    closedBy: "Alice",
+    closedAtUtc: "2026-12-13T10:05:00.000Z",
+    updatedAtUtc: "2026-12-13T10:05:00.000Z",
+    timeline: [
+      { id: "tl-close", kind: "status", author: "Alice", atUtc: "2026-12-13T10:05:00.000Z", text: "Closed" },
+    ],
+  });
+
+  const stalePatchRes = applyCloudDirectMutations({
+    existingIssues: [closedIssue],
+    existingTombstones: [],
+    teamMembers: [{ id: "tm-bob", displayName: "Bob", email: "bob@corp.com", role: "MEP" }],
+    request: {
+      projectId: "proj-1",
+      buildingId: "bld-1",
+      batchId: "b-stale-status",
+      mutations: [
+        {
+          id: closedIssue.id,
+          mode: "patch",
+          changedFields: ["status"],
+          issue: { id: closedIssue.id, status: "InProgress", updatedAtUtc: "2026-12-13T10:00:00.000Z" },
+        },
+      ],
+    },
+    actor: { displayName: "Bob", email: "bob@corp.com" },
+    isAdmin: false,
+    serverTimeUtc: "2026-12-13T10:06:00.000Z",
+  });
+  assert.equal(stalePatchRes.ok, true);
+  const resulting = stalePatchRes.issues.find((i) => i.id === closedIssue.id);
+  assert.equal(resulting?.status, "Closed");
+  assert.equal(resulting?.closedBy, "Alice");
+  assert.equal(resulting?.closedAtUtc, "2026-12-13T10:05:00.000Z");
+});

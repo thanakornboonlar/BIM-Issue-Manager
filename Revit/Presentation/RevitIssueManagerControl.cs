@@ -3006,12 +3006,14 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 var first = _imageService.GetIssueImages(issueId).FirstOrDefault();
                 if (first == null)
                 {
+                    _thumbnailCache[issueId] = null;
                     return null;
                 }
 
                 var path = _imageService.GetImagePath(first);
                 if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
                 {
+                    _thumbnailCache[issueId] = null;
                     return null;
                 }
 

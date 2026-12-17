@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/bol12/AppData/Roaming/uv/tools/graphifyy/Scripts/graphify.exe hook-guard gemini"
+            "command": "graphify hook-guard gemini"
           }
         ]
       }

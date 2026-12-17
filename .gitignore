@@ -14,3 +14,5 @@ web-portal/.cloud-sync-dev/
 web-portal/tsconfig.tsbuildinfo
 *.dll.previous
 *.dll.ui-build
+__pycache__/
+*.pyc

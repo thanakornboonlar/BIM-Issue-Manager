@@ -210,19 +210,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         [DataMember(Name = "coordinateMode", EmitDefaultValue = false)]
         public string CoordinateMode { get; set; }
 
-        [DataMember(Name = "pinMetersX", EmitDefaultValue = false)]
+        [DataMember(Name = "pinMetersX")]
         public double? PinMetersX { get; set; }
 
-        [DataMember(Name = "pinMetersY", EmitDefaultValue = false)]
+        [DataMember(Name = "pinMetersY")]
         public double? PinMetersY { get; set; }
 
-        [DataMember(Name = "pinMetersZ", EmitDefaultValue = false)]
+        [DataMember(Name = "pinMetersZ")]
         public double? PinMetersZ { get; set; }
 
-        [DataMember(Name = "elementRefs", EmitDefaultValue = false)]
+        [DataMember(Name = "elementRefs")]
         public List<CloudDirectElementRefDto> ElementRefs { get; set; }
 
-        [DataMember(Name = "cameraPose", EmitDefaultValue = false)]
+        [DataMember(Name = "cameraPose")]
         public CloudDirectCameraPoseDto CameraPose { get; set; }
 
         [DataMember(Name = "images", EmitDefaultValue = false)]
@@ -252,7 +252,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         [DataMember(Name = "viewpointReference", EmitDefaultValue = false)]
         public string ViewpointReference { get; set; }
 
-        [DataMember(Name = "customFieldValues", EmitDefaultValue = false)]
+        [DataMember(Name = "customFieldValues")]
         public Dictionary<string, string> CustomFieldValues { get; set; }
 
         [DataMember(Name = "createdBy", EmitDefaultValue = false)]

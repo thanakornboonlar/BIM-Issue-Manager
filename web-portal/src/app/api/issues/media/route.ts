@@ -66,9 +66,11 @@ export async function GET(req: NextRequest) {
       }
       const proxied = await fetch(media.redirect, { cache: "no-store", signal: AbortSignal.timeout(10000) }).catch(() => null);
       if (!proxied?.ok) return fail("Unable to load issue media.", 502);
-      return new NextResponse(new Uint8Array(await proxied.arrayBuffer()), {
+      const contentLength = proxied.headers.get("content-length");
+      return new NextResponse(proxied.body ?? new Uint8Array(await proxied.arrayBuffer()), {
         headers: {
           "Content-Type": proxied.headers.get("content-type") || "application/octet-stream",
+          ...(contentLength ? { "Content-Length": contentLength } : {}),
           "X-Content-Type-Options": "nosniff",
           "Cache-Control": cacheControl,
           Vary: varyHeader,

@@ -514,6 +514,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             long lastRev = 0;
             try
             {
+                foreach (var q in _database.GetQuarantinedCloudMutations(_binding.ProjectId, _binding.BuildingId))
+                {
+                    quarantined.Add(new CloudSyncQuarantineEntry
+                    {
+                        PackageId = q.IssueId.ToString("D"),
+                        FailureCount = CloudSyncQuarantinePolicy.Threshold,
+                        FirstFailedAtUtc = q.QuarantinedAtUtc,
+                        LastFailedAtUtc = q.QuarantinedAtUtc,
+                        QuarantinedAtUtc = q.QuarantinedAtUtc,
+                        LastError = q.ErrorMessage ?? string.Empty,
+                        IsQuarantined = true
+                    });
+                }
                 pendingOutbox = _database.GetPendingCloudMutationCount(_binding.ProjectId, _binding.BuildingId);
                 _database.GetCloudSyncState(out var sProj, out var sBld, out var sRev, out _);
                 if (string.Equals(sProj, _binding.ProjectId, StringComparison.OrdinalIgnoreCase)
@@ -583,6 +596,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             lock (_runGate)
             {
                 if (_disposed || _database.IsReadOnly) return new ChannelSyncRunResult();
+                var requeued = _database.RequeueQuarantinedCloudMutations(_binding.ProjectId, _binding.BuildingId);
                 var previous = _binding.LastPullWatermarkUtc;
                 var cleared = _quarantine.ClearQuarantine(rewind =>
                 {
@@ -593,7 +607,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         catch { _binding.LastPullWatermarkUtc = previous; throw; }
                     }
                 });
-                return cleared ? sync() : new ChannelSyncRunResult();
+                return (requeued > 0 || cleared) ? sync() : new ChannelSyncRunResult();
             }
         }
 

@@ -21,6 +21,8 @@ import { authenticateWebRequest, extractBearerToken } from "@/lib/server-auth";
 export const dynamic = "force-dynamic";
 
 const MAX_MUTATE_BODY_BYTES = 16 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 
 export async function POST(req: NextRequest) {
   const fail = (error: string, status: number, extra?: { violatedIssueIds?: string[] }) =>
@@ -95,24 +97,24 @@ export async function POST(req: NextRequest) {
         // Receipts are matched inside loop below via passed map; bind receipt per target.
       };
 
-      const targets: { item: MediaCheckTarget["item"]; fileName: string; receipt: string }[] = [];
+      const targets: { item: MediaCheckTarget["item"]; kind: "image" | "attachment"; fileName: string; receipt: string }[] = [];
       for (const patch of mutations) {
         const receipts = patch?.mediaReceipts ?? {};
         for (const img of patch.upsertImages ?? []) {
           if (img.archivePackageId !== DIRECT_MEDIA_PACKAGE_ID) continue;
           const receipt = receipts[img.id] ?? receipts[img.id.toLowerCase()] ?? "";
-          targets.push({ item: img, fileName: "", receipt });
+          targets.push({ item: img, kind: "image", fileName: "", receipt });
         }
         for (const att of patch.upsertAttachments ?? []) {
           if (att.archivePackageId !== DIRECT_MEDIA_PACKAGE_ID) continue;
           const fileName = att.fileName || "";
           const receipt = receipts[att.id] ?? receipts[att.id.toLowerCase()] ?? "";
-          targets.push({ item: att, fileName, receipt });
+          targets.push({ item: att, kind: "attachment", fileName, receipt });
         }
       }
 
       if (targets.length > 0) {
-        await mapWithConcurrency(targets, 8, async ({ item, fileName, receipt }) => {
+        await mapWithConcurrency(targets, 8, async ({ item, kind, fileName, receipt }) => {
           await checkMedia(item, fileName);
           const ext = /\.([a-z0-9]{1,10})$/i.exec(item.archivePath || "")?.[1] ?? "";
           const sha = (item.contentSha256 || "").trim().toLowerCase();
@@ -132,6 +134,10 @@ export async function POST(req: NextRequest) {
           const exists = await verifyR2ObjectExists(expectedKey);
           if (!exists.ok) {
             throw new Error(`Uploaded media '${item.id}' was not found in R2 storage.`);
+          }
+          const maxBytes = kind === "image" ? MAX_IMAGE_BYTES : MAX_ATTACHMENT_BYTES;
+          if (typeof exists.contentLength === "number" && exists.contentLength > maxBytes) {
+            throw new Error(`Uploaded media '${item.id}' exceeds maximum allowed size (${maxBytes} bytes).`);
           }
         });
       }

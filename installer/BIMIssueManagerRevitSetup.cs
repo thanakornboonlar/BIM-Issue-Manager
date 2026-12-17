@@ -559,17 +559,14 @@ namespace BIMIssueManagerRevitSetup
             }
 
             log("Removing add-in folder " + installFolder);
-            if (Directory.Exists(installFolder))
-            {
-                Directory.Delete(installFolder, true);
-            }
-
             if (!options.NoRegistry && IsAdministrator())
             {
                 Registry.LocalMachine.DeleteSubKeyTree(
                     @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + Program.UninstallKeyName,
                     false);
             }
+
+            DeleteDirectoryWithRetry(installFolder, log);
 
             if (options.RemoveData)
             {
@@ -878,6 +875,32 @@ namespace BIMIssueManagerRevitSetup
 
                 throw;
             }
+        }
+
+        private static void DeleteDirectoryWithRetry(string path, Action<string> log)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+            {
+                return;
+            }
+
+            Exception lastError = null;
+            for (var attempt = 0; attempt < 25; attempt++)
+            {
+                try
+                {
+                    if (!Directory.Exists(path)) return;
+                    Directory.Delete(path, true);
+                    return;
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException)
+                {
+                    lastError = ex;
+                    System.Threading.Thread.Sleep(200);
+                }
+            }
+
+            log("Warning: Could not completely remove " + path + ": " + (lastError != null ? lastError.Message : "locked"));
         }
 
         private static void TryDeleteDirectory(string path)

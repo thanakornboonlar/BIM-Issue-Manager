@@ -27,7 +27,7 @@ jobs:
 
       - name: Check git whitespace and conflict markers
         working-directory: .
-        run: git diff --check
+        run: git diff --check 4b825dc642cb6eb9a060e54bf8d69288fbee4904 HEAD
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

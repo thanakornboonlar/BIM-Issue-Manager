@@ -923,13 +923,14 @@ namespace BIMIssueManagerSetup
             if (nwPath != null)
             {
                 log("Removing Navisworks add-in " + nwPath);
-                if (Directory.Exists(nwPath)) Directory.Delete(nwPath, true);
                 if (!options.NoRegistry && IsAdministrator())
                 {
                     Registry.LocalMachine.DeleteSubKeyTree(
                         @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + Program.UninstallKeyName,
                         false);
                 }
+
+                DeleteDirectoryWithRetry(nwPath, log);
             }
 
             if (revitPath != null)
@@ -945,13 +946,14 @@ namespace BIMIssueManagerSetup
                 }
 
                 log("Removing Revit add-in " + revitPath);
-                if (Directory.Exists(revitPath)) Directory.Delete(revitPath, true);
                 if (!options.NoRegistry && IsAdministrator())
                 {
                     Registry.LocalMachine.DeleteSubKeyTree(
                         @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + Program.RevitUninstallKeyName,
                         false);
                 }
+
+                DeleteDirectoryWithRetry(revitPath, log);
             }
 
             if (options.RemoveData)
@@ -1308,6 +1310,33 @@ namespace BIMIssueManagerSetup
                 if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
                 File.Copy(file, target, true);
             }
+        }
+
+        private static void DeleteDirectoryWithRetry(string path, Action<string> log)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+            {
+                return;
+            }
+
+            // Wait for parent/grandparent uninstaller processes to release file locks before deleting.
+            Exception lastError = null;
+            for (var attempt = 0; attempt < 25; attempt++)
+            {
+                try
+                {
+                    if (!Directory.Exists(path)) return;
+                    Directory.Delete(path, true);
+                    return;
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException)
+                {
+                    lastError = ex;
+                    System.Threading.Thread.Sleep(200);
+                }
+            }
+
+            log("Warning: Could not completely remove " + path + ": " + (lastError != null ? lastError.Message : "locked"));
         }
 
         private static void TryDeleteDirectory(string path)
