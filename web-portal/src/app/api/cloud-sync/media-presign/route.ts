@@ -3,6 +3,11 @@ import { authorizeDesktopCloudSync } from "@/lib/cloud-sync-desktop-auth";
 import { DIRECT_MEDIA_PACKAGE_ID } from "@/lib/cloud-direct-store";
 import { isIssueWorkspaceId } from "@/lib/cloud-issues-store";
 import {
+  BLOCKED_ATTACHMENT_EXTENSIONS,
+  MAX_ATTACHMENT_BYTES,
+  MAX_IMAGE_BYTES,
+} from "@/lib/cloud-sync-shared";
+import {
   buildContentAddressedMediaR2Key,
   createR2PresignedUrl,
   isR2Configured,
@@ -15,13 +20,7 @@ import { authenticateWebRequest, extractBearerToken } from "@/lib/server-auth";
 export const dynamic = "force-dynamic";
 
 const MAX_FILES_PER_REQUEST = 50;
-const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
-const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp"]);
-const BLOCKED_ATTACHMENT_EXTENSIONS = new Set([
-  "exe", "dll", "bat", "cmd", "ps1", "msi", "msp", "scr", "vbs", "vbe", "js", "jse",
-  "wsf", "wsh", "com", "pif", "cpl", "hta", "reg", "lnk", "chm", "iso", "vhd", "vhdx", "jar", "msc", "url", "scf",
-]);
 
 interface MediaPresignFileInput {
   mediaId?: string;

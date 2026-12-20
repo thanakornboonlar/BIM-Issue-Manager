@@ -106,3 +106,11 @@ export function parseConnectionCode(rawCode: string): ParsedCloudConnectionCode 
     token,
   };
 }
+
+export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+export const BLOCKED_ATTACHMENT_EXTENSIONS = new Set([
+  "exe", "dll", "bat", "cmd", "ps1", "msi", "msp", "scr", "vbs", "vbe", "js", "jse",
+  "wsf", "wsh", "com", "pif", "cpl", "hta", "reg", "lnk", "chm", "iso", "vhd", "vhdx",
+  "jar", "msc", "url", "scf",
+]);

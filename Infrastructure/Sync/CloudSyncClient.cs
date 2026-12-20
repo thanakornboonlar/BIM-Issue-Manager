@@ -9,6 +9,7 @@ using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Threading;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Attachments;
 using BIMIssueManager.AddIn.Infrastructure.Auth;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Sync
@@ -475,39 +476,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        internal static byte[] ResolvePackageBytes(CloudPullPackageDto pkg, CancellationToken cancellationToken = default)
-        {
-            if (pkg == null)
-            {
-                return null;
-            }
-
-            if (!string.IsNullOrWhiteSpace(pkg.DownloadUrl))
-            {
-                EnsureSecureEndpoint(pkg.DownloadUrl, "Cloud Sync R2 download");
-                using (var req = new HttpRequestMessage(HttpMethod.Get, pkg.DownloadUrl))
-                using (var resp = SharedTransferHttp.SendAsync(req, cancellationToken).GetAwaiter().GetResult())
-                {
-                    if (!resp.IsSuccessStatusCode)
-                    {
-                        throw new CloudPackageHttpException((int)resp.StatusCode, resp.ReasonPhrase);
-                    }
-
-                    return resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(pkg.PackageBase64))
-            {
-                return Convert.FromBase64String(pkg.PackageBase64);
-            }
-
-            return null;
-        }
-
         // ---------------- Cloud-Direct API Client Methods (v4.0) ----------------
 
-        internal const long MaxDirectMediaDownloadBytes = 50L * 1024 * 1024;
+        internal const long MaxDirectMediaDownloadBytes = IssueAttachmentService.MaxAttachmentSizeBytes;
 
         internal static CloudDirectSnapshotResponseDto FetchSnapshot(
             CloudSyncBinding binding,

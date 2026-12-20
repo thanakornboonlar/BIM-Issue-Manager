@@ -1592,29 +1592,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 : Loc.Get("Editor.TabCustomFields");
         }
 
-        private static string ReadBindingValue(CustomFieldBinding binding)
-        {
-            switch (binding.Field.FieldType)
-            {
-                case CustomFieldType.Dropdown:
-                    return binding.Control is ComboBox combo && combo.SelectedItem != null
-                        ? combo.SelectedItem.ToString().Trim()
-                        : string.Empty;
-
-                case CustomFieldType.Date:
-                    return binding.Control is DateTimePicker picker && picker.Checked
-                        ? picker.Value.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-                        : string.Empty;
-
-                case CustomFieldType.Checkbox:
-                    return binding.Control is CheckBox check && check.Checked
-                        ? "true"
-                        : string.Empty;
-
-                default:
-                    return (binding.Control.Text ?? string.Empty).Trim();
-            }
-        }
+        private static string ReadBindingValue(CustomFieldBinding binding) =>
+            CustomFieldControlHelper.ReadValue(binding.Field.FieldType, binding.Control);
 
         private void AttachFileButton_Click(object sender, EventArgs e)
         {
@@ -2129,26 +2108,20 @@ namespace BIMIssueManager.AddIn.Presentation
             foreach (var binding in _customFieldBindings)
             {
                 var value = ReadBindingValue(binding);
-                if (binding.Field.FieldType == CustomFieldType.Number && !string.IsNullOrEmpty(value))
+                if (binding.Field.FieldType == CustomFieldType.Number && !CustomFieldControlHelper.TryNormalizeNumber(value, out value))
                 {
-                    if (!double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out var num)
-                        && !double.TryParse(value, NumberStyles.Any, CultureInfo.CurrentCulture, out num))
-                    {
-                        _tabControl.SelectedTab = _customTab;
-                        binding.Control.Focus();
-                        MessageBox.Show(
-                            this,
-                            Loc.TextFormat(
-                                "Custom field '{0}' must be a valid number.",
-                                "ฟิลด์ '{0}' ต้องเป็นตัวเลขที่ถูกต้อง",
-                                binding.Field.Name),
-                            Loc.Get("Common.AppTitle"),
-                            MessageBoxButtons.OK,
-                            MessageBoxIcon.Warning);
-                        return;
-                    }
-
-                    value = num.ToString("G", CultureInfo.InvariantCulture);
+                    _tabControl.SelectedTab = _customTab;
+                    binding.Control.Focus();
+                    MessageBox.Show(
+                        this,
+                        Loc.TextFormat(
+                            "Custom field '{0}' must be a valid number.",
+                            "ฟิลด์ '{0}' ต้องเป็นตัวเลขที่ถูกต้อง",
+                            binding.Field.Name),
+                        Loc.Get("Common.AppTitle"),
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return;
                 }
 
                 if (binding.Field.IsRequired && string.IsNullOrWhiteSpace(value))

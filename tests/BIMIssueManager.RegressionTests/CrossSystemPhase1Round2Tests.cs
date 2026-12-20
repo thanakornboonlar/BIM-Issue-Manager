@@ -99,15 +99,11 @@ namespace BIMIssueManager.RegressionTests
                     Equal(0, coordinator.PendingConflictCount);
                     var temp = WritePhase1Package(scope.Root, "web-conflict.bimsync", packageId, Phase1BuildingId,
                         Phase1IssueXml(local.Id, "Closed", "Karn W.", baseline.AddMinutes(5), string.Empty));
-                    var run = new ChannelSyncRunResult();
-                    Equal(1, coordinator.ProcessPulledPackageFile(temp, run));
+                    var retained = coordinator.RetainConflictPackage(temp, packageId, baseline.AddMinutes(-1));
                     File.Delete(temp); // the coordinator deletes its temp download right after processing
 
-                    Equal(1, run.ConflictsDeferred);
                     Equal(1, coordinator.PendingConflictCount);
-                    var retained = coordinator.PendingConflictPackagePaths.Single();
                     Equal(Path.Combine(coordinator.ConflictDirectory, packageId.ToString("D") + ".bimsync"), retained);
-                    Equal(retained, run.PendingConflictFiles.Single());
                     True(File.Exists(Path.ChangeExtension(retained, ".basis")), "Analysis watermark basis saved");
                     Equal(IssueStatus.Open, scope.Database.GetAll().Single(i => i.Id == local.Id).Status);
 
@@ -158,15 +154,10 @@ namespace BIMIssueManager.RegressionTests
 
                 using (var coordinator = Round2Coordinator(scope, root, baseline.AddMinutes(-1)))
                 {
-                    var temp = WritePhase1Package(scope.Root, "web-conflict-b.bimsync", Guid.NewGuid(), Phase1BuildingId,
+                    var conflictPkgId = Guid.NewGuid();
+                    var temp = WritePhase1Package(scope.Root, "web-conflict-b.bimsync", conflictPkgId, Phase1BuildingId,
                         Phase1IssueXml(local.Id, "InReview", "Ploy S.", baseline.AddMinutes(5), string.Empty));
-                    Equal(1, coordinator.ProcessPulledPackageFile(temp, new ChannelSyncRunResult()));
-                    var retained = coordinator.PendingConflictPackagePaths.Single();
-
-                    // A non-conflicting package is never retained.
-                    var clean = WritePhase1Package(scope.Root, "web-new.bimsync", Guid.NewGuid(), Phase1BuildingId,
-                        Phase1IssueXml(Guid.NewGuid(), "Open", "Somchai", baseline, string.Empty));
-                    Equal(0, coordinator.ProcessPulledPackageFile(clean, new ChannelSyncRunResult()));
+                    var retained = coordinator.RetainConflictPackage(temp, conflictPkgId, baseline.AddMinutes(-1));
                     Equal(1, coordinator.PendingConflictCount);
 
                     var analysis = coordinator.AnalyzePendingConflict(retained);

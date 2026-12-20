@@ -612,87 +612,6 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         }
 
         /// <summary>
-        /// Analyzes and auto-applies one pulled Cloud package (R11 peer rules). Conflicting issues are
-        /// left for review and the package is retained (R3) so the conflict survives the watermark advance.
-        /// Returns the number of conflicting items.
-        /// </summary>
-        internal int ProcessPulledPackageFile(string packagePath, ChannelSyncRunResult runResult)
-        {
-            if (runResult == null) throw new ArgumentNullException(nameof(runResult));
-            var analysisBasisUtc = _binding.LastPullWatermarkUtc;
-            SyncPackageAnalysis analysis = null;
-            try
-            {
-                analysis = AnalyzeCloudPackage(packagePath, analysisBasisUtc);
-                var alreadyImported = _database.TryGetSyncPackageDigest(analysis.Manifest.PackageId, out var existingDigest)
-                    && string.Equals(existingDigest, analysis.ContentDigest, StringComparison.Ordinal)
-                    && _database.HasCompletedSyncImport(analysis.Manifest.PackageId);
-                if (alreadyImported)
-                {
-                    return 0;
-                }
-
-                var actionableCount = analysis.Items.Count(item =>
-                    item.Included && item.Decision != SyncResolutionDecision.Skip);
-                var conflictCount = analysis.Items.Count(item =>
-                    item.Kind == SyncItemActionKind.Conflict);
-                if (actionableCount > 0)
-                {
-                    SyncMergeResult mergeResult;
-                    try { mergeResult = _syncService.ApplyMerge(analysis, isPartialAutoApply: conflictCount > 0); }
-                    catch (InvalidDataException ex)
-                    {
-                        // Local state can change between analyze and apply. Do not quarantine a valid archive for it.
-                        throw new InvalidOperationException(ex.Message, ex);
-                    }
-                    runResult.PackagesApplied++;
-                    runResult.AddedCount += mergeResult.AddedCount;
-                    runResult.UpdatedCount += mergeResult.UpdatedCount;
-                    runResult.DeletedCount += mergeResult.DeletedCount;
-                    runResult.CommentsAppended += mergeResult.CommentsAppended;
-                    runResult.ImagesAdded += mergeResult.ImagesAdded;
-                    runResult.AttachmentsAdded += mergeResult.AttachmentsAdded;
-                    foreach (var actor in mergeResult.ActorHighlights)
-                    {
-                        if (!runResult.ActorHighlights.Contains(actor, StringComparer.OrdinalIgnoreCase))
-                        {
-                            runResult.ActorHighlights.Add(actor);
-                        }
-                    }
-                }
-
-                if (conflictCount > 0)
-                {
-                    runResult.ConflictsDeferred += conflictCount;
-                    var retained = RetainConflictPackage(packagePath, analysis.Manifest.PackageId, analysisBasisUtc);
-                    if (!string.IsNullOrEmpty(retained)
-                        && !runResult.PendingConflictFiles.Contains(retained, StringComparer.OrdinalIgnoreCase))
-                    {
-                        runResult.PendingConflictFiles.Add(retained);
-                    }
-                }
-
-                return conflictCount;
-            }
-            finally
-            {
-                IssueSyncService.CleanupAnalysis(analysis);
-            }
-        }
-
-        private SyncPackageAnalysis AnalyzeCloudPackage(string packagePath, DateTime? lastChannelSyncUtc)
-        {
-            var analysis = _syncService.AnalyzePackage(
-                packagePath,
-                _modelKey,
-                _modelDisplayName,
-                expectedChannelId: CloudChannelId,
-                lastChannelSyncUtc: lastChannelSyncUtc,
-                isCloudChannel: true);
-            analysis.CrossModelApproved = true;
-            return analysis;
-        }
-
         // ---------------- R2: canonical display ids ----------------
 
         /// <summary>
@@ -883,6 +802,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         /// it was originally analyzed with, so a later watermark advance cannot turn it into a fast-forward.
         /// Callers own the analysis and must call <see cref="IssueSyncService.CleanupAnalysis"/>.
         /// </summary>
+        private SyncPackageAnalysis AnalyzeCloudPackage(string packagePath, DateTime? lastChannelSyncUtc)
+        {
+            var analysis = _syncService.AnalyzePackage(
+                packagePath,
+                _modelKey,
+                _modelDisplayName,
+                expectedChannelId: CloudChannelId,
+                lastChannelSyncUtc: lastChannelSyncUtc,
+                isCloudChannel: true);
+            analysis.CrossModelApproved = true;
+            return analysis;
+        }
+
         internal SyncPackageAnalysis AnalyzePendingConflict(string retainedPackagePath)
         {
             return AnalyzeCloudPackage(retainedPackagePath, ReadConflictBasis(retainedPackagePath));
@@ -1077,72 +1009,4 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         }
     }
 
-    /// <summary>
-    /// Tracks contiguous pull watermark progression so transient package import failures
-    /// never advance the sync cursor past an unapplied package.
-    /// </summary>
-    internal sealed class CloudPullWatermarkTracker
-    {
-        public DateTime? CurrentWatermarkUtc { get; private set; }
-        public bool HasFailure { get; private set; }
-        public List<string> FailedPackageIds { get; } = new List<string>();
-        public string FirstErrorMessage { get; private set; } = string.Empty;
-
-        public CloudPullWatermarkTracker(DateTime? initialWatermarkUtc)
-        {
-            CurrentWatermarkUtc = initialWatermarkUtc;
-        }
-
-        public void RecordSuccess(DateTime? packageCreatedUtc)
-        {
-            if (HasFailure || !packageCreatedUtc.HasValue)
-            {
-                return;
-            }
-
-            var utc = packageCreatedUtc.Value.Kind == DateTimeKind.Utc
-                ? packageCreatedUtc.Value
-                : packageCreatedUtc.Value.ToUniversalTime();
-            if (!CurrentWatermarkUtc.HasValue || utc > CurrentWatermarkUtc.Value)
-            {
-                CurrentWatermarkUtc = utc;
-            }
-        }
-
-        public void RecordQuarantinedSkip(DateTime? packageCreatedUtc) => RecordSuccess(packageCreatedUtc);
-
-        public void RecordFailure(string packageId, string errorMessage, DateTime? packageCreatedUtc = null)
-        {
-            // The server cursor is exclusive. Preserve other packages sharing the failed timestamp.
-            if (!HasFailure && packageCreatedUtc.HasValue && CurrentWatermarkUtc == packageCreatedUtc)
-                CurrentWatermarkUtc = packageCreatedUtc.Value.Ticks >= TimeSpan.TicksPerMillisecond
-                    ? packageCreatedUtc.Value.AddMilliseconds(-1) : (DateTime?)null;
-            HasFailure = true;
-            if (!string.IsNullOrWhiteSpace(packageId) && !FailedPackageIds.Contains(packageId))
-            {
-                FailedPackageIds.Add(packageId);
-            }
-
-            if (string.IsNullOrEmpty(FirstErrorMessage))
-            {
-                FirstErrorMessage = errorMessage ?? "Package import failed.";
-            }
-        }
-
-        public void FinalizeWithServerTime(DateTime? serverTimeUtc)
-        {
-            if (HasFailure || !serverTimeUtc.HasValue)
-            {
-                return;
-            }
-
-            var utc = serverTimeUtc.Value.Kind == DateTimeKind.Utc
-                ? serverTimeUtc.Value
-                : serverTimeUtc.Value.ToUniversalTime();
-            if (!CurrentWatermarkUtc.HasValue || utc > CurrentWatermarkUtc.Value)
-            {
-                CurrentWatermarkUtc = utc;
-            }
-        }
-    }
 }

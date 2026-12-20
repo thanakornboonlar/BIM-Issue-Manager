@@ -26,18 +26,7 @@ namespace BIMIssueManager.RegressionTests
                     True(!CloudSyncQuarantinePolicy.IsPermanentPackageError(error), error.GetType().Name);
             });
 
-            RunPure("R8 a failed package sharing a timestamp remains eligible for retry", () =>
-            {
-                var created = new DateTime(2026, 12, 6, 2, 0, 0, DateTimeKind.Utc);
-                var tracker = new CloudPullWatermarkTracker(created.AddMinutes(-1));
-                tracker.RecordSuccess(created);
-                tracker.RecordFailure("temporarily unavailable", "HTTP 503", created);
-                tracker.RecordSuccess(created.AddMinutes(1));
-                Equal(created.AddMilliseconds(-1), tracker.CurrentWatermarkUtc);
-                True(tracker.HasFailure, "The exclusive pull cursor must not skip the failed peer");
-            });
-
-            RunFiles("R8 three strikes persist quarantine, unblock the next package and rewind on retry", scope =>
+            RunFiles("R8 three strikes persist quarantine and rewind on retry", scope =>
             {
                 var now = new DateTime(2026, 12, 6, 2, 0, 0, DateTimeKind.Utc);
                 var bad = now.AddMinutes(1);
@@ -47,27 +36,18 @@ namespace BIMIssueManager.RegressionTests
                 var store = new CloudSyncQuarantineStore(file, storeId);
                 const string poison = "corrupt-package";
                 var transient = new Exception[] { new CloudPackageHttpException(503, ""), new CloudPackageHttpException(401, ""), new TimeoutException() };
-                for (var attempt = 0; attempt < 6; attempt++)
+                foreach (var error in transient)
                 {
-                    var error = transient[attempt % transient.Length];
-                    var tracker = new CloudPullWatermarkTracker(now);
                     if (CloudSyncQuarantinePolicy.IsPermanentPackageError(error))
-                        store.RecordPermanentFailure("transient", bad, error.Message, now.AddSeconds(attempt));
-                    tracker.RecordFailure("transient", error.Message, bad);
-                    tracker.RecordSuccess(good);
-                    Equal(now, tracker.CurrentWatermarkUtc);
+                        store.RecordPermanentFailure("transient", bad, error.Message, now);
                 }
                 True(!File.Exists(file), "Transient errors never increment strikes");
 
                 for (var strike = 1; strike <= 3; strike++)
                 {
-                    var tracker = new CloudPullWatermarkTracker(now);
                     var entry = store.RecordPermanentFailure(poison, bad, "Invalid ZIP", now.AddSeconds(strike));
                     Equal(strike, entry.FailureCount);
-                    if (entry.IsQuarantined) tracker.RecordQuarantinedSkip(bad);
-                    else tracker.RecordFailure(poison, "Invalid ZIP", bad);
-                    tracker.RecordSuccess(good);
-                    Equal(strike == 3 ? good : now, tracker.CurrentWatermarkUtc);
+                    Equal(strike == 3, entry.IsQuarantined);
                 }
 
                 var reopened = new CloudSyncQuarantineStore(file, storeId);

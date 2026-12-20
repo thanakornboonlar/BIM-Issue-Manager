@@ -10,7 +10,6 @@ import {
   isMissingIssueSnapshotSchema,
   listSuspendedProjectMembers,
   loadSnapshot,
-  syncCommittedProjection,
   type SnapshotRow,
 } from "./cloud-issues-store";
 import { ISSUE_MEDIA_TOKEN_TTL_SECONDS } from "./r2-storage";
@@ -211,8 +210,6 @@ export async function commitDirectBuildingIssueSnapshotMutation(params: {
     if (!commit.data) {
       continue; // CAS conflict — retry against newest revision.
     }
-
-    await syncCommittedProjection(svc, scope, snapshot, signal);
 
     const committedIdSet = new Set(applied.committedIssueIds.map((id) => id.toLowerCase()));
     const committedSubset = snapshot.issues_json.filter((issue) =>

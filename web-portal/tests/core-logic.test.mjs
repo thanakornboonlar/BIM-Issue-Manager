@@ -330,11 +330,9 @@ const bimsyncParser = loadTsModule("src/lib/bimsync-parser.ts", {
   "./types": {},
 });
 const coord3d = loadTsModule("src/lib/coord-3d.ts", { "./types": {} });
-const gasImport = loadTsModule("src/lib/gas-import.ts", { "./room-core": RoomCore, "./types": {} });
 const authRbac = loadTsModule("src/lib/auth-rbac.ts");
 const viewCubeMath = loadTsModule("src/lib/viewcube-math.ts");
 const ifcGridPlan = loadTsModule("src/lib/ifc-grid-plan.ts", { "./types": {} });
-const roomCsvExport = loadTsModule("src/lib/room-csv-export.ts", { "./room-core": RoomCore, "./types": {} });
 const localDb = loadTsModule("src/lib/local-db.ts", { "./types": {}, "./auth-rbac": authRbac });
 const issueSnapshotMerge = loadTsModule("src/lib/issue-snapshot-merge.ts");
 const buildingIssueCache = loadTsModule("src/lib/building-issue-cache.ts", {
@@ -509,11 +507,9 @@ const teamNotifications = loadTsModule("src/lib/team-notifications.ts", {
 const statusThemeHelper = loadTsModule("src/lib/status-theme.ts", { "./types": {} });
 const cloudSyncShared = loadTsModule("src/lib/cloud-sync-shared.ts");
 const r2Storage = loadTsModule("src/lib/r2-storage.ts");
-const cloudIssuesRelational = loadTsModule("src/lib/cloud-issues-relational.ts");
 const cloudRealtimeSync = loadTsModule("src/lib/cloud-realtime-sync.ts");
 const cloudClientHandshake = loadTsModule("src/lib/cloud-client-handshake.ts");
 const cloudIssuesStore = loadTsModule("src/lib/cloud-issues-store.ts", {
-  "./cloud-issues-relational": cloudIssuesRelational,
   "./building-issue-cache": buildingIssueCache,
   "./bimsync-parser": bimsyncParser,
   "./issue-permissions": issuePermissions,
@@ -852,7 +848,6 @@ test("media route streams same-origin bytes for proxy=1, CORS fetch, and Authori
 
 test("authorized media R2 hit skips the package table", async (t) => {
   const store = loadTsModule("src/lib/cloud-issues-store.ts", {
-    "./cloud-issues-relational": cloudIssuesRelational,
     "./building-issue-cache": buildingIssueCache, "./bimsync-parser": bimsyncParser,
     "./issue-permissions": issuePermissions, "./issue-snapshot-merge": issueSnapshotMerge,
     "./r2-storage": { ...r2Storage, isR2Configured: () => true, createR2PresignedUrl: ({ method }) => `https://r2.example.invalid/${method}` },
@@ -894,7 +889,6 @@ test("R5 address keys and signed media URLs preserve the legacy signature and bi
 
 function r5Store(r2, svc) {
   return loadTsModule("src/lib/cloud-issues-store.ts", {
-    "./cloud-issues-relational": cloudIssuesRelational,
     "./building-issue-cache": buildingIssueCache, "./bimsync-parser": bimsyncParser,
     "./issue-permissions": issuePermissions,
     "./issue-snapshot-merge": issueSnapshotMerge, "./r2-storage": { ...r2Storage, isR2Configured: () => true, ...r2 },
@@ -1024,7 +1018,6 @@ test("resolveIssueMediaBytes returns image bytes directly instead of redirect wh
   const ref = { ...projectionScope, issueId: projectionIssueId, mediaId: projectionImageId, kind: "image",
     pkgId: "pkg-1", path: "images/issue/sample.png", sha256: hash };
   const store = loadTsModule("src/lib/cloud-issues-store.ts", {
-    "./cloud-issues-relational": cloudIssuesRelational,
     "./building-issue-cache": buildingIssueCache, "./bimsync-parser": bimsyncParser,
     "./issue-permissions": issuePermissions, "./issue-snapshot-merge": issueSnapshotMerge,
     "./r2-storage": { ...r2Storage, isR2Configured: () => true, createR2PresignedUrl: ({ method, key }) => `https://r2.test/${method}/${key}` },
@@ -1141,84 +1134,6 @@ test("R5 compaction keeps recent and unprojected archives, requires both image a
   assert.equal(rebuilt.issues[0].id, projectionIssueId);
   assert.deepEqual(rebuilt.deletedIssueIds, ["deleted"]);
   assert.match(rebuilt.issues[0].attachments[0].mediaUrl, /sha256=/);
-});
-
-test("R9 relational rows round-trip issue metadata, optional attachments, and media order", () => {
-  const sameIdInAnotherBuilding = { ...projectionScope, buildingId: "other-building" };
-  const snapshotEntry = (id, content) => ({
-    id, kind: "Updated", category: "UPDATE", actor: "Tester", occurredAtUtc: "2026-12-06T10:00:00Z", newValue: content,
-  });
-  const issue = round2Issue(projectionIssueId, "ISSUE-011", {
-    isPublished: false,
-    priority: "Critical",
-    issueSubtype: "Hard clash",
-    customFieldValues: { "cf-example": "001" },
-    startDate: "2026-12-05",
-    closedAtUtc: "",
-    timeline: [snapshotEntry("duplicate-id", "First"), snapshotEntry("duplicate-id", "Second")],
-    images: [
-      { id: "img-a", imageRole: "After", archivePath: "images/example.png", archivePackageId: "pkg-1", contentSha256: "e".repeat(64) },
-      { id: "img-b", imageRole: "Before", archivePath: "images/before.png", archivePackageId: "pkg-1" },
-    ],
-    attachments: [{ id: "file", fileName: "review.pdf", archivePath: "files/review.pdf", archivePackageId: "pkg-1" }],
-  });
-  const legacy = round2Issue("legacy", "ISSUE-012", { attachments: undefined });
-  delete legacy.attachments;
-  const empty = round2Issue("empty", "ISSUE-013", { attachments: [] });
-  const rows = cloudIssuesRelational.projectIssuesToRelationalRows(projectionScope, [issue, legacy, empty]);
-  const other = cloudIssuesRelational.projectIssuesToRelationalRows(sameIdInAnotherBuilding, [{ ...issue, timeline: [snapshotEntry("other", "Other")] }]);
-  assert.equal(rows.issueRows[0].status, issue.status);
-  assert.equal(rows.issueRows[0].payload_json.timeline, undefined);
-  assert.deepEqual(cloudIssuesRelational.assembleIssuesFromRelationalRows(rows.issueRows,
-    [...rows.timelineRows].reverse().concat(other.timelineRows), [...rows.mediaRows].reverse().concat(other.mediaRows)),
-  [issue, legacy, empty]);
-});
-
-test("R9 projection is revision-scoped, filters tombstones, and tolerates missing migration 014", async () => {
-  const signal = new AbortController().signal;
-  const issues = [round2Issue(projectionIssueId, "ISSUE-021"), round2Issue("deleted", "ISSUE-022")];
-  let response = { error: { code: "42P01" } };
-  const svc = { rpc: (name, params) => {
-    assert.equal(name, "fn_sync_relational_cloud_issues");
-    assert.equal(params.p_project_id, projectionScope.projectId);
-    assert.equal(params.p_building_id, projectionScope.buildingId);
-    assert.equal(params.p_revision, 7);
-    assert.deepEqual(params.p_issues.map((row) => row.issue_id), [projectionIssueId]);
-    assert.deepEqual(params.p_tombstones, ["deleted"]);
-    return { abortSignal: async (value) => { assert.equal(value, signal); return response; } };
-  } };
-  const sync = () => cloudIssuesRelational.syncRelationalIssueProjection(svc, projectionScope, issues, ["DELETED"], signal, 7);
-  assert.equal(await sync(), false);
-  response = { error: { code: "PGRST202" } };
-  assert.equal(await sync(), false);
-  response = { data: true };
-  assert.equal(await sync(), true);
-  response = { data: false };
-  assert.equal(await sync(), false);
-});
-
-test("R9 opt-in relational query falls back to a filtered snapshot page until projection is current", async () => {
-  const open = round2Issue(projectionIssueId, "ISSUE-021", { status: "Open" });
-  const closed = round2Issue("closed", "ISSUE-022", { status: "Closed" });
-  let response = { error: { code: "42P01" } };
-  const svc = { from: (table) => {
-    assert.equal(table, "cloud_issues");
-    const filters = {};
-    const query = { select: () => query, eq: (field, value) => { filters[field] = value; return query; },
-      order: () => query, range: (start, end) => { assert.deepEqual([start, end], [0, 0]); return query; },
-      abortSignal: async () => {
-        assert.equal(filters.snapshot_revision, 3);
-        assert.equal(filters.status, "Open");
-        return response;
-      } };
-    return query;
-  } };
-  const query = () => cloudIssuesRelational.queryRelationalBuildingIssues(svc, projectionScope,
-    { revision: 3, issues: [closed, open] }, { status: "Open", limit: 1 });
-  assert.deepEqual(await query(), { issues: [open], total: 1, source: "snapshot" });
-  const [row] = cloudIssuesRelational.projectIssuesToRelationalRows(projectionScope, [open]).issueRows;
-  response = { count: 1, data: [{ ...row, cloud_issue_timeline: [], cloud_issue_media: [] }] };
-  assert.deepEqual(await query(), { issues: [open], total: 1, source: "relational" });
 });
 
 test("R9 Realtime filters workspace and revision, coalesces events, and stops on cleanup", async (t) => {
@@ -1488,7 +1403,6 @@ test("snapshot catch-up merges Desktop and Web packages, retries CAS, keeps tomb
     packages.push({ ...packages[4], package_id: `pkg-${index + 1}`, projection_cursor: index + 1 });
   }
   let count = 3, snapshot = null, attempts = 0, archiveReads = 0, queueReads = 0;
-  const dualWrites = [];
   const svc = {
     from(table) {
       let fields, offset = 0, limit = Infinity;
@@ -1515,12 +1429,7 @@ test("snapshot catch-up merges Desktop and Web packages, retries CAS, keeps tomb
       };
       return q;
     },
-    rpc(name, { expected_revision, payload, p_revision }) {
-      if (name === "fn_sync_relational_cloud_issues") {
-        assert.equal(p_revision, snapshot?.revision, "dual-write starts only after the matching snapshot has committed");
-        dualWrites.push(p_revision);
-        return { async abortSignal() { return { error: { code: "PGRST202" } }; } };
-      }
+    rpc(name, { expected_revision, payload }) {
       assert.equal(name, "fn_commit_building_issue_snapshot");
       assert.equal(expected_revision, snapshot?.revision ?? 0);
       return { async abortSignal() {
@@ -1532,7 +1441,6 @@ test("snapshot catch-up merges Desktop and Web packages, retries CAS, keeps tomb
   };
   const first = await cloudIssuesStore.getBuildingIssueSnapshot(projectionScope, { client: svc });
   assert.equal(attempts, 2);
-  assert.deepEqual(dualWrites, [first.revision]);
   assert.equal(first.issues[0].status, "Closed");
   assert.deepEqual(first.issues[0].images, []);
   // R2: a package issue without a display id receives the next canonical number plus its IssueNumber entry.
@@ -1983,41 +1891,6 @@ test("Two-Way .bimsync export -> import round-trips issues, After PNG, timeline,
   assert.equal(parsed.teamMembers.length, 1);
 });
 
-test("parseGasRoomPlannerJson parses GAS v3.2.0 export and validates geometry/schedule via RoomCore", () => {
-  const sampleGasExport = JSON.stringify({
-    project: { ProjectCode: "PRJ-GAS", ProjectName: "GAS Tower" },
-    floors: [
-      {
-        FloorID: "fl-1",
-        FloorCode: "L01",
-        FloorName: "Level 01",
-        ScaleJSON: JSON.stringify({ widthM: 50, aspect: 1.5 }),
-      },
-    ],
-    rooms: [
-      {
-        RoomID: "rm-1",
-        FloorID: "fl-1",
-        Code: "RM-101",
-        RoomName: "Lobby Lounge",
-        Zone: "CIRC",
-        Status: "Pending",
-        PolygonsJSON: JSON.stringify([[{ x: 10, y: 10 }, { x: 30, y: 10 }, { x: 30, y: 30 }, { x: 10, y: 30 }]]),
-        CheckItemsJSON: JSON.stringify([{ id: "c1", text: "Check ceiling", status: "Passed", note: "OK" }]),
-        ScheduleJSON: JSON.stringify({ assignee: "Wichai", startDate: "2026-11-20", dueDate: "2026-12-05", progress: 80, discipline: "AR" }),
-      },
-    ],
-  });
-
-  const res = gasImport.parseGasRoomPlannerJson(sampleGasExport);
-  assert.equal(res.projectCode, "PRJ-GAS");
-  assert.equal(res.floors.length, 1);
-  assert.equal(res.rooms.length, 1);
-  assert.equal(res.rooms[0].code, "RM-101");
-  assert.equal(res.rooms[0].schedule?.progress, 80);
-  assert.ok((res.rooms[0].areaSqm ?? 0) > 0);
-});
-
 test("SQL migration 003 defines app_admins, Super Admin RLS helpers, auto-claim RPC, and last-admin trigger", () => {
   const sqlPath = path.join(rootDir, "supabase", "migrations", "003_super_admin_and_auth_bindings.sql");
   const sql = fs.readFileSync(sqlPath, "utf8");
@@ -2253,40 +2126,6 @@ test("ifc-grid-plan extracts millimeter IfcGrid axes with ObjectPlacement and co
   const projA = ifcGridPlan.projectGridAxisToPlanPct(gridAxes[0], calibration);
   assert.deepEqual(projA.p1, { xPct: 0, yPct: 100 });
   assert.deepEqual(projA.p2, { xPct: 0, yPct: 0 });
-});
-
-test("room-csv-export sorts rooms cleanly and builds RFC4180 CSV with UTF-8 BOM", () => {
-  const mkRoom = (id, zone, code, x, y, name, checkStatus = "Passed") => ({
-    id,
-    floorId: "fl-1",
-    code,
-    roomName: name,
-    zone,
-    color: "#0F6CBD",
-    polygons: [[{ x, y }, { x: x + 10, y }, { x: x + 10, y: y + 8 }, { x, y: y + 8 }]],
-    manualStatus: "Pending",
-    areaSqm: 24.5,
-    gridLine: "A-B / 1-2",
-    phase: "Phase 1",
-    checkItems: [{ id: "c1", text: "HVAC", status: checkStatus, note: "Verified" }],
-  });
-
-  const rBottom = mkRoom("r1", "Zone A", "RM-102", 10, 40, "X-Ray");
-  const rTopRight = mkRoom("r2", "Zone B", "RM-103", 50, 10, "CT Room");
-  const rTopLeft = mkRoom("r3", "Zone A", "RM-101", 10, 10, 'Room "A", Special');
-
-  const topDown = roomCsvExport.sortRoomsTopToBottom([rBottom, rTopRight, rTopLeft]);
-  assert.deepEqual(topDown.map((r) => r.code), ["RM-101", "RM-103", "RM-102"]);
-
-  const byZone = roomCsvExport.sortRoomsByZone([rBottom, rTopRight, rTopLeft]);
-  assert.deepEqual(byZone.map((r) => r.code), ["RM-101", "RM-102", "RM-103"]);
-
-  const csv = roomCsvExport.buildRoomsCsv([
-    { projectCode: "HOSP-01", buildingCode: "BLD-A", floorName: "Level 01", room: rTopLeft },
-  ]);
-  assert.ok(csv.startsWith("\uFEFFProject,Building,Floor,Zone,Code,RoomName,AreaSqm,GridLine,Phase,Status,ChecklistSummary"));
-  assert.ok(csv.includes('"Room ""A"", Special"'));
-  assert.ok(csv.includes("24.5"));
 });
 
 test("local-db persists, validates, measures stats, and clears workspace snapshots across reloads", async () => {

@@ -9,6 +9,7 @@ import {
   DIRECT_MEDIA_PACKAGE_ID,
 } from "@/lib/cloud-direct-store";
 import { isIssueWorkspaceId } from "@/lib/cloud-issues-store";
+import { MAX_ATTACHMENT_BYTES, MAX_IMAGE_BYTES } from "@/lib/cloud-sync-shared";
 import { authorizeDesktopCloudSync } from "@/lib/cloud-sync-desktop-auth";
 import {
   buildContentAddressedMediaR2Key,
@@ -21,8 +22,6 @@ import { authenticateWebRequest, extractBearerToken } from "@/lib/server-auth";
 export const dynamic = "force-dynamic";
 
 const MAX_MUTATE_BODY_BYTES = 16 * 1024 * 1024;
-const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
-const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 
 export async function POST(req: NextRequest) {
   const fail = (error: string, status: number, extra?: { violatedIssueIds?: string[] }) =>

@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `4.1.0.1`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `4.1.0.2`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v4.1.0.2** | **Cross-System Deduplication, Dead-Code Cleanup & Modular Splits**: ปรับเพดานไฟล์แนบเป็น 25 MB ตรงกันทั้ง Web/Desktop (รวมศูนย์ที่ `cloud-sync-shared.ts` & `IssueAttachmentService`), รวมตัวอ่าน/ตรวจ Custom Field ที่ `CustomFieldControlHelper` (แก้ Revit Checkbox ว่าง), หยุดเขียนตาราง Relational Cloud ที่ไม่มีคนอ่าน + ลบไฟล์/โค้ดตาย (`gas-import.ts`, `room-csv-export.ts`, `cloud-issues-relational.ts`, v3.x pull/watermark helpers), และแยก `IssueDatabase` / `IssueManagerControl` / `viewport-bounds.ts` | v24 | `BIMIssueManager-Setup-4.1.0.2.exe` |
 | **v4.1.0.1** | **Security, Cloud-Direct Sync Integrity & Full-Stack Audit Hardening**: แก้โหลดไฟล์แนบ Cloud-Direct (`files/`), ปิดช่องโหว่สวมรอยชื่อซ้ำ + ล็อก RLS/Realtime (Migration 017) + Global Suspend + ตรวจขนาด R2/stream + Outbox เก็บงานบน HTTP 401 + กัน LWW ทับ `closedBy`, แก้ Tombstone 403 ค้าง + ล็อก Pull กันทับงาน Save + ล้างค่า Custom Fields/Pin/Camera/Refs + เชื่อมคิว Quarantine + ตรวจ Origin + 3-way merge `settings.xml`, ปรับสิทธิ์ Navisworks ตรง Revit + คง Custom Fields ที่ซ่อนใน Revit + กัน Crash Backup/Restore + แคช Thumbnail ว่าง + retry ตัวถอนการติดตั้ง + CI/Repo cleanup | v24 | `BIMIssueManager-Setup-4.1.0.1.exe` |
 | **v4.1.0.0** | **Cloud-Direct Sync Hardening (Schema v24), Durable Web Outbox, Backup Sync Recovery & CI**: Outbox แยกโครงการ/อาคาร (`Pending`/`InFlight`/`MutationVersion` + `AsyncLocal`), แยก Cursor `LastPushedRevision`/`LastAppliedRevision`, กันส่งข้ามอาคาร, แบ่ง Batch (`200 รายการ / 8 MB`) + `batchId` Idempotency + คิวกักกัน 403 (`QuarantinedCloudMutations`) & คิวโหลดรูปซ้ำ (`PendingMediaDownloads`), ล้าง Revision/คิวเมื่อ Restore & Clone, Web Safe IFC Delete + IndexedDB Outbox + `Closed` เฉพาะ Admin + กริด 3D 4 ด้าน และ GitHub CI + `Verify-All.ps1` | v24 | `BIMIssueManager-Setup-4.1.0.0.exe` |
 | **v4.0.1.0** | **Revit Dockable Pane Overhaul & Unified Desktop Design System**: ปรับ Header Revit 2 ชั้นไม่ทับซ้อน (`280–580px`), รวมวิธีสร้างประเด็นในปุ่ม `+ New \| ▾` Split-Button พร้อม Shared Templates, อัปเกรด `RevitNewIssueForm` (Status, Type/Subtype, Root Cause, Start/Due Date, Custom Fields, Markup, Attachments, Draft Recovery + แก้ `Cancel`) และจัดทำ `design-system/desktop/` กลาง | v22 | `BIMIssueManager-Setup-4.0.1.0.exe` |
@@ -67,6 +68,20 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v4.1.0.2** (2026-12-20) — Cross-System Deduplication, Dead-Code Cleanup & Modular Code Splits
+
+**English**
+
+- **Single Source of Truth for Upload Limits & Custom Field Controls (`cloud-sync-shared.ts`, `media-presign/route.ts`, `mutate/route.ts`, `CloudSyncClient.cs`, `CustomFieldControlHelper.cs`, `IssueEditorForm.cs`, `RevitNewIssueForm.cs`)**: Standardized attachment size ceiling at **25 MB** across Web Portal, Desktop `CloudSyncClient.MaxDirectMediaDownloadBytes`, `IssueAttachmentService`, and EN/TH UI text; centralized `MAX_IMAGE_BYTES`, `MAX_ATTACHMENT_BYTES`, and `BLOCKED_ATTACHMENT_EXTENSIONS` in `cloud-sync-shared.ts`; and extracted shared `CustomFieldControlHelper` (linked into Revit) so unchecked `Checkbox` custom fields serialize as empty string on both Navisworks and Revit instead of `"false"` in Revit.
+- **Dead-Code & Unused-Write Removal (`cloud-issues-store.ts`, `cloud-direct-store.ts`, `CloudSyncCoordinator.cs`, `CloudSyncClient.cs`)**: Stopped projecting snapshot commits into unread relational tables (`cloud_issues`, `cloud_issue_timeline`, `cloud_issue_media` — SQL tables kept intact), deleted unused `cloud-issues-relational.ts`, `gas-import.ts`, and `room-csv-export.ts`, and removed dead v3.x Cloud package pull/watermark helpers (`ProcessPulledPackageFile`, `CloudPullWatermarkTracker`, `ResolvePackageBytes`) while keeping v3.x quarantine recovery (`_quarantine` / `AnalyzePendingConflict`).
+- **Surgical Structural Splits by Job (`IssueDatabase.Media.cs`, `IssueDatabase.Sync.cs`, `IssueManagerControl.Sync.cs`, `IssueManagerControl.ImportExport.cs`, `viewport-bounds.ts`)**: Split `IssueDatabase` (media/comments/saved views & sync/tombstones) and `IssueManagerControl` (sync/RBAC & Excel/BCF import/export) into focused `partial` files with matching Revit `.csproj` links, and extracted pure `worldElementBounds` / `computeRobustBounds` from `TrackAViewport.tsx` into `web-portal/src/lib/viewport-bounds.ts`.
+
+**ภาษาไทย**
+
+- **รวมศูนย์ค่าจำกัดไฟล์แนบและตัวช่วย Custom Field (`cloud-sync-shared.ts`, `media-presign/route.ts`, `mutate/route.ts`, `CloudSyncClient.cs`, `CustomFieldControlHelper.cs`, `IssueEditorForm.cs`, `RevitNewIssueForm.cs`)**: ปรับเพดานไฟล์แนบเป็น **25 MB** ตรงกันทั้ง Web Portal, `CloudSyncClient.MaxDirectMediaDownloadBytes`, `IssueAttachmentService` และข้อความ UI EN/TH; ย้าย `MAX_IMAGE_BYTES`, `MAX_ATTACHMENT_BYTES` และ `BLOCKED_ATTACHMENT_EXTENSIONS` มาที่ `cloud-sync-shared.ts`; และแยก `CustomFieldControlHelper` กลางให้ Navisworks & Revit ใช้ร่วมกัน (แก้ Checkbox ที่ไม่ติ๊กใน Revit บันทึก `"false"` แทนค่าว่าง)
+- **ลบโค้ดตายและลดการเขียน DB ซ้ำซ้อน (`cloud-issues-store.ts`, `cloud-direct-store.ts`, `CloudSyncCoordinator.cs`, `CloudSyncClient.cs`)**: หยุดเขียนข้อมูลซ้ำลงตาราง `cloud_issues` / `cloud_issue_timeline` / `cloud_issue_media` ที่ไม่มีจุดอ่าน (คงตาราง SQL ไว้ครบ), ลบไฟล์ที่ไม่ได้ใช้ (`cloud-issues-relational.ts`, `gas-import.ts`, `room-csv-export.ts`) และตัดเมธอด v3.x ที่ตายแล้ว (`ProcessPulledPackageFile`, `CloudPullWatermarkTracker`, `ResolvePackageBytes`) โดยเก็บ `_quarantine` ไว้รองรับเครื่องที่อัปเกรดจาก v3.x
+- **แยกไฟล์ใหญ่ตามหน้าที่ (`IssueDatabase.Media.cs`, `IssueDatabase.Sync.cs`, `IssueManagerControl.Sync.cs`, `IssueManagerControl.ImportExport.cs`, `viewport-bounds.ts`)**: แยก `partial class` ของ `IssueDatabase` (สื่อ/คอมเมนต์/ตัวกรอง และ Sync/Tombstones) พร้อมลิงก์ใน `Revit.csproj`, แยก `IssueManagerControl` (Sync/RBAC และ Excel/BCF Import/Export) และแยก `worldElementBounds` / `computeRobustBounds` ออกจาก `TrackAViewport.tsx` ไปที่ `web-portal/src/lib/viewport-bounds.ts`
 
 ### **v4.1.0.1** (2026-12-17) — Security, Cloud-Direct Sync Integrity & Full-Stack Audit Hardening
 

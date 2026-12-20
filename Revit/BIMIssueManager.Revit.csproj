@@ -9,10 +9,10 @@
     <LangVersion>latest</LangVersion>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>4.1.0.1</Version>
-    <AssemblyVersion>4.1.0.1</AssemblyVersion>
-    <FileVersion>4.1.0.1</FileVersion>
-    <InformationalVersion>4.1.0.1</InformationalVersion>
+    <Version>4.1.0.2</Version>
+    <AssemblyVersion>4.1.0.2</AssemblyVersion>
+    <FileVersion>4.1.0.2</FileVersion>
+    <InformationalVersion>4.1.0.2</InformationalVersion>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <SkipResolvePackageAssets>true</SkipResolvePackageAssets>
@@ -79,6 +79,8 @@
     <Compile Include="..\Infrastructure\SQLite\DatabaseStorageResolver.cs" Link="Core\Infrastructure\SQLite\DatabaseStorageResolver.cs" />
     <Compile Include="..\Infrastructure\SQLite\IssueDatabase.cs" Link="Core\Infrastructure\SQLite\IssueDatabase.cs" />
     <Compile Include="..\Infrastructure\SQLite\IssueDatabase.CloudSync.cs" Link="Core\Infrastructure\SQLite\IssueDatabase.CloudSync.cs" />
+    <Compile Include="..\Infrastructure\SQLite\IssueDatabase.Media.cs" Link="Core\Infrastructure\SQLite\IssueDatabase.Media.cs" />
+    <Compile Include="..\Infrastructure\SQLite\IssueDatabase.Sync.cs" Link="Core\Infrastructure\SQLite\IssueDatabase.Sync.cs" />
     <Compile Include="..\Infrastructure\SQLite\IssueDatabaseMigrator.cs" Link="Core\Infrastructure\SQLite\IssueDatabaseMigrator.cs" />
     <Compile Include="..\Infrastructure\SQLite\ManagedMediaFiles.cs" Link="Core\Infrastructure\SQLite\ManagedMediaFiles.cs" />
     <Compile Include="..\Infrastructure\SQLite\MediaJournal.cs" Link="Core\Infrastructure\SQLite\MediaJournal.cs" />
@@ -107,6 +109,7 @@
     <Compile Include="..\Presentation\CloudProjectPickerControl.cs" Link="Core\Presentation\CloudProjectPickerControl.cs" />
     <Compile Include="..\Presentation\CloudClientUpdateNotice.cs" Link="Core\Presentation\CloudClientUpdateNotice.cs" />
     <Compile Include="..\Presentation\CloudQuarantineNotice.cs" Link="Core\Presentation\CloudQuarantineNotice.cs" />
+    <Compile Include="..\Presentation\CustomFieldControlHelper.cs" Link="Core\Presentation\CustomFieldControlHelper.cs" />
     <Compile Include="..\Presentation\DesktopSignInForm.cs" Link="Core\Presentation\DesktopSignInForm.cs" />
     <Compile Include="..\Presentation\IssueAttachmentsForm.cs" Link="Core\Presentation\IssueAttachmentsForm.cs" />
     <Compile Include="..\Presentation\BeforeAfterImageCompareForm.cs" Link="Core\Presentation\BeforeAfterImageCompareForm.cs" />

@@ -822,8 +822,26 @@ test("Audit round-2 #4/#5: Cloud model R2 cleanup uses after(), workspace store 
   const wsStoreSrc = fs.readFileSync(path.join(rootDir, "src/lib/cloud-workspace-store.ts"), "utf8");
   assert.match(wsStoreSrc, /mapWithConcurrency\(uniqueUids,\s*8/);
   assert.ok(wsStoreSrc.indexOf('svc.from("projects").delete()') < wsStoreSrc.indexOf('svc.from("cloud_sync_tokens").delete()'));
-  const presignSrc = fs.readFileSync(path.join(rootDir, "src/app/api/cloud-sync/media-presign/route.ts"), "utf8");
+  const sharedSrc = fs.readFileSync(path.join(rootDir, "src/lib/cloud-sync-shared.ts"), "utf8");
   for (const ext of ["chm", "iso", "jar", "vhd", "url"]) {
-    assert.ok(presignSrc.includes(`"${ext}"`), `Blocked extension '${ext}' must be in media-presign`);
+    assert.ok(sharedSrc.includes(`"${ext}"`), `Blocked extension '${ext}' must be in cloud-sync-shared`);
+  }
+});
+
+test("Refactor v4.1.0.2: Upload limits and blocklist share cloud-sync-shared (25 MB) and dead libs are removed", () => {
+  const shared = loadTsModule("src/lib/cloud-sync-shared.ts");
+  assert.equal(shared.MAX_IMAGE_BYTES, 25 * 1024 * 1024);
+  assert.equal(shared.MAX_ATTACHMENT_BYTES, 25 * 1024 * 1024);
+  assert.ok(shared.BLOCKED_ATTACHMENT_EXTENSIONS.has("chm"));
+
+  const presignSrc = fs.readFileSync(path.join(rootDir, "src/app/api/cloud-sync/media-presign/route.ts"), "utf8");
+  const mutateSrc = fs.readFileSync(path.join(rootDir, "src/app/api/cloud-sync/mutate/route.ts"), "utf8");
+  assert.match(presignSrc, /from "@\/lib\/cloud-sync-shared"/);
+  assert.match(mutateSrc, /from "@\/lib\/cloud-sync-shared"/);
+  assert.ok(!presignSrc.includes("const MAX_ATTACHMENT_BYTES"));
+  assert.ok(!mutateSrc.includes("const MAX_ATTACHMENT_BYTES"));
+
+  for (const rel of ["src/lib/gas-import.ts", "src/lib/room-csv-export.ts", "src/lib/cloud-issues-relational.ts"]) {
+    assert.equal(fs.existsSync(path.join(rootDir, rel)), false, `${rel} should be deleted`);
   }
 });

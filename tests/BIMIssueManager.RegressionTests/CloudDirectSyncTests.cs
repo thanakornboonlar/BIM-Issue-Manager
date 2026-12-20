@@ -1533,6 +1533,19 @@ namespace BIMIssueManager.RegressionTests
                 var afterFail = db.GetPendingCloudMutations(proj, bld).Where(m => m.IssueId == mediaDelIssue.Id).ToList();
                 Equal(1, afterFail.Count);
                 True(afterFail[0].AttemptCount >= 1, "Failed InvalidOperationException flush must release InFlight and increment AttemptCount");
+
+                // Refactor v4.1.0.2: Attachment ceiling parity (25 MB) + CustomFieldControlHelper checkbox/number parity.
+                Equal(IssueAttachmentService.MaxAttachmentSizeBytes, CloudSyncClient.MaxDirectMediaDownloadBytes);
+                Equal(25L * 1024L * 1024L, IssueAttachmentService.MaxAttachmentSizeBytes);
+                using (var chk = new System.Windows.Forms.CheckBox { Checked = false })
+                {
+                    Equal(string.Empty, BIMIssueManager.AddIn.Presentation.CustomFieldControlHelper.ReadValue(CustomFieldType.Checkbox, chk));
+                    chk.Checked = true;
+                    Equal("true", BIMIssueManager.AddIn.Presentation.CustomFieldControlHelper.ReadValue(CustomFieldType.Checkbox, chk));
+                }
+                True(BIMIssueManager.AddIn.Presentation.CustomFieldControlHelper.TryNormalizeNumber("12.50", out var normNum), "Valid number must normalize");
+                Equal("12.5", normNum);
+                True(!BIMIssueManager.AddIn.Presentation.CustomFieldControlHelper.TryNormalizeNumber("not-a-number", out _), "Invalid number must fail");
             });
         }
     }
